@@ -1,0 +1,92 @@
+"""The env factory (2026-11-26, moved out of model.py): make_env and what
+it needs, with no torch import, so the trainer's game workers (env/vector.py,
+one process each) unpickle it without loading torch -- about 0.5 GB a worker
+with it, 40 MB without. model.py re-exports these names."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+# ---------------------------------------------------------------------------
+# Environment factory (top-level so worker processes can unpickle it)
+# ---------------------------------------------------------------------------
+
+DEFAULT_OBS_SIZE = (128, 80)     # (W, H): width, height of each observation frame (--obs-size)
+# A depth channel beside each grayscale frame (2026-11-22, EnvConfig.depth):
+# 8 input channels for 4 frames. A checkpoint keeps its own (checkpoint_obs_depth).
+DEFAULT_OBS_DEPTH = True
+
+def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
+             slots_dir: str | None, slots: list[int], capture_dir: str | None = None,
+             spawn_tics: int = 0, item_tics: int = 0, nodraw: bool = False, noblit: bool = False,
+             portal_goal: int = 0, time_penalty: float = 0.0, key_goal: bool = False,
+             waypoints: bool = False, combat: float = 0.5,
+             headless: bool = True, obs_size: tuple[int, int] = DEFAULT_OBS_SIZE,
+             obs_depth: bool = DEFAULT_OBS_DEPTH):
+    """time_penalty: reward per game second (negative pays, e.g. 1/3
+    costs a point every 3 s), with portal_goal n > 0 ending a rollout
+    once it reaches n new sectors, and key_goal ending it on a new key."""
+    from env import DiabloDoomEnv, EngineConfig, EnvConfig, RewardConfig, standin_consult
+    # Stage 1 (SPEC.md §7.2): no map monsters and (2026-11-17) no turn-based
+    # combat at all, not even from passive damage: --eval (vanilla's -nomonsters,
+    # renamed 2026-11-17), the
+    # -rlnocombat of the spec. Stage 2: map monsters on. In both,
+    # -rlspawn put practice monsters on screen (a sighting to CONSULT
+    # about; off by default since 2026-11-18, --spawn-tics 0), and the
+    # stand-in answers CONSULT.
+    # Since 2026-11-18 every game has its map monsters (no --eval): the env
+    # hides them in the groups that don't fight (EnvConfig.combat; stage
+    # 2: all fight), since --eval is for the whole game and a save made
+    # under it holds no monsters.
+    extra = []
+    if spawn_tics > 0:
+        extra += ["-rlspawn", str(spawn_tics)]
+    if item_tics > 0:
+        extra += ["-rlitems", str(item_tics)]    # practice loot to walk to and pick up
+    if noblit:
+        # Skip the SDL blit (I_FinishUpdate), which headless nobody sees:
+        # most of the game's CPU time. The frame the policy gets and the
+        # replays come from the 8-bit buffer, so they are unchanged.
+        extra.append("-noblit")
+    if nodraw:
+        # No rendering at all (D_Display and the blit skipped): faster
+        # still, but the frame is never drawn and replays are off.
+        extra.append("-nodraw")
+    extra += avatar_args()
+    if not headless:
+        extra.append("-window")      # a window each, never the user config's fullscreen
+    engine = EngineConfig(warp=warp, skill=skill, extra_args=extra,
+                          savedir_template=slots_dir, capture_dir=capture_dir, headless=headless)
+    if iwad:
+        engine.iwad = iwad
+    return DiabloDoomEnv(EnvConfig(
+        engine=engine,
+        width=obs_size[0], height=obs_size[1], depth=obs_depth,
+        max_tics=max_tics,
+        start_slots=list(slots),
+        consult_handler=standin_consult,
+        portal_goal=portal_goal,
+        key_goal=key_goal,
+        waypoints=waypoints,            # the env stands in for the VLM's WAYPOINT (EnvConfig)
+        combat=1.0 if stage == 2 else combat,   # the share of groups that fight (EnvConfig)
+        # Facing a way on pays up to half the clock (RewardConfig.look); no
+        # fast pay since 2026-11-20 (the clock's base rate before): with
+        # combat, moving for its own sake shouldn't pay.
+        rewards=RewardConfig(time=0.0, fast=0.0,   # time=time_penalty / 35.0 before 2026-11-21 (off for now)
+                             look=time_penalty / 35.0 / 2),   # wall_look=-time_penalty / 35 before 2026-11-21 (std now: RewardConfig)
+    ))
+
+
+# The status-bar avatar (AGENTS.md): every game training or eval.py
+# launches loads it with -file when it exists (2026-11-16).
+AVATAR_PWAD = Path(__file__).resolve().parents[1] / "jolly.wad"
+
+
+def avatar_args() -> list[str]:
+    """-file agent/jolly.wad (absolute: each game runs in its own temp
+    directory), or nothing when the file isn't there."""
+    return ["-file", str(AVATAR_PWAD)] if AVATAR_PWAD.is_file() else []

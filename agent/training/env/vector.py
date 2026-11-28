@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import signal
+import sys
 import traceback
 from typing import Callable, Sequence
 
@@ -59,13 +60,35 @@ class GroupVecEnv:
         ctx = mp.get_context(context)
         self.n = len(env_fns)
         self._remotes, self._procs = [], []
-        for fn in env_fns:
-            parent, child = ctx.Pipe()
-            p = ctx.Process(target=_worker, args=(child, fn), daemon=True)
-            p.start()
-            child.close()
-            self._remotes.append(parent)
-            self._procs.append(p)
+        # for fn in env_fns:
+        #     parent, child = ctx.Pipe()
+        #     p = ctx.Process(target=_worker, args=(child, fn), daemon=True)
+        #     p.start()
+        #     child.close()
+        #     self._remotes.append(parent)
+        #     self._procs.append(p)   (before 2026-11-26: each worker re-imported the main script)
+        # Lean workers (2026-11-26): spawn re-imports the main script in every
+        # worker (train.py: torch, about 0.5 GB each); with __main__'s file and
+        # spec hidden while they start, a worker imports only what its env
+        # factory needs (envmake.make_env: no torch, about 40 MB).
+        main = sys.modules.get("__main__")
+        hidden = {}
+        if context == "spawn" and main is not None:
+            if "__file__" in vars(main):
+                hidden["__file__"] = vars(main).pop("__file__")
+            hidden["__spec__"] = getattr(main, "__spec__", None)
+            main.__spec__ = None          # spawn reads it directly (3.13): None, not missing
+        try:
+            for fn in env_fns:
+                parent, child = ctx.Pipe()
+                p = ctx.Process(target=_worker, args=(child, fn), daemon=True)
+                p.start()
+                child.close()
+                self._remotes.append(parent)
+                self._procs.append(p)
+        finally:
+            for k, v in hidden.items():
+                setattr(main, k, v)
 
     def _gather(self, idx: Sequence[int]):
         out = []
