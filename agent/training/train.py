@@ -56,7 +56,7 @@ from env.vector import GroupVecEnv  # noqa: E402
 from rollout import (heldout_eval, make_heldout_vec, nvtx, print_eval, print_eval_delta, run_rollouts, sample_group_options,
                   write_rollout_log)
 from env.env import RewardConfig  # noqa: E402
-from learn import (GRAD_WINDOW, add_learn_args, build_batch, group_advantages, print_train, setup_learner,
+from learn import (GRAD_WINDOW, add_learn_args, build_batch, chain_gamma_tic, group_advantages, print_train, setup_learner,
                    term_advantages, train_metrics, training_health, policy_update, redundant_pairs)
 
 
@@ -353,9 +353,11 @@ def main():
             with nvtx("batch"):
                 scales: list = []
                 advs, collapsed = group_advantages([recs[g * G:(g + 1) * G] for g in range(groups)],
-                                                   args.advantage, scales=scales)
+                                                   args.advantage, scales=scales,
+                                                   chain_gamma=chain_gamma_tic(getattr(args, "chain_horizon", 0.0)))
                 term_adv = (term_advantages([recs[g * G:(g + 1) * G] for g in range(groups)],
-                                            args.advantage, advs, RewardConfig().immediate)
+                                            args.advantage, advs, RewardConfig().immediate,
+                                            chain_gamma=chain_gamma_tic(getattr(args, "chain_horizon", 0.0)))
                             if args.conflict_every > 0 and it % args.conflict_every == 0 else None)
                 batch = build_batch(recs, advs, args.gamma_tic)
                 if batch is not None and term_adv:

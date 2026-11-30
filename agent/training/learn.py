@@ -43,11 +43,13 @@ CHAIN_POINTS = 30.0
 
 def group_advantages(groups: list[list[dict]], mode: str,
                      eps: float = 1e-8, scales: list | None = None,
-                     chain_points: float = CHAIN_POINTS) -> tuple[list[np.ndarray | None], int]:
+                     chain_points: float = CHAIN_POINTS,
+                     chain_gamma: float = 1.0) -> tuple[list[np.ndarray | None], int]:
     """Per-rollout advantage arrays (one value per decision), in the order
     of the flattened groups; None for rollouts in collapsed (zero-variance)
     groups. Groups may differ in size. Returns (advs, collapsed); process
-    mode appends each kept group's chained scale (points) to `scales` if given."""
+    mode appends each kept group's chained scale (points) to `scales` if given.
+    chain_gamma: the chained stream's per-tic discount (1: none; chain_gamma_tic)."""
     advs: list[np.ndarray | None] = []
     collapsed = 0
     if mode == "outcome":
@@ -85,7 +87,8 @@ def group_advantages(groups: list[list[dict]], mode: str,
             mean = np.concatenate(chain).mean()
             # raw = [np.cumsum((c - mean)[::-1])[::-1] + n for c, n in zip(chain, now)]
             # scale = np.concatenate(raw).std()   ... advs: x / (scale + eps)   (until 2026-11-24)
-            togo = [np.cumsum((c - mean)[::-1])[::-1] for c in chain]
+            # togo = [np.cumsum((c - mean)[::-1])[::-1] for c in chain]   (no decay, before 2026-11-28)
+            togo = [_discounted_togo(c - mean, m.get("tics"), chain_gamma) for c, m in zip(chain, members)]
             scale = np.concatenate(togo).std()
             if scales is not None:
                 scales.append(float(scale))
@@ -93,6 +96,27 @@ def group_advantages(groups: list[list[dict]], mode: str,
             for t, n in zip(togo, now):
                 advs.append((t * k + n).astype(np.float32))
     return advs, collapsed
+
+
+def chain_gamma_tic(horizon_s: float) -> float:
+    """The chained stream's per-tic discount for --chain-horizon (2026-11-28):
+    a reward horizon_s seconds after a step weighs e^-3 (5%) of one on it,
+    e^-1 (37%) a third of the way; 0 or less: no decay (1.0)."""
+    return float(np.exp(-3.0 / (horizon_s * 35.0))) if horizon_s > 0 else 1.0
+
+
+def _discounted_togo(x: np.ndarray, tics, gamma: float) -> np.ndarray:
+    """Reward-to-go of x, each later step discounted by gamma per tic of the
+    steps between (tics: game tics per step; 1 each when missing)."""
+    if gamma >= 1.0:
+        return np.cumsum(x[::-1])[::-1]
+    d = gamma ** (np.ones(len(x)) if tics is None else np.asarray(tics, dtype=np.float64))
+    out = np.empty(len(x))
+    g = 0.0
+    for t in range(len(x) - 1, -1, -1):
+        g = x[t] + d[t] * g
+        out[t] = g
+    return out
 
 
 def _rew_now(r: dict) -> np.ndarray:
@@ -115,7 +139,7 @@ CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable")),
 
 
 def term_advantages(groups: list[list[dict]], mode: str, advs: list[np.ndarray | None],
-                    immediate: tuple) -> dict[str, np.ndarray]:
+                    immediate: tuple, chain_gamma: float = 1.0) -> dict[str, np.ndarray]:
     """The gradient conflict check (2026-11-19): per reward term, the
     advantages group_advantages gives with only that term's rewards
     (r["step_terms"]; a term in `immediate` one-off), concatenated as
@@ -132,8 +156,8 @@ def term_advantages(groups: list[list[dict]], mode: str, advs: list[np.ndarray |
                 rew = [sum(v for t, v in st.items() if CONFLICT_MERGE.get(t, t) == name)
                        for st in m["step_terms"]]
                 tg[-1].append({"rew": rew, "rew_now": rew if name in immediate else None,
-                               "ret": float(sum(rew)), "len": len(rew)})
-        ta, _ = group_advantages(tg, mode)
+                               "ret": float(sum(rew)), "len": len(rew), "tics": m.get("tics")})
+        ta, _ = group_advantages(tg, mode, chain_gamma=chain_gamma)
         out[name] = np.concatenate([np.zeros(len(m["step_terms"]), np.float32) if t is None else t
                                     for m, t, a in zip(recs, ta, advs) if a is not None])
     return out
@@ -621,6 +645,10 @@ def add_learn_args(p) -> None:
     p.add_argument("--norm-adv", action=argparse.BooleanOptionalAction, default=True,
                    help="scale each batch's advantages to a standard deviation of 1 (no mean shift), "
                         "so their size doesn't follow the rollout length")
+    p.add_argument("--chain-horizon", type=float, default=3.0,
+                   help="seconds over which a chained reward's credit to the steps before it fades "
+                        "(process advantage: e^-3, 5%%, by then; 0: no decay, every later reward counts "
+                        "in full, as before 2026-11-28)")
     p.add_argument("--gamma-tic", type=float, default=0.999,
                    help="per-tic discount for value targets (0.999 ~ 30 s horizon)")
     p.add_argument("--beta", type=float, default=0.0, help="KL weight to --ref (0: no reference policy)")

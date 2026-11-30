@@ -276,7 +276,9 @@ screen (scene, 84×84, 4 stacked)
   ```
   σ   = std of every r_t in the group             (the collapse test, as before)
   μ_c = mean of every c_t in the group
-  G_t = Σ_{u ≥ t} (c_u − μ_c)                      (points)
+  G_t = Σ_{u ≥ t} γ^(tics from t to u) (c_u − μ_c)   (points; γ = e^(−3 / (35 · --chain-horizon)), 3 s: a reward
+                                                   3 s on weighs e^−3, 5%; 2026-11-28 -- γ = 1, no decay, before:
+                                                   a rollout's last kill or death moved every step before it)
   s   = std of every G_t in the group              (the chained scale, metrics adv_scale; 2026-11-24)
   A_t = G_t · K / s + n_t                          (K = learn.CHAIN_POINTS = 30; 2026-11-24)
   # before 2026-11-24: s = std of every G_t + n_t, A_t = (G_t + n_t) / (s + ε)

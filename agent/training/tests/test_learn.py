@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import torch
 
-from learn import CHAIN_POINTS, GRAD_WARMUP, build_batch, entropy_loss, group_advantages, train_metrics, training_health, policy_update, value_targets
+from learn import CHAIN_POINTS, GRAD_WARMUP, build_batch, chain_gamma_tic, entropy_loss, group_advantages, train_metrics, training_health, policy_update, value_targets
 from model import DEFAULT_OBS_SIZE, Policy
 
 @pytest.fixture
@@ -55,6 +55,22 @@ def test_process_advantages(groups):
         for t in togo:
             assert np.allclose(advs[i], t / sc * CHAIN_POINTS, atol=1e-4)
             i += 1
+
+
+
+def test_process_chain_decay():
+    """--chain-horizon (2026-11-28): a chained reward's credit to the steps
+    before it fades by chain_gamma per tic, e^-3 at the horizon."""
+    g = chain_gamma_tic(3.0)
+    n = 120
+    a = {"rew": [0.0] * n, "rew_now": None, "len": n, "tics": [1] * n}
+    a["rew"][110] = 1.0
+    b = {"rew": [0.0] * n, "rew_now": None, "len": n, "tics": [1] * n}
+    (adv_a, adv_b), _ = group_advantages([[a, b]], "process", chain_gamma=g)
+    d = adv_a - adv_b                      # the group mean cancels: only the reward's credit
+    assert d[110] == pytest.approx(d[110 - 35] / g ** 35, rel=1e-4)
+    assert d[110 - 105] / d[110] == pytest.approx(np.exp(-3), rel=1e-3)
+    assert d[111:] == pytest.approx(0, abs=1e-6)
 
 
 def test_process_one_off_rewards():

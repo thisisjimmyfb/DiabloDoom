@@ -360,7 +360,8 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   turn_waste, aim and proj (2026-11-22), track (2026-11-22); blind_fire until 2026-11-22; wall_look until 2026-11-21;
   2026-11-17), which count on their own step only, since they judge just that
   action and later steps don't follow from it; then (2026-11-24) each group's chained
-  stream is divided by its std over the group (metrics `adv_scale`) and times `learn.CHAIN_POINTS`
+  stream (since 2026-11-28 discounted per tic, `--chain-horizon` 3 s: a reward 3 s after a step
+  credits it e^-3, 5%; 0 for none, every later reward in full, as before) is divided by its std over the group (metrics `adv_scale`) and times `learn.CHAIN_POINTS`
   (30), which balances groups of different lengths and swings, while the one-off stream stays in
   points, unscaled (late 2026-11-21 to 2026-11-24 both were divided by the std of their sum, so a
   group with a death in it, std 100-300, shrank a blind press to almost nothing; before late 2026-11-21: per-step
