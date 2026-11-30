@@ -2459,8 +2459,44 @@ static void cmd_dispatch_one(const char *cmd)
                     (int) ((double) mo->angle * 360.0 / 4294967296.0));
         }
     }
+    else if (!strcmp(cmd, "WAYPOINTS") || !strncmp(cmd, "WAYPOINTS ", 10))
+    {
+        // WAYPOINTS x y x y ... (2026-11-29): a route, only its current point drawn,
+        // the next on reaching it, the nearest reachable one when off course
+        // (RL_RouteTick); WAYPOINTS ROUTE [max]: the engine's own to the nearest
+        // unvisited room, corners at most max apart (default 384; eval's);
+        // WAYPOINTS alone clears it. route events (why: set, next, switch, lost, done).
+        T_EchoUnderRlenv(cmd);
+        if (!strncmp(cmd, "WAYPOINTS ROUTE", 15) && (cmd[15] == '\0' || cmd[15] == ' '))
+        {
+            int max = 384, n;
+            sscanf(cmd + 15, "%d", &max);
+            n = RL_RouteBuild(max);
+            printf("[WAYPOINTS] route of %d\n", n);
+            if (n == 0)
+                RL_Emit("{\"event\":\"route\",\"why\":\"none\",\"i\":0,\"n\":0,\"gametic\":%d}", gametic);
+        }
+        else if (cmd[9] == '\0')
+        {
+            RL_RouteClear();
+            D_WaypointClear();
+        }
+        else
+        {
+            int xs[64], ys[64], n = 0, used;
+            const char *q = cmd + 9;
+            while (n < 64 && sscanf(q, "%d %d%n", &xs[n], &ys[n], &used) == 2)
+            {
+                n++;
+                q += used;
+            }
+            RL_RouteSet(xs, ys, n);
+            printf("[WAYPOINTS] %d points\n", n);
+        }
+    }
     else if (!strcmp(cmd, "WAYPOINT") || !strncmp(cmd, "WAYPOINT ", 9))
     {
+        RL_RouteClear();             // a single waypoint replaces a route (2026-11-29)
         // WAYPOINT <x> <y> (2026-11-18): one point in map units, drawn
         // until the player reaches it (d_waypoint.c); WAYPOINT clears it.
         // WAYPOINT RANDOM <seed> [min] (training): a random point of the
@@ -3008,6 +3044,7 @@ void T_Ticker(void)
     // presence). Feeds SECTORS.
     T_TrackTick();
     D_WaypointTick();            // WAYPOINT: reached? (any mode)
+    RL_RouteTick();              // WAYPOINTS: the next point, or back on course (2026-11-29)
 
     // Kill banner counts down in real time, independent of turn state.
     T_TickKillBanner();

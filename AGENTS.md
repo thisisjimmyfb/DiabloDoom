@@ -122,13 +122,32 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
   - `WAYPOINT CORNER [max]` (2026-11-29, `RL_CornerPoint`, eval's): on the
     walking path to the nearest unvisited room, the next point where it turns
     -- the farthest path cell the player can walk to in a straight line,
-    checked every 16 units (`RL_ReachFrom`) -- at most max units away (default
+    checked every 16 units (`RL_ReachSafe`) -- at most max units away (default
     384; 0 no cap). A corner within 64 units is one the player is at: the next
     one on from it. A closed door blocking every straight walk: the first cell
     past it. The target room's first cell is pushed up to 2 cells into the room,
     or through a sliver, or to the room's farthest cell within 4 steps, so it is
     never within touch (48 units) of the player where it is set. A
-    `cornerpoint` event (`door` its sector or -1).
+    `cornerpoint` event (`door` its sector or -1). Eval uses the route below.
+- **Routes** (2026-11-29, `RL_RouteTick`): a series of waypoints, only the
+  current one drawn.
+  - `WAYPOINTS x y x y ...` sets one (up to 64 points; the VLM's, in
+    production); `WAYPOINTS ROUTE [max]` builds one, eval's: `WAYPOINT CORNER`'s
+    corners one after another along the whole walking path to the nearest
+    unvisited room, each at most max (384) on from the last; `WAYPOINTS` alone
+    clears it, and any single `WAYPOINT` command replaces it.
+  - The current point is reached by touch, or within 48 units across with its
+    floor within 24 of the player's (`waypoint_reached`), and the next is drawn
+    at once.
+  - Off course: every second, and after any drop of more than 24 units, a
+    forward walk of the path grid from the player checks the current point is
+    still reachable; when it is not (a fall off a ledge), the nearest point
+    reachable by walking distance takes over, an earlier one too (back to the
+    start if that is the way up); none reachable, the route is dropped.
+  - A built route is done once its room is visited, however the player got
+    there (on its last point that counts as reaching it).
+  - `route` events: `why` set, next, switch, lost, done (none: nothing built),
+    with `i` / `n`; the state line carries `route` [index, count].
   - `WAYPOINT FRONTIER` (2026-11-25, `RL_FrontierPoint`, the mixed
     rollouts'): down the walking path to the nearest unvisited room, just past
     the first door on it, else 2 cells into the room, else the path's 12th
@@ -245,7 +264,7 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   - `proj_end` (a player projectile removed: `hits`, the monsters it damaged,
     direct or splash, each once; `type`; `fired`, the gametic of its `shot`;
     `self`, 1 when it hurt the player who fired it);
-  - `waypoint_reached`, `mapshot`, `doorspot`, `doorpoint`, `frontierpoint`, `cornerpoint`,
+  - `waypoint_reached`, `mapshot`, `doorspot`, `doorpoint`, `frontierpoint`, `cornerpoint`, `route`,
     `openspace`, `drilldist`.
 - **World setup:**
   - `MONSTERS HIDE` / `SHOW`: every living map monster out of the world

@@ -92,10 +92,13 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     rollouts down the walking path to the nearest unvisited room, just past
     the first door on it (`WAYPOINT FRONTIER`, 2026-11-25, endless). `eval.py`
     (2026-11-29, `--waypoint-mode corner`, the default; `random` the old
-    neighbouring-sector point): the next turn of the walking path (`WAYPOINT
-    CORNER`, at most 384 units on, past a closed door blocking it), for every
-    group, reached within 48 units, the next one at once, re-planned from where
-    the player stands every second. Reaching one pays `waypoint`; the log counts `waypoints` [set, reached] (the
+    neighbouring-sector point): a route (`WAYPOINTS ROUTE`) -- the turns of the
+    walking path to the nearest unvisited room, at most 384 units apart, past a
+    closed door blocking it, only the current one drawn. The engine draws the
+    next on reaching one (touch, or within 48 units at the same floor height),
+    switches to the nearest point still reachable by walking distance when the
+    player falls off course, and ends the route once its room is visited; a new
+    one follows, for every group. Reaching one pays `waypoint`; the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither).
   - *Movement.* Reversing momentum costs `momentum_flip` (-2, chained): a
@@ -407,9 +410,9 @@ then the most used actions.
 with sound, with the policy driving it. The game runs with `-rldrive` (real
 time, normal play), and `eval.py` turns each decision's frame into the same
 4-frame stack the policy trained on (its `--obs-size`, from the checkpoint).
-Waypoints follow `--waypoint-mode` (corner by default: the next turn of the
-walking path, re-planned every second); the summary counts those set and
-reached. `--temperature T` samples each key at temperature T: 1 as trained, lower is
+Waypoints follow `--waypoint-mode` (corner by default: a route of the walking
+path's turns to the next room, one drawn at a time, back on course after a
+fall); the summary counts those set and reached. `--temperature T` samples each key at temperature T: 1 as trained, lower is
 more decisive, 0 presses each key whose chance is over half.
 
 ```sh

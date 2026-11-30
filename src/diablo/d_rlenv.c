@@ -1193,16 +1193,17 @@ static boolean RL_ReachSafe(mobj_t *mo, fixed_t x0, fixed_t y0, fixed_t z0,
 }
 
 // The farthest index of chain[from+1 .. len-1] reachable in a straight line
-// (RL_ReachSafe) from (x0, y0, z0) and within max_dist map units of the
-// player (0: no cap); `from` when none is.
+// (RL_ReachSafe) from (x0, y0, z0) and within max_dist map units of (cx, cy)
+// (0: no cap); `from` when none is.
 static int RL_CornerFar(mobj_t *mo, const int *chain, int len, int from,
-                        fixed_t x0, fixed_t y0, fixed_t z0, int max_dist)
+                        fixed_t x0, fixed_t y0, fixed_t z0, int max_dist, fixed_t cx, fixed_t cy)
 {
     int far = from, i;
     for (i = from + 1; i < len; i++)
     {
-        double ex = (RL_CellX(chain[i]) - mo->x) / (double) FRACUNIT;
-        double ey = (RL_CellY(chain[i]) - mo->y) / (double) FRACUNIT;
+        // The cap from (cx, cy): the player for a corner, the last point for a route.
+        double ex = (RL_CellX(chain[i]) - cx) / (double) FRACUNIT;
+        double ey = (RL_CellY(chain[i]) - cy) / (double) FRACUNIT;
         if (max_dist > 0 && sqrt(ex * ex + ey * ey) > max_dist)
             break;
         if (!RL_ReachSafe(mo, x0, y0, z0, RL_CellX(chain[i]), RL_CellY(chain[i]), chain, len))
@@ -1279,20 +1280,17 @@ static int RL_CornerSpread(mobj_t *mo, int room, int fallback)
         return best_any;
     return best_in >= 0 ? best_in : fallback;
 }
-boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
+// The path's cells from the player to the nearest unvisited room (the path
+// field) into chain[], and the door sector each step into them crosses into
+// crossed[] (-1 none); the length, 0 when there is no path.
+static int RL_CornerChain(mobj_t *mo, int *chain, int *crossed)
 {
-    mobj_t *mo = players[consoleplayer].mo;
-    static int chain[RL_CORNER_CHAIN], crossed[RL_CORNER_CHAIN];
     double best;
-    int start, len = 0, cur, far, pick;
+    int start, len = 0, cur;
 
-    *door = -1;
-    if (mo == NULL || gamestate != GS_LEVEL)
-        return false;
     start = RL_PathStart(mo, &best);
     if (start < 0)
-        return false;
-    // The path's cells, and the door sector each step into them crosses.
+        return 0;
     cur = start;
     crossed[0] = -1;
     while (len < RL_CORNER_CHAIN)
@@ -1307,7 +1305,45 @@ boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
         crossed[len] = nd;
         cur = next;
     }
-    far = RL_CornerFar(mo, chain, len, 0, mo->x, mo->y, mo->floorz, max_dist);
+    return len;
+}
+
+// No straight way on from chain[far]: a closed door ahead (its cell, or a
+// step across a thin one) -- the first cell past it, *door its sector; else
+// the path's next cell.
+static int RL_CornerStep(const int *chain, const int *crossed, int len, int far, int *door)
+{
+    int i, sec = -1;
+    for (i = far + 1; i < len && i <= far + 4 && sec < 0; i++)
+    {
+        if (crossed[i] >= 0)
+            sec = crossed[i];
+        else if (rl_gsec[chain[i]] >= 0 && RL_Passage(&sectors[rl_gsec[chain[i]]]) == RL_DOOR)
+            sec = rl_gsec[chain[i]];
+    }
+    if (sec < 0)
+        return far + 1;
+    for (i = far + 1; i < len - 1 && (rl_gsec[chain[i]] == sec || crossed[i + 1] == sec); i++)
+        ;
+    *door = sec;
+    return i;
+}
+
+static int RL_CornerRoom(mobj_t *mo, const int *chain, int len, int pick);
+
+boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    static int chain[RL_CORNER_CHAIN], crossed[RL_CORNER_CHAIN];
+    int len, cur, far, pick;
+
+    *door = -1;
+    if (mo == NULL || gamestate != GS_LEVEL)
+        return false;
+    len = RL_CornerChain(mo, chain, crossed);
+    if (len == 0)
+        return false;
+    far = RL_CornerFar(mo, chain, len, 0, mo->x, mo->y, mo->floorz, max_dist, mo->x, mo->y);
     // At the corner already: the next one on, from it.
     {
         double ex = (RL_CellX(chain[far]) - mo->x) / (double) FRACUNIT;
@@ -1316,7 +1352,7 @@ boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
         if (far < len - 1 && sqrt(ex * ex + ey * ey) < RL_CORNER_NEAR
             && RL_Stand(mo, RL_CellX(chain[far]), RL_CellY(chain[far]), &z))
             far = RL_CornerFar(mo, chain, len, far, RL_CellX(chain[far]), RL_CellY(chain[far]),
-                               z, max_dist);
+                               z, max_dist, mo->x, mo->y);
     }
     pick = far;
     if (far < len - 1)
@@ -1324,34 +1360,22 @@ boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
         double ex = (RL_CellX(chain[far]) - mo->x) / (double) FRACUNIT;
         double ey = (RL_CellY(chain[far]) - mo->y) / (double) FRACUNIT;
         if (sqrt(ex * ex + ey * ey) < RL_CORNER_NEAR)
-        {
-            // Still no way on in a straight line: a closed door ahead (its cell,
-            // or a step across a thin one) -- the first cell past it; else the
-            // path's next cell.
-            int i, sec = -1;
-            for (i = far + 1; i < len && i <= far + 4 && sec < 0; i++)
-            {
-                if (crossed[i] >= 0)
-                    sec = crossed[i];
-                else if (rl_gsec[chain[i]] >= 0 && RL_Passage(&sectors[rl_gsec[chain[i]]]) == RL_DOOR)
-                    sec = rl_gsec[chain[i]];
-            }
-            if (sec >= 0)
-            {
-                for (i = far + 1; i < len - 1 && (rl_gsec[chain[i]] == sec || crossed[i + 1] == sec); i++)
-                    ;
-                pick = i;
-                *door = sec;
-            }
-            else
-                pick = far + 1;
-        }
+            pick = RL_CornerStep(chain, crossed, len, far, door);   // still no way on in a straight line
     }
-    // The target room's first cell: on into the room the way the path came in
-    // (RL_FrontierPoint's rule), so reaching it -- within the env's reach -- is
-    // being in the room; at its edge the room stayed unvisited and the same
-    // point came back.
-    cur = chain[pick];
+    cur = RL_CornerRoom(mo, chain, len, pick);
+    *x = RL_CellX(cur) >> FRACBITS;
+    *y = RL_CellY(cur) >> FRACBITS;
+    return true;
+}
+
+// The cell for a waypoint at chain[pick]: the target room's first cell (the
+// path's last) on into the room the way the path came in (RL_FrontierPoint's
+// rule), so reaching it -- within the env's reach -- is being in the room; at
+// its edge the room stayed unvisited and the same point came back. Any other
+// cell as it is.
+static int RL_CornerRoom(mobj_t *mo, const int *chain, int len, int pick)
+{
+    int cur = chain[pick];
     if (pick == len - 1 && rl_gdist[cur] == 0)
     {
         int dx, dy, k;
@@ -1410,9 +1434,332 @@ boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door)
                 cur = RL_CornerSpread(mo, chain[pick], cur);
         }
     }
-    *x = RL_CellX(cur) >> FRACBITS;
-    *y = RL_CellY(cur) >> FRACBITS;
+    return cur;
+}
+
+// ---------------------------------------------------------------------
+// Routes (2026-11-29, eval's stand-in for the VLM): a series of waypoints
+// along the way, only the current one drawn (d_waypoint.c). It is reached by
+// touch, or within RL_ROUTE_REACH map units across with its floor within 24 of
+// the player's; the next is drawn at once, a route event each time. Every
+// RL_ROUTE_CHECK tics, and after any drop of more than 24 units, a forward
+// walk of the path grid from the player (RL_RouteFlow) checks the current one
+// is still reachable; when it is not (a fall off a ledge), the nearest one
+// reachable by walking distance takes over, an earlier one too -- back to the
+// start if that is the way up. None reachable: the route is dropped ("lost").
+// WAYPOINTS ROUTE [max] builds one: RL_CornerPoint's corners one after another
+// along the whole path to the nearest unvisited room, each at most max from
+// the last; WAYPOINTS x y x y ... sets one (production, the VLM's).
+// ---------------------------------------------------------------------
+#define RL_ROUTE_MAX 64
+#define RL_ROUTE_REACH 48
+#define RL_ROUTE_CHECK 35
+static int rl_route_x[RL_ROUTE_MAX], rl_route_y[RL_ROUTE_MAX], rl_route_cell[RL_ROUTE_MAX];
+static int rl_route_n, rl_route_i;
+static int rl_route_target = -1;    // WAYPOINTS ROUTE's room (sector): visited, the route is done
+static int rl_route_check;          // gametic of the next reachability check
+static fixed_t rl_route_z;          // the player's z at the last check
+static int *rl_gfwd;                // RL_RouteFlow's distances from the player, -1 unreachable
+static int rl_gfwd_n;
+
+static void RL_RouteEvent(const char *why)
+{
+    RL_Emit("{\"event\":\"route\",\"why\":\"%s\",\"i\":%d,\"n\":%d,\"gametic\":%d}",
+            why, rl_route_i, rl_route_n, gametic);
+}
+
+void RL_RouteClear(void)
+{
+    rl_route_n = rl_route_i = 0;
+    rl_route_target = -1;
+}
+
+// The route's [index, count] for the state line; false with none.
+boolean RL_RouteGet(int *i, int *n)
+{
+    if (rl_route_n <= 0)
+        return false;
+    *i = rl_route_i;
+    *n = rl_route_n;
     return true;
+}
+
+// The grid cell for (x, y): its own when standable, else the nearest
+// standable of the 3x3 around it; -1 none (or no grid).
+static int RL_CellAt(int x, int y)
+{
+    int gx = (x - rl_gx0) / RL_CELL, gy = (y - rl_gy0) / RL_CELL, k, best = -1;
+    double bd = 0;
+    if (rl_gsec == NULL || x < rl_gx0 || y < rl_gy0)
+        return -1;
+    for (k = 0; k < 9; k++)
+    {
+        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c;
+        double ex, ey;
+        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
+            continue;
+        c = cy * rl_gw + cx;
+        if (rl_gsec[c] < 0)
+            continue;
+        ex = (RL_CellX(c) >> FRACBITS) - x;
+        ey = (RL_CellY(c) >> FRACBITS) - y;
+        if (best < 0 || ex * ex + ey * ey < bd)
+        {
+            best = c;
+            bd = ex * ex + ey * ey;
+        }
+    }
+    return best;
+}
+
+static void RL_RouteShow(const char *why)
+{
+    D_WaypointSet(rl_route_x[rl_route_i], rl_route_y[rl_route_i]);
+    rl_route_check = gametic + RL_ROUTE_CHECK;
+    if (players[consoleplayer].mo != NULL)
+        rl_route_z = players[consoleplayer].mo->z;
+    RL_RouteEvent(why);
+}
+
+// Set a route of n points (map units); the first drawn. The path grid is
+// built first, for the points' cells.
+void RL_RouteSet(const int *xs, const int *ys, int n)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    double best;
+    int k;
+    RL_RouteClear();
+    if (mo == NULL || gamestate != GS_LEVEL || n <= 0)
+        return;
+    RL_PathStart(mo, &best);            // the grid (and the field's doors) current
+    if (n > RL_ROUTE_MAX)
+        n = RL_ROUTE_MAX;
+    for (k = 0; k < n; k++)
+    {
+        rl_route_x[k] = xs[k];
+        rl_route_y[k] = ys[k];
+        rl_route_cell[k] = RL_CellAt(xs[k], ys[k]);
+    }
+    rl_route_n = n;
+    rl_route_i = 0;
+    RL_RouteShow("set");
+}
+
+// WAYPOINTS ROUTE [max]: the corners along the path to the nearest unvisited
+// room (RL_CornerPoint's rules: the farthest path cell reachable in a straight
+// line from the last point, at most max_dist on; past a closed door blocking
+// the way; the target room's cell pushed into the room). The point count, 0
+// when there is no path.
+int RL_RouteBuild(int max_dist)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    static int chain[RL_CORNER_CHAIN], crossed[RL_CORNER_CHAIN];
+    int xs[RL_ROUTE_MAX], ys[RL_ROUTE_MAX], len, from = 0, n = 0, pick = 0, door;
+    fixed_t ox, oy, oz;
+
+    RL_RouteClear();
+    if (mo == NULL || gamestate != GS_LEVEL)
+        return 0;
+    len = RL_CornerChain(mo, chain, crossed);
+    if (len == 0)
+        return 0;
+    ox = mo->x;
+    oy = mo->y;
+    oz = mo->floorz;
+    while (from < len - 1 && n < RL_ROUTE_MAX)
+    {
+        int far = RL_CornerFar(mo, chain, len, from, ox, oy, oz, max_dist, ox, oy);
+        fixed_t z;
+        door = -1;
+        pick = far > from ? far : RL_CornerStep(chain, crossed, len, from, &door);
+        xs[n] = RL_CellX(chain[pick]) >> FRACBITS;
+        ys[n] = RL_CellY(chain[pick]) >> FRACBITS;
+        n++;
+        ox = RL_CellX(chain[pick]);
+        oy = RL_CellY(chain[pick]);
+        if (RL_Stand(mo, ox, oy, &z))
+            oz = z;
+        from = pick;
+    }
+    if (n == 0 || pick == len - 1)
+    {
+        // The last point the target room's cell, pushed into the room.
+        int c = RL_CornerRoom(mo, chain, len, len - 1);
+        if (n == 0)
+            n = 1;
+        xs[n - 1] = RL_CellX(c) >> FRACBITS;
+        ys[n - 1] = RL_CellY(c) >> FRACBITS;
+    }
+    RL_RouteSet(xs, ys, n);
+    rl_route_target = rl_gsec[chain[len - 1]];   // done when the room is visited, however the player got there
+    return rl_route_n;
+}
+
+// Walking distances from the player to every cell (forward over the grid's
+// edges, by RL_StepCost, through doors the player can pass) into rl_gfwd; -1
+// unreachable. The start: the cells around the player it can walk to in a
+// straight line (RL_Reach), at their straight distance.
+static void RL_RouteFlow(mobj_t *mo)
+{
+    int n = rl_gw * rl_gh, hn = 0, k;
+    int px = (mo->x >> FRACBITS) - rl_gx0, py = (mo->y >> FRACBITS) - rl_gy0;
+    int gx = px >= 0 ? px / RL_CELL : -1, gy = py >= 0 ? py / RL_CELL : -1;
+    int *heap, *hkey;
+
+    if (rl_gfwd == NULL || rl_gfwd_n != n)
+    {
+        free(rl_gfwd);
+        rl_gfwd = malloc(n * sizeof(int));
+        rl_gfwd_n = n;
+    }
+    for (k = 0; k < n; k++)
+        rl_gfwd[k] = -1;
+    heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
+    hkey = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
+#define RL_FPUSH(cell, key) do { int at_ = hn++; \
+        while (at_ > 0 && hkey[(at_ - 1) / 2] > (key)) { \
+            heap[at_] = heap[(at_ - 1) / 2]; hkey[at_] = hkey[(at_ - 1) / 2]; at_ = (at_ - 1) / 2; } \
+        heap[at_] = (cell); hkey[at_] = (key); } while (0)
+    for (k = 0; k < 9; k++)
+    {
+        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c, v;
+        double ex, ey;
+        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
+            continue;
+        c = cy * rl_gw + cx;
+        if (rl_gsec[c] < 0 || !RL_Reach(mo, RL_CellX(c), RL_CellY(c)))
+            continue;
+        ex = (RL_CellX(c) - mo->x) / (double) FRACUNIT;
+        ey = (RL_CellY(c) - mo->y) / (double) FRACUNIT;
+        v = (int) sqrt(ex * ex + ey * ey);
+        if (rl_gfwd[c] < 0 || v < rl_gfwd[c])
+        {
+            rl_gfwd[c] = v;
+            RL_FPUSH(c, v);
+        }
+    }
+    while (hn > 0)
+    {
+        int cur = heap[0], key = hkey[0], lastc, lastk, at = 0, d;
+        hn--;
+        lastc = heap[hn];
+        lastk = hkey[hn];
+        while (2 * at + 1 < hn)
+        {
+            int ch = 2 * at + 1;
+            if (ch + 1 < hn && hkey[ch + 1] < hkey[ch])
+                ch++;
+            if (hkey[ch] >= lastk)
+                break;
+            heap[at] = heap[ch];
+            hkey[at] = hkey[ch];
+            at = ch;
+        }
+        heap[at] = lastc;
+        hkey[at] = lastk;
+        if (key > rl_gfwd[cur])
+            continue;                       // a stale entry
+        for (d = 0; d < 8; d++)
+        {
+            int nx = cur % rl_gw + rl_dx[d], ny = cur / rl_gw + rl_dy[d], nc, door, nd;
+            if (!(rl_gedge[cur] & (1 << d)) || nx < 0 || ny < 0 || nx >= rl_gw || ny >= rl_gh)
+                continue;
+            nc = ny * rl_gw + nx;
+            door = rl_gdoor[cur * 8 + d];
+            if (door >= 0 && !rl_doorok[door])
+                continue;
+            nd = key + RL_StepCost(cur, d);
+            if (rl_gfwd[nc] < 0 || nd < rl_gfwd[nc])
+            {
+                rl_gfwd[nc] = nd;
+                if (hn < n * 8)
+                    RL_FPUSH(nc, nd);
+            }
+        }
+    }
+#undef RL_FPUSH
+    free(heap);
+    free(hkey);
+}
+
+// The current point still reachable? Else the nearest reachable one by
+// walking distance ("switch"), or the route dropped ("lost").
+static void RL_RouteCheck(mobj_t *mo)
+{
+    double best;
+    int k, pick = -1;
+    RL_PathStart(mo, &best);            // the grid and the doors the player can pass, current
+    if (rl_gsec == NULL)
+        return;
+    RL_RouteFlow(mo);
+    if (rl_route_cell[rl_route_i] >= 0 && rl_gfwd[rl_route_cell[rl_route_i]] >= 0)
+        return;
+    for (k = 0; k < rl_route_n; k++)
+    {
+        int c = rl_route_cell[k];
+        if (c >= 0 && rl_gfwd[c] >= 0 && (pick < 0 || rl_gfwd[c] < rl_gfwd[rl_route_cell[pick]]))
+            pick = k;
+    }
+    if (pick < 0)
+    {
+        D_WaypointClear();
+        RL_RouteEvent("lost");
+        RL_RouteClear();
+        return;
+    }
+    if (pick != rl_route_i)
+    {
+        rl_route_i = pick;
+        RL_RouteShow("switch");
+    }
+}
+
+// Every tic (after D_WaypointTick): reached, next; off course, switch.
+void RL_RouteTick(void)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    int wx, wy;
+    if (rl_route_n <= 0 || mo == NULL || gamestate != GS_LEVEL || players[consoleplayer].health <= 0)
+        return;
+    if (rl_route_target >= 0 && T_SectorVisited(rl_route_target))
+    {
+        // Its room reached (another way too): done, a new route from here. On the
+        // last point -- the room's own, a little inside it -- that is reaching it.
+        if (rl_route_i == rl_route_n - 1 && D_WaypointGet(&wx, &wy))
+            RL_Emit("{\"event\":\"waypoint_reached\",\"x\":%d,\"y\":%d,\"gametic\":%d}", wx, wy, gametic);
+        D_WaypointClear();
+        rl_route_i = rl_route_n;
+        RL_RouteEvent("done");
+        RL_RouteClear();
+        return;
+    }
+    if (!D_WaypointGet(&wx, &wy))
+        ;                                    // touched: D_WaypointTick sent waypoint_reached
+    else
+    {
+        double ex = (mo->x >> FRACBITS) - wx, ey = (mo->y >> FRACBITS) - wy;
+        fixed_t dz = R_PointInSubsector(wx << FRACBITS, wy << FRACBITS)->sector->floorheight - mo->z;
+        if (sqrt(ex * ex + ey * ey) > RL_ROUTE_REACH || dz > 24 * FRACUNIT || dz < -24 * FRACUNIT)
+        {
+            if (gametic >= rl_route_check || rl_route_z - mo->z > 24 * FRACUNIT)
+            {
+                rl_route_check = gametic + RL_ROUTE_CHECK;
+                rl_route_z = mo->z;
+                RL_RouteCheck(mo);
+            }
+            return;
+        }
+        D_WaypointClear();
+        RL_Emit("{\"event\":\"waypoint_reached\",\"x\":%d,\"y\":%d,\"gametic\":%d}", wx, wy, gametic);
+    }
+    if (++rl_route_i >= rl_route_n)
+    {
+        rl_route_i = rl_route_n;
+        RL_RouteEvent("done");
+        RL_RouteClear();
+        return;
+    }
+    RL_RouteShow("next");
 }
 
 static int RL_PathQuery(mobj_t *mo, int *rel, boolean *rel_ok)
@@ -2054,6 +2401,8 @@ void RL_EmitState(const char *why, int tics)
             int wx, wy;
             if (D_WaypointGet(&wx, &wy))
                 RL_PUT(",\"waypoint\":[%d,%d]", wx, wy);   // WAYPOINT set, not yet reached
+            if (RL_RouteGet(&wx, &wy))
+                RL_PUT(",\"route\":[%d,%d]", wx, wy);      // WAYPOINTS: [current index, count]
         }
 
         // Key colours held, as a mask (1 blue, 2 yellow, 4 red): a
@@ -2502,6 +2851,7 @@ void RL_LevelSetup(void)
     rl_item = NULL;
     rl_passage_dirty = true;
     rl_graph_dirty = true;
+    RL_RouteClear();         // a route belongs to its level (the waypoint is cleared too)
     rl_spawn_purge = true;   // a LOAD unarchives the save's mobjs after this
     rl_drill = false;        // a LOAD ends a drill: the env sends DRILL ON again
     rl_drill_aim = 0;

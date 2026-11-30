@@ -86,6 +86,15 @@ boolean RL_FrontierPoint(int *x, int *y, int *door, boolean *far);
 // closed door blocking the way (*door its sector, else -1).
 boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door);
 
+// Routes (2026-11-29): WAYPOINTS x y x y ... / WAYPOINTS ROUTE [max] -- a
+// series of waypoints, only the current one drawn, the next on reaching it,
+// the nearest reachable one when off course (RL_RouteTick, every tic).
+void RL_RouteSet(const int *xs, const int *ys, int n);
+int RL_RouteBuild(int max_dist);
+void RL_RouteClear(void);
+boolean RL_RouteGet(int *i, int *n);
+void RL_RouteTick(void);
+
 // Copy the current screen (I_VideoBuffer, 320x200 8-bit), the
 // palette and the depth buffer into the -shm segment. No-op without -shm.
 void RL_PublishFrame(void);
