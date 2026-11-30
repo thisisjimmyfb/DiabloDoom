@@ -302,6 +302,10 @@ class RewardConfig:
     momentum_flip_window: int = 20        # 4 before (keys); running full speed to a stop takes ~7 tics
     momentum_flip_speed: float = 4.0      # units a tic (running tops out at ~16.7; random keys wander ~3)
     momentum_flip_cos: float = 0.0
+    # Melee exempt (2026-11-28): with fists or the chainsaw no flip costs -- stepping in
+    # and out is melee itself, and the charge landed on the switch from the gun drills'
+    # backing off to walking in (the policy backed off with fists, 47 % of steps).
+    momentum_flip_melee: bool = False
     # Falls (2026-11-16): a quick large drop usually means the player left
     # the path the map intends. A fall is an unbroken run of tics going
     # down that at some point drops faster than fall_speed units a tic
@@ -364,6 +368,8 @@ class RewardConfig:
     # Only the nearest, so many don't pay more; a change of distance, never a per-tic pay,
     # so holding the band or stalling a fight earns nothing.
     range: float = 0.015              # 0.01 before 2026-11-20
+    range_melee: float = 0.1          # fists and chainsaw (MELEE_GUNS), 2026-11-27: range for them before; the still melee drill's 10-90 units out paid at most 1.35
+    range_view: int = 45              # 2026-11-27: moving toward the band pays only with the monster within this many degrees of the facing (the 90-degree view); away always costs. Any facing before: the policy backed into monsters facing away
     # Aim (2026-11-21): each step whose action presses fire (while a living
     # monster is in line of sight -- the engine's foe_dist, any direction --
     # until 2026-11-24; with or without one since; a projectile gun, a press
@@ -1155,8 +1161,11 @@ class DiabloDoomEnv(gym.Env):
                 self._flip_v = None
             elif sp >= rc.momentum_flip_speed:
                 u = self._flip_v
+                # if (u is not None and self._tics - u[2] <= rc.momentum_flip_window
+                #         and (vx * u[0] + vy * u[1]) / (sp * np.hypot(u[0], u[1])) < rc.momentum_flip_cos):   (before the melee exemption)
                 if (u is not None and self._tics - u[2] <= rc.momentum_flip_window
-                        and (vx * u[0] + vy * u[1]) / (sp * np.hypot(u[0], u[1])) < rc.momentum_flip_cos):
+                        and (vx * u[0] + vy * u[1]) / (sp * np.hypot(u[0], u[1])) < rc.momentum_flip_cos
+                        and (rc.momentum_flip_melee or d.get("weapon") not in MELEE_GUNS)):
                     add("momentum_flip", rc.momentum_flip)
                 self._flip_v = (vx, vy, self._tics)
 
@@ -1191,7 +1200,12 @@ class DiabloDoomEnv(gym.Env):
             lo, hi = RANGE_BANDS.get(d.get("weapon"), (0, 10 ** 9))
             off = lambda x: max(0, lo - x) + max(0, x - hi)
             if abs(d["foe_dist"] - prev["foe_dist"]) <= 64:   # a jump: another monster
-                add("range", rc.range * float(off(prev["foe_dist"]) - off(d["foe_dist"])))
+                # add("range", rc.range * float(off(prev["foe_dist"]) - off(d["foe_dist"])))   (one rate for every weapon before 2026-11-27)
+                k = rc.range_melee if d.get("weapon") in MELEE_GUNS else rc.range
+                gain = float(off(prev["foe_dist"]) - off(d["foe_dist"]))
+                if gain > 0 and abs(d.get("foe_rel", 0)) > rc.range_view:   # no foe_rel (an engine before it): as before
+                    gain = 0.0                     # closing in while facing away pays nothing
+                add("range", k * gain)
 
         # Practice item approach (RewardConfig.item_approach): distance
         # closed toward the item lying since the step began.

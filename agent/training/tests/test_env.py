@@ -411,7 +411,7 @@ def test_range():
     assert got == [0, 0.5, -0.2, 0, 0, 0, 0, 0, -0.1], got
     e = _fake_explore(only, [at(100, 0), at(60, 0), at(40, 0)])       # fists: 0..80
     got = [round(e.step(walk)[1], 6) for _ in range(3)]
-    assert got == [0, 0.2, 0], got
+    assert got == [0, round(only.range_melee * 20, 6), 0], got     # 20 units closer at range_melee a unit
 
 
 def test_turn():
