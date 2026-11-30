@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, door_pairs, proj_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, proj_pairs,
                    load_policy_weights, parse_mix,
                    FREE_CORES, available_cores, default_groups, env_label, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -160,7 +160,8 @@ def main():
     # drill_types = [t for t in ("combat", "aim", "proj", "waypoint") for _ in range(mix[t])]
     # drill_types = [t for t in ("combat", "aim", "proj", "waypoint", "door") for _ in range(mix[t])]   (before melee)
     # drill_types = [t for t in ("combat", "aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the combat drill removed 2026-11-24)
-    drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]
+    # drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the door drill removed 2026-11-29)
+    drill_types = [t for t in ("aim", "proj", "melee", "waypoint") for _ in range(mix[t])]
     group_types = rot_types + drill_types
     # dpairs = drill_pairs(iwads)            # the drill maps (model.DRILL_MAPS; the combat drill's, removed 2026-11-24)
     # The aim drill (2026-11-22): every training map (--maps; 'all' for every
@@ -178,15 +179,13 @@ def main():
     wpairs = [wpairs[i] for i in np.random.default_rng(args.map_seed + 3).permutation(len(wpairs))]
     # pairs_of = {"combat": dpairs, "waypoint": dpairs, "aim": apairs, "proj": ppairs}
     # The door drill (2026-11-24): model.DOOR_MAPS minus the eval maps, shuffled once.
-    opairs = door_pairs(iwads, eval_maps)
-    opairs = [opairs[i] for i in np.random.default_rng(args.map_seed + 4).permutation(len(opairs))]
-    if "door" in drill_types and not opairs:
-        raise SystemExit(f"--mix {args.mix}: the door drill needs an IWAD with DOOR_MAPS in --iwads (DOOM, FREEDOOM1)")
+    # (removed 2026-11-29: door_pairs(iwads, eval_maps), shuffled with --map-seed + 4)
     # The melee drill (2026-11-24): the aim drill's maps (--maps), its own shuffle.
     mpairs = all_pairs(iwads, maps)
     mpairs = [mpairs[i] for i in np.random.default_rng(args.map_seed + 5).permutation(len(mpairs))]
     # pairs_of = {"combat": dpairs, "waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}
-    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}
+    # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}   (before 2026-11-29)
+    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
     # if any(t != "aim" for t in drill_types) and not dpairs:   (before the proj drill)

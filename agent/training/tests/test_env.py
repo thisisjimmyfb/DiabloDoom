@@ -1133,14 +1133,14 @@ def test_use_miss():
     assert got == [-1.0, 0.0, 0.0]
 
 
-def test_door_reward():
-    """door (2026-11-24): a USE setting a fully shut door moving pays door on
-    its step, each opening; mechanism leaves the door sectors out (a switch's
-    line still pays once). Engine faked."""
+def test_mechanism_skips_doors():
+    """mechanism leaves the door sectors out (2026-11-24; the door reward paid
+    them until 2026-11-29, since nothing): opening a door pays no mechanism, a
+    switch's line still pays once. Engine faked."""
     only = RewardConfig(sector=0, exit=0, mechanism=5.0, consult_hit=0, trigger_miss=0,
                         consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0, waypoint=0, use_miss=0, door=10.0)
+                        fall=0, wall_look=0, waypoint=0, use_miss=0)
     e = make_env(rewards=only, max_tics=100000)
     door = {"event": "use", "sectors": [7], "lines": [], "doors": [7], "closed": [7]}
     script = iter([
@@ -1163,7 +1163,8 @@ def test_door_reward():
     e._stack.reset(e._frame())
     u = ACTIONS.index("USE")
     got = [e.step(u)[4]["terms"] for _ in range(4)]
-    assert [t.get("door", 0.0) for t in got] == [10.0, 0.0, 10.0, 0.0]
+    # assert [t.get("door", 0.0) for t in got] == [10.0, 0.0, 10.0, 0.0]   (the door reward, until 2026-11-29)
+    assert not any("door" in t for t in got)
     assert [t.get("mechanism", 0.0) for t in got] == [0.0, 0.0, 0.0, 5.0]
 
 

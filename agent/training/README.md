@@ -158,8 +158,10 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   while turning the other (A+R or D+L, `env.ORBITS`), the orbit the first per-key aim run
   used to hold its harmless monsters in the crosshair while backing off.
   USE earns only `mechanism` (`use_miss` and `use_wall` removed
-  2026-11-18); since 2026-11-24 a door opened from shut pays `door` (10, one-off, each
-  opening; `mechanism` no longer pays doors) and a USE at nothing costs `use_miss` (-1, one-off).
+  2026-11-18); from 2026-11-24 to 2026-11-29 a door opened from shut paid `door` (10, one-off, each
+  opening; removed: the policy opened doors without it, and it pulled against `use_miss`
+  on the USE key -- since then a door pays nothing itself, the room behind it pays `sector`,
+  and `mechanism` still leaves doors out) and a USE at nothing costs `use_miss` (-1, one-off).
   Fast movement (`fast`, 0 since 2026-11-20: with combat, moving for its
   own sake shouldn't pay) paid back the clock only going forward (`fast_forward`,
   2026-11-16): scaled by the cosine between the movement and the way on
@@ -355,8 +357,8 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `proj_drill_self` (100 %, full, with `proj_drill_player_hp` 10 x the player's max HP since 2026-11-28; 1 % before); it plays `model.PROJ_MAPS`, the maps where its monsters can't crowd the player (islands, ledges));
   `melee` (2026-11-24), the melee drill (the aim drill's world and maps with fists or the
   chainsaw, `melee_drill_damage` (100 %; 10 % at first)); `waypoint`, the waypoint drill (every map since 2026-11-24,
-  endless waypoints in view, frequent practice items, half uniques); `door` (2026-11-24), the door drill
-  (`model.DOOR_MAPS`, teleported in front of a closed door, the waypoint behind it); `maze` (rotating maps, monsters
+  endless waypoints in view, frequent practice items, half uniques); `door` (2026-11-24 to 2026-11-29, removed: the policy
+  opened doors without it), the door drill (teleported in front of a closed door, the waypoint behind it); `maze` (rotating maps, monsters
   hidden, no waypoints); `mixed` (rotating maps, monsters and waypoints; since 2026-11-25 the waypoints lead to the nearest
   unvisited room, just past the first door on the path, else into the room, else 12 cells on the way --
   `WAYPOINT FRONTIER`, no count limit). Every type has the
