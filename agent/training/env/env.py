@@ -64,6 +64,10 @@ FIRES = frozenset(i for i, a in enumerate(ACTIONS) if action_fires(a))
 TURNS = frozenset(i for i, a in enumerate(ACTIONS) if held_keys(a) & {"L", "R"})
 # The actions that use (2026-11-29; USE alone before).
 USES = frozenset([USE, *range(USE_PRESS, len(ACTIONS))])
+# The actions that circle-strafe (2026-11-28): strafing one way while
+# turning the other (A+R or D+L), the orbit that keeps a point ahead centred.
+ORBITS = frozenset(i for i, a in enumerate(ACTIONS)
+                   if {"A", "R"} <= held_keys(a) or {"D", "L"} <= held_keys(a))
 # Per-key policy output (2026-11-28; one softmax over ACTIONS before): the
 # policy turns each key on or off, and model.keys_to_actions maps the keys
 # to an ACTIONS index: W+S, A+D and L+R cancel (as held keys do), CONSULT
@@ -287,9 +291,18 @@ class RewardConfig:
     # and turn then conflicted: re-acquiring an attacker cost).
     # Charged on each turning step, chained (2026-11-21; summed and paid at
     # the rollout's end before, so every step carried the same cost).
-    turn: float = -0.1                # -0.01 before 2026-11-20
+    # turn: float = -0.1                # -0.01 before 2026-11-20
+    turn: float = 0.0                 # off 2026-11-27: drill monsters never attack, so the combat exemption never applied and following a target cost (-0.1 before)
     turn_combat_tics: int = 105       # 3 s
     turn_waste_window: int = 8
+    # Circle strafing (2026-11-28): each tic of a step that strafes one way
+    # while turning the other (ORBITS: A+R, D+L) costs orbit, chained. The
+    # aim drill's per-key policy orbited its (harmless) monsters while
+    # backing off, since an orbit keeps the crosshair on them for track;
+    # strafing or turning alone still tracks for free. 0: off.
+    # orbit: float = -1.0   (2026-11-28 at first: a fresh per-key policy orbits ~12% of steps by chance,
+    #                         about -60 a rollout, and dropped the turn keys altogether: 0.49 -> 0.00 in the gun drills)
+    orbit: float = -0.2
     # Momentum flips (2026-11-24): a step whose velocity (its x/y change a
     # tic) is momentum_flip_speed or more and turned more than 90 degrees
     # (cos < momentum_flip_cos) from the last such velocity, at most
@@ -1367,6 +1380,8 @@ class DiabloDoomEnv(gym.Env):
         # Turning (RewardConfig.turn), on its step; in combat, turning is free.
         if a in TURNS and not 0 <= age <= rc.turn_combat_tics:
             add("turn", rc.turn * tics)
+        if a in ORBITS and rc.orbit:
+            add("orbit", rc.orbit * tics)
         # Waypoints not reached, paid when a goal ends the rollout early.
         if end in ("exit", "key", "portal") and self._wp_on and self._wp_count > 0:
             add("waypoint", rc.waypoint * max(self._wp_count - self._wp_stats[1], 0))

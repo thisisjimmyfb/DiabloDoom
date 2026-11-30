@@ -421,7 +421,7 @@ def test_turn():
     faked, one tic per step."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
                         consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
-                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=-1.0)
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, orbit=0, turn=-1.0)
 
     def at(age=-1):
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "attack_age": age}, []

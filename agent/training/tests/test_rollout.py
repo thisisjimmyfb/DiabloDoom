@@ -107,9 +107,9 @@ def test_keys_to_actions():
     # assert act("W", "USE", "CTRL") == "USE" and act("USE", "CONSULT") == "CONSULT"   (USE alone, before 2026-11-29)
     assert act("USE") == "USE" and act("USE", "CONSULT") == "CONSULT"
     assert act("W", "L", "USE", "CTRL") == "PRESS WL CTRL;USE" and act("W", "S", "USE") == "USE"
-    from env.env import FIRES, TURNS, USES
+    from env.env import FIRES, ORBITS, TURNS, USES
     i = ACTIONS.index
-    assert i("PRESS WL CTRL;USE") in FIRES & TURNS & USES
+    assert i("PRESS WL CTRL;USE") in FIRES & TURNS & USES and i("PRESS AR;USE") in ORBITS - FIRES
     assert i("PRESS S;USE") in USES - TURNS and i("PRESS WL CTRL") not in USES
     k = torch.bernoulli(torch.full((64, len(KEYS)), 0.5))
     assert torch.equal(unpack_keys(pack_keys(k)), k)

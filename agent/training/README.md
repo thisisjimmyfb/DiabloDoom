@@ -154,6 +154,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   since 2026-11-24 a step moving 4+ units a tic more than 90 degrees from the last such velocity
   (within 20 tics), any direction, strafing too (before: W within 4 tics of S, or S of W, one-off,
   which at a fresh policy's entropy charged most W/S presses and bred moving less).
+  Circle-strafing costs `orbit` (-0.2 a tic since 2026-11-29; -1 at first, which made the gun drills stop turning altogether; chained): a step strafing one way
+  while turning the other (A+R or D+L, `env.ORBITS`), the orbit the first per-key aim run
+  used to hold its harmless monsters in the crosshair while backing off.
   USE earns only `mechanism` (`use_miss` and `use_wall` removed
   2026-11-18); since 2026-11-24 a door opened from shut pays `door` (10, one-off, each
   opening; `mechanism` no longer pays doors) and a USE at nothing costs `use_miss` (-1, one-off).
