@@ -668,6 +668,15 @@ void A_Chase (mobj_t*	actor)
 
     if (actor->reactiontime)
 	actor->reactiontime--;
+
+    // -rlenv melee drill (2026-11-27, DRILL ON AIM ... STILL): its monsters
+    // stand where they spawned, facing the player.
+    if (RL_DrillStill(actor))
+    {
+	if (actor->target)
+	    actor->angle = R_PointToAngle2(actor->x, actor->y, actor->target->x, actor->target->y);
+	return;
+    }
 				
 
     // modify target threshold

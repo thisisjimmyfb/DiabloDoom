@@ -636,15 +636,25 @@ class EnvConfig:
     # and the unique share, percent.
     drill_item_tics: int = 175
     # The aim drill's (2026-11-22): the player's damage to its monster, percent.
-    aim_drill_damage: int = 10
+    # aim_drill_damage: int = 10
+    aim_drill_damage: int = 100       # full (2026-11-28): the game's own damage; aim_drill_hp makes it last instead (10 % before)
+    aim_drill_hp: int = 10            # the drill monsters' HP multiplier (2026-11-28, the engine's DRILL ON ... HP <mult>)
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
+    melee_drill_hp: int = 1           # 2026-11-28: full HP, as its full damage (at 10 % nothing died)
+    melee_drill_still: bool = True    # 2026-11-27: its monsters stand still (DRILL ON AIM ... STILL), so closing in is the player's: they chased before, so waiting paid and the policy backed off as with the guns
     # proj_drill_damage: int = 10       # the proj drill's (2026-11-23), the player's own splash too
     # proj_drill_damage: int = 100      # the proj drill's (2026-11-23): full, the monsters crowded the player at 10
     # proj_drill_damage: int = 10000    # the proj drill's: 100x, splash kills a crowd (crowd control)
-    proj_drill_damage: int = 1000     # the proj drill's: 10x, crowd control
-    proj_drill_self: int = 1          # the proj drill's: the player's own splash, percent
+    # proj_drill_damage: int = 1000     # the proj drill's: 10x, crowd control
+    # proj_drill_damage: int = 100      # full (2026-11-26): at 10x splash at a wall killed, so the policy aimed at walls; PROJ_MAPS keep the crowd off
+    # proj_drill_damage: int = 10       # 10 % (2026-11-26), with proj_drill_remove (a direct hit removed the monster; dropped 2026-11-28)
+    proj_drill_damage: int = 100      # full (2026-11-28): the game's own damage; proj_drill_hp makes it last instead
+    proj_drill_hp: int = 3            # the drill monsters' HP multiplier (2026-11-28; 10 at first that day: about 0.01 kills a rollout, the misses never paid off)
+    # proj_drill_self: int = 1          # the proj drill's: the player's own splash, percent
+    proj_drill_self: int = 100        # full (2026-11-28): the game's own splash damage; proj_drill_player_hp makes it survivable instead (1 % before)
+    proj_drill_player_hp: int = 10    # the player's max HP multiplier in the proj drill (2026-11-28, the engine's PLAYERHP <mult>)
     drill_item_unique: int = 50
 
 
@@ -839,9 +849,14 @@ class DiabloDoomEnv(gym.Env):
         else:
             self._gun_line = None
         if self._drill:
-            d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage}" if self._type == "aim"
-                                       else f"DRILL ON AIM {self.cfg.melee_drill_damage}" if self._type == "melee"
-                                       else f"DRILL ON PROJ {self.cfg.proj_drill_damage} {self.cfg.proj_drill_self}" if self._type == "proj"
+            # (before HP <mult>, 2026-11-28: no HP part; the proj drill's REMOVE 2026-11-26 to 2026-11-28)
+            d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage} HP {self.cfg.aim_drill_hp}" if self._type == "aim"
+                                       # else f"DRILL ON AIM {self.cfg.melee_drill_damage}" if self._type == "melee"   (before STILL, 2026-11-27)
+                                       else f"DRILL ON AIM {self.cfg.melee_drill_damage} HP {self.cfg.melee_drill_hp}"
+                                            + (" STILL" if self.cfg.melee_drill_still else "") if self._type == "melee"
+                                       else f"DRILL ON PROJ {self.cfg.proj_drill_damage} {self.cfg.proj_drill_self} HP {self.cfg.proj_drill_hp}"
+                                            f" PLAYERHP {self.cfg.proj_drill_player_hp}"
+                                       if self._type == "proj"
                                        else "DRILL ON")
             d, _ = self.engine.command("ITEMS 0")
             # Every sector visited from the start (2026-11-20): a new room

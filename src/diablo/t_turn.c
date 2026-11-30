@@ -2668,20 +2668,42 @@ static void cmd_dispatch_one(const char *cmd)
     {
         // DRILL ON AIM [pct] (-rlenv, 2026-11-22): the aim drill (RL_DrillAim):
         // the drill's monster never attacks and takes pct% damage (10).
-        int pct = 10;
+        // STILL (2026-11-27, the melee drill's): its monsters never walk.
+        // HP <mult> (2026-11-28): its monsters spawn with mult x HP.
+        int pct = 10, hp = 1;
+        const char *h;
         sscanf(cmd + 12, "%d", &pct);
         RL_Drill(true);
         RL_DrillAim(pct);
+        RL_DrillStillSet(strstr(cmd + 12, "STILL") != NULL);
+        // if ((h = strstr(cmd + 12, "HP ")) != NULL)   (before PLAYERHP: " HP " now, so PLAYERHP's doesn't match)
+        if ((h = strstr(cmd + 12, " HP ")) != NULL)
+            sscanf(h + 4, "%d", &hp);
+        RL_DrillHpSet(hp);
+        hp = 1;                                 // PLAYERHP <mult> (2026-11-28): the player's max HP
+        if ((h = strstr(cmd + 12, "PLAYERHP ")) != NULL)
+            sscanf(h + 9, "%d", &hp);
+        RL_DrillPlayerHpSet(hp);
     }
     else if (rlenv && !strncmp(cmd, "DRILL ON PROJ", 13))
     {
         // DRILL ON PROJ [pct] [self] (-rlenv, 2026-11-23): the proj drill (RL_DrillProj):
         // 5 monsters (10 before) that never attack, far off; pct% damage (1000, 10x, for crowd control; 10, 100, 10000 before),
         // self% of the player's to itself (1; pct before).
-        int pct = 1000, self = 1;
+        // HP <mult> (2026-11-28): its monsters spawn with mult x HP; PLAYERHP <mult> the player.
+        int pct = 1000, self = 1, hp = 1;
+        const char *h;
         sscanf(cmd + 13, "%d %d", &pct, &self);
         RL_Drill(true);
         RL_DrillProj(pct, self);
+        // if ((h = strstr(cmd + 13, "HP ")) != NULL)   (before PLAYERHP: " HP " now, so PLAYERHP's doesn't match)
+        if ((h = strstr(cmd + 13, " HP ")) != NULL)
+            sscanf(h + 4, "%d", &hp);
+        RL_DrillHpSet(hp);
+        hp = 1;                                 // PLAYERHP <mult> (2026-11-28): the player's max HP
+        if ((h = strstr(cmd + 13, "PLAYERHP ")) != NULL)
+            sscanf(h + 9, "%d", &hp);
+        RL_DrillPlayerHpSet(hp);
     }
     else if (rlenv && !strcmp(cmd, "DRILLDIST"))
         RL_DrillDist();   // DRILLDIST (-rlenv, 2026-11-23): the proj drill maps' crowd test
@@ -3561,7 +3583,8 @@ void T_DrawHealthBars(void)
         barh = (int)(T_HEALTHBAR_H * scale);
         if (barh < 1)
             barh = 1;
-        frac = mo->health * 100 / mo->info->spawnhealth;
+        // frac = mo->health * 100 / mo->info->spawnhealth;   (before the drills' HP <mult>, 2026-11-28)
+        frac = mo->health * 100 / (mo->info->spawnhealth * RL_DrillHpMult(mo));
         if (frac > 100)
             frac = 100;
         if (frac < 0)

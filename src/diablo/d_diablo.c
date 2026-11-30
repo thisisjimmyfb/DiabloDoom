@@ -1329,7 +1329,8 @@ int D_MaxHealth(struct player_s *pl)
 {
     // vitality: +5 max HP per point, on top of 100 (2026-11-20: the
     // dehacked max, 200, before).
-    return MAXHEALTH + D_Stat(pl, DSTAT_VIT) * 5;
+    // return MAXHEALTH + D_Stat(pl, DSTAT_VIT) * 5;   (before the drills' PLAYERHP, 2026-11-28)
+    return (MAXHEALTH + D_Stat(pl, DSTAT_VIT) * 5) * RL_PlayerHpMult();
 }
 
 // Phase 2 backpack grid helpers.  Each backpack entry tracks the

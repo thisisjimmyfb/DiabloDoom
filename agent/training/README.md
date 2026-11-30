@@ -340,11 +340,11 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   ahead at a time, never fists, every sector visited from the start so only fighting pays);
   `aim` (2026-11-22), the aim drill (one monster ahead, every sector visited, a hitscan gun -- pistol, shotgun,
   chaingun or super shotgun -- and a monster that never attacks and takes
-  `EnvConfig.aim_drill_damage` (10) % damage, so it lives long enough to track; it plays
+  the player's full damage and `EnvConfig.aim_drill_hp` (10) x its HP (since 2026-11-28; `aim_drill_damage` 10 % damage before), so it lives long enough to track; it plays
   every training map, `--maps`, not the drill maps); `proj` (2026-11-23), the proj drill
   (a rocket launcher, plasma gun or BFG, 5 monsters 384-1280 units off in any direction that
-  never attack but chase, `EnvConfig.proj_drill_damage` (1000, 10x; 10, 100, then 10000, at first) % damage, the player's own splash
-  `proj_drill_self` (1) %; it plays `model.PROJ_MAPS`, the maps where its monsters can't crowd the player (islands, ledges));
+  never attack but chase, the player's full damage and `EnvConfig.proj_drill_hp` (3; 10 at first) x their HP (since 2026-11-28; `proj_drill_damage` 10 % with `proj_drill_remove`, a direct hit removing the monster, from 2026-11-26; 100, full, earlier that day; 1000, 10x, before; 10, 100, then 10000, at first), the player's own splash
+  `proj_drill_self` (100 %, full, with `proj_drill_player_hp` 10 x the player's max HP since 2026-11-28; 1 % before); it plays `model.PROJ_MAPS`, the maps where its monsters can't crowd the player (islands, ledges));
   `melee` (2026-11-24), the melee drill (the aim drill's world and maps with fists or the
   chainsaw, `melee_drill_damage` (100 %; 10 % at first)); `waypoint`, the waypoint drill (every map since 2026-11-24,
   endless waypoints in view, frequent practice items, half uniques); `door` (2026-11-24), the door drill
@@ -355,7 +355,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   same reward function; the drills rotate over their maps (the drill maps, `model.DRILL_MAPS`,
   went with the combat drill) every
   `--rotate-every` batches, start at the map start and end only
-  on death, the exit or `--drill-tics` (1050), outside the rotation and frontier. Each
+  on death, the exit or `--drill-tics` (525, 15 s; 1050 before 2026-11-26), outside the rotation and frontier. Each
   `rollouts.jsonl` row carries its `type`. Default `--mix aim=1,proj=1,melee=1,waypoint=1,maze=2,mixed=2`
   (`combat=3,waypoint=2,maze=1,mixed=2` before 2026-11-24); `--mix waypoint=8` trains the waypoint drill alone. See SPEC.md §5.3.
 - **Advantage:** group-normalized return (`--advantage outcome`) or the

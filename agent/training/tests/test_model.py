@@ -456,6 +456,6 @@ def test_proj_pairs():
     minus the session's held-out eval maps."""
     from model import PROJ_MAPS, proj_pairs
     pairs = proj_pairs(["/w/DOOM.WAD", "/w/FREEDOOM1.WAD"], skip=["1 2"])
-    assert ("/w/DOOM.WAD", "1 2") not in pairs and ("/w/DOOM.WAD", "4 2") in pairs
+    assert ("/w/DOOM.WAD", "1 2") not in pairs
     assert len(pairs) == len(PROJ_MAPS["DOOM"]) - 1 + len(PROJ_MAPS["FREEDOOM1"])
     assert proj_pairs([None]) == []

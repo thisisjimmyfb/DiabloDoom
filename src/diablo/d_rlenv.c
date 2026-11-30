@@ -2114,6 +2114,10 @@ static int rl_drill_n = 1;              // monsters kept: 1, the proj drill's RL
 static int rl_drill_aim;                // DRILL ON AIM <pct> (2026-11-22): the aim drill, the player's damage % to its monster (0: the combat drill); the proj drill's too
 static boolean rl_drill_proj;           // DRILL ON PROJ <pct> (2026-11-23): the proj drill
 static int rl_drill_self;               // DRILL ON PROJ <pct> <self>: the player's damage % to itself
+static int rl_drill_hp = 1;             // DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters' HP multiplier
+static int rl_drill_php = 1;            // ... PLAYERHP <mult> (2026-11-28): the player's max HP multiplier
+static mobj_t *rl_php_mo;               // the player body last filled to it (a respawn is a new one)
+static boolean rl_drill_still;          // DRILL ON AIM <pct> STILL (2026-11-27): the melee drill's monsters stand where they spawn
 #define RL_DRILL_NEAR    320            // 192 before 2026-11-20 (further: more time to line up)
 #define RL_DRILL_FAR     768            // 512 before (closer: more pressure), 768 at first
 #define RL_DRILL_PAUSE   0              // after a kill: no monster for 0..70 tics, 0-2 s (2026-11-20;
@@ -2121,6 +2125,8 @@ static int rl_drill_self;               // DRILL ON PROJ <pct> <self>: the playe
 #define RL_DRILL_VIEW    20
 #define RL_AIM_NEAR      128            // the aim drill's (2026-11-22): any map's start, small rooms too
 #define RL_AIM_VIEW      40             // anywhere on screen (the view is 90 degrees)
+#define RL_STILL_NEAR    70             // the melee (STILL) drill's (2026-11-27; RL_AIM_NEAR..RL_DRILL_FAR before; 64-128 at first): just out of
+#define RL_STILL_FAR     140            // melee reach (MELEERANGE) to about twice it, measured to the monster's near edge
 #define RL_PROJ_NEAR     384            // the proj drill's (2026-11-23): far, any direction, in sight
 #define RL_PROJ_FAR      1280
 #define RL_PROJ_N        5              // the proj drill's monsters (RL_DRILL_MAX, 10, at first)
@@ -2168,6 +2174,7 @@ void RL_LevelSetup(void)
     rl_drill = false;        // a LOAD ends a drill: the env sends DRILL ON again
     rl_drill_aim = 0;
     rl_drill_proj = false;
+    rl_drill_still = false;
     rl_drill_n = 1;
     rl_items_cmd = -1;       // and ITEMS: back to the launch flag's
     rl_items_unique = -1;
@@ -2531,6 +2538,13 @@ void RL_SpawnTick(void)
             RL_TrySpawnItem(pl->mo);
     }
 
+    // The drill's PLAYERHP (2026-11-28): a new player body starts at the raised max.
+    if (rl_drill && rl_drill_php > 1 && pl->mo != rl_php_mo)
+    {
+        pl->health = pl->mo->health = D_MaxHealth(pl);
+        rl_php_mo = pl->mo;
+    }
+
     // Each of the drill's rl_drill_n slots in turn (2026-11-23; one before).
     for (i = 0; rl_drill && i < rl_drill_n; i++)
     {
@@ -2608,6 +2622,15 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
         angle_t an = pmo->angle + (angle_t) ((int64_t) deg * (ANG90 / 90));
         mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
 
+        if (rl_drill_still)
+        {
+            // Melee reach is to the monster's box, so its radius goes on top:
+            // the near edge lands RL_STILL_NEAR..RL_STILL_FAR units away, the centre that plus the radius.
+            int r = mobjinfo[type].radius >> FRACBITS;
+            dist = RL_STILL_NEAR + r + (int) (RL_SpawnRand() % (RL_STILL_FAR - RL_STILL_NEAR + 1));
+            near = RL_STILL_NEAR + r;
+        }
+
         for (; dist >= near; dist = dist * 3 / 4)
         {
             fixed_t x = pmo->x + dist * finecosine[an >> ANGLETOFINESHIFT];
@@ -2621,6 +2644,7 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
                 continue;
             }
             mo->angle = R_PointToAngle2(x, y, pmo->x, pmo->y);   // facing the player
+            mo->health *= rl_drill_hp;                            // DRILL ... HP <mult> (2026-11-28)
             mo->target = pmo;
             // Registered before its see state (2026-11-23): setting the state runs
             // A_Chase at once, whose RL_NoAttack check missed it (after, before):
@@ -2656,6 +2680,10 @@ void RL_Drill(boolean on)
     memset(rl_drill_wait, 0, sizeof(rl_drill_wait));   // the first monsters at once
     rl_drill_aim = 0;        // DRILL ON AIM / PROJ set it after
     rl_drill_proj = false;
+    rl_drill_still = false;  // DRILL ON AIM ... STILL sets it after
+    rl_drill_hp = 1;         // ... HP <mult> sets it after
+    rl_drill_php = 1;        // ... PLAYERHP <mult> sets it after
+    rl_php_mo = NULL;
     rl_drill_n = 1;
     if (!on)
         memset(rl_drill_mo, 0, sizeof(rl_drill_mo));
@@ -2699,12 +2727,52 @@ boolean RL_NoAttack(mobj_t *actor)
     return rl_drill && rl_drill_aim && RL_IsDrillMo(actor);
 }
 
+// DRILL ON AIM <pct> STILL (-rlenv, 2026-11-27, the melee drill): its monsters
+// never walk (A_Chase returns before moving them, RL_DrillStill), so the player
+// has to close in; momentum still moves them (a punch knocks one back).
+void RL_DrillStillSet(boolean on)
+{
+    rl_drill_still = on;
+}
+
+boolean RL_DrillStill(mobj_t *actor)
+{
+    return rl_drill && rl_drill_aim && rl_drill_still && RL_IsDrillMo(actor);
+}
+
 int RL_DrillDamage(mobj_t *target, int damage)
 {
     if (!rl_drill || !rl_drill_aim || !RL_IsDrillMo(target) || damage <= 0)
         return damage;
     damage = damage * rl_drill_aim / 100;
     return damage < 1 ? 1 : damage;
+}
+
+// DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters spawn with
+// mult x their HP (1..100), so the player's damage stays the game's own
+// (a pct below 100 cut it before) and a monster still lives long enough to track.
+void RL_DrillHpSet(int mult)
+{
+    rl_drill_hp = mult < 1 ? 1 : mult > 100 ? 100 : mult;
+}
+
+int RL_DrillHpMult(mobj_t *mo)
+{
+    return rl_drill && RL_IsDrillMo(mo) ? rl_drill_hp : 1;
+}
+
+// ... PLAYERHP <mult> (2026-11-28, the proj drill's, in place of cutting the
+// player's damage to itself): D_MaxHealth is mult x while the drill runs, and the
+// drill ticker fills each player body (the start, every respawn) to it once.
+void RL_DrillPlayerHpSet(int mult)
+{
+    rl_drill_php = mult < 1 ? 1 : mult > 100 ? 100 : mult;
+    rl_php_mo = NULL;
+}
+
+int RL_PlayerHpMult(void)
+{
+    return rl_drill ? rl_drill_php : 1;
 }
 
 int RL_DrillSelfDamage(int damage)
@@ -2910,6 +2978,7 @@ void RL_PlayerHit(mobj_t *t, int dealt)
     int max = t->info->spawnhealth;
     if (t->flags & MF_COUNTKILL)
         max = max * D_LoopHpMult() / 100;     // as P_SpawnMobj gave it
+    max *= RL_DrillHpMult(t);                 // a drill monster's HP <mult> (2026-11-28)
     rl_player_hits++;
     RL_Emit("{\"event\":\"damage\",\"amount\":%d,\"max\":%d,\"kill\":%s,\"type\":%d,\"inview\":%d,\"gametic\":%d}",
             dealt, max, t->health <= 0 ? "true" : "false", (int) t->type, RL_InView(), gametic);

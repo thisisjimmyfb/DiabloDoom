@@ -331,10 +331,15 @@ drill but its monster never attacks (`RL_NoAttack`: `A_Chase` skips its melee an
 checks) and takes pct % (default 10, at least 1) of the player's damage (`RL_DrillDamage`, after the
 Diablo damage in `P_DamageMobj`), spawned 128-768 units ahead within 40 degrees (any map's
 start room); `DRILL ON` / `OFF` and a LOAD turn it off (2026-11-23: a drill monster is registered
-before its see state is set, so its first `A_Chase` can't attack either). `DRILL ON PROJ [pct] [self]` (2026-11-23,
+before its see state is set, so its first `A_Chase` can't attack either). `DRILL ON AIM [pct] STILL` (2026-11-27, `RL_DrillStill`, the melee drill's): its monsters never walk -- `A_Chase` returns at once, turning them to face the player -- spawned 70-140 units out (64-128 at first) to their near edge (just past melee reach to twice it; the aim drill's 128-768 before), so the player has to close in; momentum still moves them (a punch knocks one back). `DRILL ON PROJ [pct] [self] [REMOVE]` (2026-11-23,
 `RL_DrillProj`): the proj drill, the aim drill's monsters (pct default 1000, 10x; up to 10000) five at a time (`RL_PROJ_N`; ten, `RL_DRILL_MAX`, at first), 384-1280 units
 away in any direction, in sight, each slot replaced like the drill's one; the player's damage to itself is
-self % (default 1; pct % at first) (`RL_DrillSelfDamage`). `GIVEGUN <seed> ... PROJ` (2026-11-23) picks only the rocket launcher,
+self % (default 1; pct % at first) (`RL_DrillSelfDamage`); (`REMOVE`, a projectile's direct hit removing its monster, 2026-11-26 to 2026-11-28, is gone). `DRILL ON AIM ... HP <mult>` /
+`DRILL ON PROJ ... HP <mult>` (2026-11-28, `RL_DrillHpSet` / `RL_DrillHpMult`): the drill's monsters spawn with mult x their HP
+(1-100), so the player's damage can stay the game's own (pct 100) while they still last; their `damage` events' `max` and their
+health bars count that HP. `... PLAYERHP <mult>` (2026-11-28, `RL_DrillPlayerHpSet` / `RL_PlayerHpMult`, the proj drill's): the
+player's max HP (`D_MaxHealth`) is mult x while the drill runs, each player body (the start, every respawn) filled to it once,
+so the player's own splash can stay full (self 100). `GIVEGUN <seed> ... PROJ` (2026-11-23) picks only the rocket launcher,
 plasma gun or BFG; `GIVEGUN <seed> ... MELEE` (2026-11-24) fists or the chainsaw, half each (the melee drill's;
 the only way GIVEGUN hands out the chainsaw). `OPENSPACE [samples]` (`-rlenv`, 2026-11-23, `RL_OpenSpace`): an `openspace` event,
 `ok` of `n` random points 384-1280 units from the player, any direction, where a demon could stand in

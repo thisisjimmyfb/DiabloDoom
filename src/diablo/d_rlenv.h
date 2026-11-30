@@ -200,8 +200,14 @@ void RL_Monsters(boolean hide);
 void RL_Drill(boolean on);
 void RL_DrillAim(int pct);
 boolean RL_NoAttack(struct mobj_s *actor);
+void RL_DrillStillSet(boolean on);              // DRILL ON AIM ... STILL (2026-11-27): the melee drill's monsters stand still
+boolean RL_DrillStill(struct mobj_s *actor);
 int RL_DrillDamage(struct mobj_s *target, int damage);
 void RL_DrillProj(int pct, int self);   // DRILL ON PROJ (2026-11-23): 5 monsters, far, any direction
+void RL_DrillHpSet(int mult);           // DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters spawn with mult x HP
+int RL_DrillHpMult(struct mobj_s *mo);  // that mult for a live drill monster, else 1 (its full HP: health bars, damage events)
+void RL_DrillPlayerHpSet(int mult);     // ... PLAYERHP <mult> (2026-11-28): the player's max HP mult x while the drill runs
+int RL_PlayerHpMult(void);              // that mult while a drill runs, else 1 (D_MaxHealth)
 int RL_DrillSelfDamage(int damage);     // the proj drill's: the player's damage to itself, self %
 void RL_DrillDist(void);                // DRILLDIST (2026-11-23): the drill monsters' distances
 void RL_OpenSpace(int samples);         // OPENSPACE (2026-11-23): the proj drill's map scan
