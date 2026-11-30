@@ -305,8 +305,13 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   memory (a whole 8192 minibatch at 160x100 peaks at 10.2 GB and ran out
   of the RTX 5080's 16 GB in training; 4096 peaks at 5.2 GB, 2048 at
   2.6 GB).
-- **Batch:** `--groups` x `--group-size` (8) instances; `--groups`
-  defaults to one group per IWAD/map pair, at most the logical cores
+- **Batch:** `--groups` x `--group-size` (8) instances; since 2026-11-26
+  `--groups` defaults to 8 (16 earlier that day), `--mix` giving the shares (scaled to `--groups`
+  when its counts add up to something else). The game workers don't import torch
+  (2026-11-26): `envmake.py` holds the env factory and `GroupVecEnv` hides the main
+  script from spawn, 26 MB a worker instead of about 0.5 GB. Before:
+  `--groups` the `--mix` sum, which it had
+  to match; before `--mix`, `--groups` defaulted to one group per IWAD/map pair, at most the logical cores
   minus 2 (14 on a 16-thread CPU; the 2 stay free; `train.sh` passes
   every IWAD under `wad/`: 2 x E1M1-E1M4 = 8 groups). Groups go map by map
   with every IWAD on each: group g plays `--maps[(g // I) % M]` on
@@ -359,8 +364,8 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   went with the combat drill) every
   `--rotate-every` batches, start at the map start and end only
   on death, the exit or `--drill-tics` (525, 15 s; 1050 before 2026-11-26), outside the rotation and frontier. Each
-  `rollouts.jsonl` row carries its `type`. Default `--mix aim=1,proj=1,melee=1,waypoint=1,maze=2,mixed=2`
-  (`combat=3,waypoint=2,maze=1,mixed=2` before 2026-11-24); `--mix waypoint=8` trains the waypoint drill alone. See SPEC.md §5.3.
+  `rollouts.jsonl` row carries its `type`. Default `--mix aim=1,proj=1,melee=1,waypoint=1,mixed=4`
+  (2026-11-29: no maze, its 2 groups to mixed; `...,maze=2,mixed=2` before; `combat=3,waypoint=2,maze=1,mixed=2` before 2026-11-24); `--mix waypoint=8` trains the waypoint drill alone. See SPEC.md §5.3.
 - **Advantage:** group-normalized return (`--advantage outcome`) or the
   process variant (`process`): per-step rewards in points, less the group's
   mean step reward, summed from each step on, except the one-off terms, also in
@@ -377,7 +382,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   rewards divided by their std over the group, the sums scaled to unit std,
   2026-11-18, and the one-off terms added in std units). Zero-variance groups are dropped and
   reported as `collapsed_share`.
-- **Loss:** clipped ratio (`--clip` 0.2), `--epochs` 4, an entropy
+- **Loss:** clipped ratio (`--clip` 0.2), `--epochs` 3 (4 before 2026-11-27: the clip fraction reached 0.4 and accuracy oscillated), an entropy
   floor per state (2026-11-19; a plain bonus at 0.01 before): only states
   with entropy under `--ent-target` (0.35 since the per-key head, 2026-11-28; 0.55 before; 0.62 before 2026-11-23) x their highest possible entropy
   (every key a coin flip, 9 ln 2 = 6.2 nats, so 0.35 is 2.2 nats, the old 0.55 x ln 56; a step's

@@ -592,7 +592,8 @@ def add_learn_args(p) -> None:
     p.add_argument("--iterations", type=int, default=1000)
     p.add_argument("--advantage", choices=["outcome", "process"], default="process")
     p.add_argument("--lr", type=float, default=2.5e-4)
-    p.add_argument("--epochs", type=int, default=4)
+    # p.add_argument("--epochs", type=int, default=4)
+    p.add_argument("--epochs", type=int, default=3)   # 2026-11-27: at 4 the clip fraction reached 0.4 and accuracy oscillated (4 before)
     p.add_argument("--minibatch", type=int, default=4096,   # 8192 before 2026-11-20
                    help="samples per optimizer step (default 4096 since 2026-11-20, for a KL of about 0.001 at 8192; 8192 before: with a decision every tic a batch is 20,000-70,000 samples, and every step is clipped to the same size by --max-grad-norm, so the policy moves by about the number of steps per update; 2048 made about 100 steps and a KL of about 0.1)")
     p.add_argument("--micro-batch", type=int, default=2048,

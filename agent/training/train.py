@@ -85,6 +85,27 @@ def parse_args():
     return p.parse_args()
 
 
+DEFAULT_GROUPS = 8      # --groups' default (2026-11-26; 16 earlier that day; the --mix sum before)
+
+
+def scale_mix(mix: dict[str, int], groups: int) -> dict[str, int]:
+    """--mix's groups scaled to add up to `groups` (2026-11-26): each type
+    its share, rounded by largest remainder, at least 1 for a type in the mix."""
+    present = {t: n for t, n in mix.items() if n > 0}
+    if groups < len(present):
+        raise SystemExit(f"--groups {groups} is fewer than the {len(present)} types in --mix")
+    total = sum(present.values())
+    exact = {t: n * groups / total for t, n in present.items()}
+    out = {t: max(1, int(x)) for t, x in exact.items()}
+    while sum(out.values()) < groups:
+        t = max(exact, key=lambda t: exact[t] - out[t])
+        out[t] += 1
+    while sum(out.values()) > groups:
+        t = max((t for t in out if out[t] > 1), key=lambda t: out[t] - exact[t])
+        out[t] -= 1
+    return {t: out.get(t, 0) for t in mix}
+
+
 def labels_of(env_pairs: list, iwads: list, n_reg: int) -> list[str]:
     """Each env's label for the logs: its IWAD and map, with "DRILL:" in
     front for the drill groups' envs (from n_reg on)."""
@@ -119,10 +140,19 @@ def main():
     # first, then the drills (combat, waypoint), rotating over the drill maps
     # outside the rotation, frontier and tic budget.
     mix = parse_mix(args.mix)
+    # if args.groups is None:
+    #     args.groups = sum(mix.values())
+    # elif args.groups != sum(mix.values()):
+    #     raise SystemExit(f"--mix {args.mix} adds up to {sum(mix.values())} groups, not --groups {args.groups}")
+    # (before 2026-11-26: --groups defaulted to the mix's sum, and had to match it)
+    # --groups defaults to DEFAULT_GROUPS (2026-11-26); --mix gives the shares,
+    # scaled to --groups when they add up to something else.
     if args.groups is None:
-        args.groups = sum(mix.values())
-    elif args.groups != sum(mix.values()):
-        raise SystemExit(f"--mix {args.mix} adds up to {sum(mix.values())} groups, not --groups {args.groups}")
+        args.groups = DEFAULT_GROUPS
+    if args.groups != sum(mix.values()):
+        mix = scale_mix(mix, args.groups)
+        args.mix = ",".join(f"{t}={n}" for t, n in mix.items() if n)
+        print(f"[train] --mix scaled to {args.groups} groups: {args.mix}")
     G, groups = args.group_size, args.groups
     n_envs = G * groups
     check_slots(iwads, slots)
