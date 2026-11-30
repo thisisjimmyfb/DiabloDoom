@@ -609,7 +609,18 @@ class EnvConfig:
     # strength, an AD gun the most AD, an AP gun the most AP.
     gun_kit: bool = True
     waypoints: bool = False
-    waypoint_place: str = "sector"     # or "path"
+    waypoint_place: str = "sector"     # or "path", or "corner" (2026-11-29, eval's)
+    # "corner" (2026-11-29, eval.py's default, as fool-proof as possible): the
+    # engine's WAYPOINT CORNER -- on the walking path to the nearest unvisited room,
+    # the next point where it turns (the farthest cell the player can walk to in a
+    # straight line), at most waypoint_corner_max units away, past a closed door
+    # blocking the way; endless, every group, reached within waypoint_corner_reach
+    # (touch only past a door).
+    waypoint_corner_max: int = 384
+    waypoint_corner_reach: float = 48.0
+    # Re-planned from where the player stands every this many tics (0: never): one
+    # it drifted off the straight line to can sit behind a wall from there.
+    waypoint_corner_every: int = 35
     waypoint_every: int = 0            # 0: kept until reached (175, 5 s, before 2026-11-18)
     waypoint_gap: int = 35             # 1 s
     waypoint_off: float = 0.3
@@ -724,6 +735,8 @@ class DiabloDoomEnv(gym.Env):
         self._wp_view_sent = False
         self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]   # the waypoint is past a door; WAYPOINT DOOR sent; [set, reached]
         self._wp_front_sent, self._wp_retry = False, 0   # WAYPOINT FRONTIER sent; tics before trying again after none
+        self._wp_corner_sent, self._wp_corner = False, False   # WAYPOINT CORNER sent; the waypoint set is a corner one
+        self._wp_refresh = None           # the corner being re-planned (WAYPOINT CORNER over a set one)
         self._wp_touch, self._wp_last = False, None       # reached by touch only (a frontier waypoint); the last one reached
         self._combat_on, self._combat_stats = False, [0, 0, 0, 0.0]   # combat (reset sets them)
         self._installed: dict[int, bytes | None] = {}   # install_state slots
@@ -951,7 +964,8 @@ class DiabloDoomEnv(gym.Env):
         # Waypoints (EnvConfig.waypoints): this group's on or off, from
         # its seed; the first one goes out with the first action.
         if self._type is None:
-            self._wp_on = self.cfg.waypoints and (int(rng_seed) * 2654435761 % 1000) / 1000.0 >= self.cfg.waypoint_off
+            self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place == "corner" or
+                                                  (int(rng_seed) * 2654435761 % 1000) / 1000.0 >= self.cfg.waypoint_off)
         else:
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "door", "mixed")   (the door drill, until 2026-11-29)
@@ -959,13 +973,16 @@ class DiabloDoomEnv(gym.Env):
         # The waypoint drill: no limit, the next one at once.
         # endless = self._type in ("waypoint", "door")
         endless = self._type == "waypoint" or (   # "door" too until 2026-11-29
-            self._type == "mixed" and self.cfg.mixed_waypoint_place == "frontier")
+            self._type == "mixed" and self.cfg.mixed_waypoint_place == "frontier") or (
+            self._type is None and self.cfg.waypoint_place == "corner")
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
         self._wp_view_miss = False
         self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]
         self._wp_front_sent, self._wp_retry = False, 0
+        self._wp_corner_sent, self._wp_corner = False, False
+        self._wp_refresh = None
         self._wp_touch, self._wp_last = False, None
         self._wp_clear = False
         obs = self._stack.reset(self._frame())
@@ -1032,7 +1049,13 @@ class DiabloDoomEnv(gym.Env):
         # (the door drill's DOORSPOT event handling, until 2026-11-29)
         if self._wp_pending:            # WAYPOINT RANDOM: the point the engine picked, if any
             self._wp_pending = False
-            if d.get("waypoint") is not None:
+            refresh, self._wp_refresh = self._wp_refresh, None
+            if refresh is not None and d.get("waypoint") is not None and tuple(d["waypoint"]) == refresh:
+                pass                    # a corner re-planned to the same point: nothing new
+            elif refresh is not None and d.get("waypoint") is None:
+                self._wp = None         # re-planned to none: touched (the next at once), or no path (in a second)
+                self._wp_retry = 0 if any(e.get("event") == "waypoint_reached" for e in events) else 35
+            elif d.get("waypoint") is not None:
                 self._wp = tuple(d["waypoint"])
                 self._wp_stats[0] += 1
                 # WAYPOINT DOOR: its doorpoint event says whether it is past a door.
@@ -1040,6 +1063,10 @@ class DiabloDoomEnv(gym.Env):
                     e.get("event") == "doorpoint" and e.get("line", -1) >= 0 for e in events)) or (
                     self._wp_front_sent and any(      # WAYPOINT FRONTIER past a door (2026-11-25)
                         e.get("event") == "frontierpoint" and e.get("door", -1) >= 0 for e in events))
+                corner_door = self._wp_corner_sent and any(   # WAYPOINT CORNER past a door (2026-11-29)
+                    e.get("event") == "cornerpoint" and e.get("door", -1) >= 0 for e in events)
+                self._wp_door = self._wp_door or corner_door
+                self._wp_corner = self._wp_corner_sent
                 self._door_wp[0] += self._wp_door
                 self._wp_retry = 0
                 # WAYPOINT FRONTIER (2026-11-25): reached by touch only -- within
@@ -1049,7 +1076,7 @@ class DiabloDoomEnv(gym.Env):
                 # A waypoint on the way (far) keeps waypoint_reach: the next is ~384 units on.
                 self._wp_touch = self._wp_front_sent and not any(
                     e.get("event") == "frontierpoint" and e.get("far") for e in events)
-                if self._wp_front_sent and self._wp == self._wp_last:
+                if (self._wp_front_sent or self._wp_corner_sent) and self._wp == self._wp_last:
                     # The one just reached again: none, try again in a second.
                     self._wp_stats[0] -= 1
                     self._door_wp[0] -= self._wp_door
@@ -1057,7 +1084,7 @@ class DiabloDoomEnv(gym.Env):
             else:
                 self._wp = None
                 self._wp_view_miss = self._wp_view_sent
-                self._wp_retry = 35 if self._wp_front_sent else 0   # no path: try again in a second
+                self._wp_retry = 35 if (self._wp_front_sent or self._wp_corner_sent) else 0   # no path: try again in a second
         wp = self._wp                     # the waypoint this step ran toward
 
         self.state = d
@@ -1077,13 +1104,16 @@ class DiabloDoomEnv(gym.Env):
         # within waypoint_reach of the closed door); the door drill's too, until 2026-11-29.
         elif (wp is not None and "x" in d and self.cfg.waypoint_reach > 0 and not self._wp_door
               and not self._wp_touch
-              and np.hypot(d["x"] - wp[0], d["y"] - wp[1]) <= self.cfg.waypoint_reach):
+              and np.hypot(d["x"] - wp[0], d["y"] - wp[1]) <= (
+                  self.cfg.waypoint_corner_reach if self._wp_corner else self.cfg.waypoint_reach)):
             # Within waypoint_reach (2026-11-20): reached, the engine's marker
             # cleared with the next action.
             self._wp_stats[1] += 1
             # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
             add("waypoint", rc.waypoint * self._wp_facing(prev, wp))
             self._wp, self._wp_tic, self._wp_clear = None, self._tics, True
+            self._wp_last = wp    # (2026-11-29: touch only before) never set again at once: a corner within
+            #                       reach came back every step while the player stood still
 
         # Steps in combat (capped: the world is frozen until CONSULT).
         if d.get("mode") in COMBAT_MODES:
@@ -1489,6 +1519,14 @@ class DiabloDoomEnv(gym.Env):
         age = self._tics - self._wp_tic
         # (the door drill's DOORSPOT, the next door when the waypoint behind the last was
         # reached or after door_every tics, 2026-11-24 to 2026-11-29)
+        corner = self._type is None and cfg.waypoint_place == "corner"
+        if corner and self._wp is not None:
+            # Re-plan a corner every waypoint_corner_every tics (the same point: no new waypoint).
+            if cfg.waypoint_corner_every <= 0 or age < cfg.waypoint_corner_every:
+                return None
+            self._wp_refresh = self._wp
+            self._wp_tic, self._wp_pending, self._wp_corner_sent = self._tics, True, True
+            return f"WAYPOINT CORNER {int(cfg.waypoint_corner_max)}"
         if self._wp is not None and cfg.waypoint_every <= 0:
             return None
         if age < (self._wp_gap if self._wp is None else cfg.waypoint_every):
@@ -1501,6 +1539,12 @@ class DiabloDoomEnv(gym.Env):
         self._wp_view_sent = False
         self._wp_door_sent = False
         self._wp_front_sent = False
+        self._wp_corner_sent = False
+        if place == "corner":
+            if self._wp is None and age < self._wp_retry:
+                return None
+            self._wp_tic, self._wp_pending, self._wp_corner_sent = self._tics, True, True
+            return f"WAYPOINT CORNER {int(cfg.waypoint_corner_max)}"
         if place == "frontier":
             if self._wp is None and age < self._wp_retry:
                 return None

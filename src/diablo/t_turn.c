@@ -2477,7 +2477,24 @@ static void cmd_dispatch_one(const char *cmd)
         // the nearest unvisited room, just past the first door on it, else in the room,
         // else 12 cells on the way (RL_FrontierPoint); a frontierpoint event (door: its
         // sector, -1 none; far: 1 for a waypoint on the way).
-        if (!strcmp(cmd, "WAYPOINT FRONTIER"))
+        // WAYPOINT CORNER [max] (2026-11-29, eval's): on the same path, the next point
+        // where it turns, at most max map units away (default 384; 0 no cap), past a
+        // closed door blocking it (RL_CornerPoint); a cornerpoint event (door: its
+        // sector, -1 none).
+        if (!strncmp(cmd, "WAYPOINT CORNER", 15) && (cmd[15] == '\0' || cmd[15] == ' '))
+        {
+            int door = -1, max = 384;
+            sscanf(cmd + 15, "%d", &max);
+            if (RL_CornerPoint(max, &x, &y, &door))
+            {
+                D_WaypointSet(x, y);
+                printf("[WAYPOINT] corner %d %d (door %d)\n", x, y, door);
+                RL_Emit("{\"event\":\"cornerpoint\",\"door\":%d}", door);
+            }
+            else
+                printf("[WAYPOINT] corner: no path to an unvisited room\n");
+        }
+        else if (!strcmp(cmd, "WAYPOINT FRONTIER"))
         {
             int door = -1;
             boolean far = false;

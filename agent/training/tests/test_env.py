@@ -1102,6 +1102,84 @@ def test_frontier_waypoints():
     assert e._wp is None and e._wp_retry == 35
 
 
+
+def test_corner_waypoints():
+    """waypoint_place "corner" (2026-11-29, eval's): WAYPOINT CORNER for every
+    untyped group, no count limit; reached within waypoint_corner_reach (48, not
+    waypoint_reach), the next one in the same line as the clear; re-planned every
+    waypoint_corner_every tics, the same point counting as nothing new; one past
+    a door reached by touch only. Engine faked, one tic per step."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
+                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_place="corner",
+                 waypoint_corner_every=3, waypoint_off=1.0)
+    sent = []
+    corner = lambda door=-1: {"event": "cornerpoint", "door": door}
+    script = iter([
+        ({"waypoint": [100, 0]}, [corner()]),                   # set, 100 away
+        ({"x": 50, "waypoint": [100, 0]}, []),                  # 50 away: not yet (waypoint_reach would)
+        ({"x": 60, "waypoint": [100, 0]}, []),                  # 40 away: reached
+        ({"x": 60, "waypoint": [200, 0]}, [corner()]),          # the next, with the clear
+        ({"x": 60, "waypoint": [200, 0]}, []),
+        ({"x": 60, "waypoint": [200, 0]}, []),
+        ({"x": 60, "waypoint": [200, 0]}, [corner()]),          # re-planned: the same point
+        ({"x": 60, "waypoint": [200, 0]}, []),
+        ({"x": 60, "waypoint": [200, 0]}, []),
+        ({"x": 60, "waypoint": [90, 0]}, [corner(door=7)]),     # re-planned past a door
+        ({"x": 60, "waypoint": [90, 0]}, []),                   # 30 away: touch only
+    ])
+
+    def command(line):
+        sent.append(line)
+        st, ev = next(script)
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), ev
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
+    e._type, e._wp_on, e._wp_count, e._wp_gap = None, True, 0, 0
+    e._stack.reset(e._frame())
+    p = ACTIONS.index("PRESS")
+    infos = [e.step(p)[4] for _ in range(11)]
+    assert sent[0].startswith("WAYPOINT CORNER 384;")
+    assert [i["terms"].get("waypoint", 0.0) for i in infos][:4] == [0.0, 0.0, 30.0, 0.0]
+    assert sent[3].startswith("WAYPOINT;WAYPOINT CORNER 384;"), sent[3]
+    assert sum(l.startswith("WAYPOINT CORNER") for l in sent[4:]) >= 2, sent
+    assert infos[8]["waypoints"] == [2, 1], "a re-plan to the same point is nothing new"
+    assert infos[10]["waypoints"] == [3, 1] and e._wp_door, "past a door: touch only"
+
+
+
+@pytest.mark.game
+def test_corner_point():
+    """The engine's WAYPOINT CORNER (2026-11-29): a cornerpoint event and a
+    waypoint on the walking path, within the cap (plus up to 2 cells pushed into
+    the target room) and never where the player stands; a cap of 64 keeps it
+    near. On each start map of Ultimate Doom E1M1-E1M4 there is a path."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    for warp in ("1 1", "1 2", "1 3", "1 4"):
+        e = make_env(engine=EngineConfig(warp=warp, iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
+        try:
+            e.reset(options={"seed": 1})
+            x0, y0 = e.state["x"], e.state["y"]
+            for cap in (384, 64):
+                d, ev = e.engine.command(f"WAYPOINT CORNER {cap}")
+                assert any(x.get("event") == "cornerpoint" for x in ev), (warp, ev)
+                wx, wy = d["waypoint"]
+                dist = float(np.hypot(wx - x0, wy - y0))
+                assert 0 < dist <= cap + 2 * 32 * 1.5, (warp, cap, dist)
+        finally:
+            e.close()
+
+
 def test_use_miss():
     """use_miss (2026-11-24): a USE with no use event and no switch or closed
     door in reach (wall_use) at the step's start costs use_miss; one in reach,

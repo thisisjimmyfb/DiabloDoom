@@ -24,7 +24,7 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
              slots_dir: str | None, slots: list[int], capture_dir: str | None = None,
              spawn_tics: int = 0, item_tics: int = 0, nodraw: bool = False, noblit: bool = False,
              portal_goal: int = 0, time_penalty: float = 0.0, key_goal: bool = False,
-             waypoints: bool = False, combat: float = 0.5,
+             waypoints: bool = False, combat: float = 0.5, waypoint_place: str | None = None,
              headless: bool = True, obs_size: tuple[int, int] = DEFAULT_OBS_SIZE,
              obs_depth: bool = DEFAULT_OBS_DEPTH):
     """time_penalty: reward per game second (negative pays, e.g. 1/3
@@ -72,6 +72,7 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
         portal_goal=portal_goal,
         key_goal=key_goal,
         waypoints=waypoints,            # the env stands in for the VLM's WAYPOINT (EnvConfig)
+        **({"waypoint_place": waypoint_place} if waypoint_place else {}),   # eval.py's corner (2026-11-29)
         combat=1.0 if stage == 2 else combat,   # the share of groups that fight (EnvConfig)
         # Facing a way on pays up to half the clock (RewardConfig.look); no
         # fast pay since 2026-11-20 (the clock's base rate before): with

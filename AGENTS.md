@@ -119,6 +119,16 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
   - `WAYPOINT DOOR <seed> [min] [max] [vmin] [vmax]` (2026-11-24,
     `RL_DoorPoint`): past a closed door in view the player can walk to and
     open, else as `WAYPOINT VIEW`; a `doorpoint` event.
+  - `WAYPOINT CORNER [max]` (2026-11-29, `RL_CornerPoint`, eval's): on the
+    walking path to the nearest unvisited room, the next point where it turns
+    -- the farthest path cell the player can walk to in a straight line,
+    checked every 16 units (`RL_ReachFrom`) -- at most max units away (default
+    384; 0 no cap). A corner within 64 units is one the player is at: the next
+    one on from it. A closed door blocking every straight walk: the first cell
+    past it. The target room's first cell is pushed up to 2 cells into the room,
+    or through a sliver, or to the room's farthest cell within 4 steps, so it is
+    never within touch (48 units) of the player where it is set. A
+    `cornerpoint` event (`door` its sector or -1).
   - `WAYPOINT FRONTIER` (2026-11-25, `RL_FrontierPoint`, the mixed
     rollouts'): down the walking path to the nearest unvisited room, just past
     the first door on it, else 2 cells into the room, else the path's 12th
@@ -184,7 +194,11 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     unvisited sector; doors and lifts first), `path_dist` / `path_rel` (the
     walking distance and direction to the nearest unvisited room on a 32-unit
     grid built per level load by the GOTO pathfinder's rules, doors passable
-    when the player can open them), `path_ahead` [x, y] (6 cells along that
+    when the player can open them; 2026-11-29, a cost for standing next to a
+    drop of more than 24 units -- +96 beside it, +32 one cell in -- and +160 on
+    a lift or moving-platform sector (lift specials and the perpetual platforms
+    53 / 87), so paths keep off rims and ride a platform only to change level),
+    `path_ahead` [x, y] (6 cells along that
     path, or the room's first cell when nearer);
   - walls: `wall_dist` (distance along the facing to the first line the
     player can't pass, -1 beyond 128), `wall_use` (a switch or closed door it
@@ -231,7 +245,7 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   - `proj_end` (a player projectile removed: `hits`, the monsters it damaged,
     direct or splash, each once; `type`; `fired`, the gametic of its `shot`;
     `self`, 1 when it hurt the player who fired it);
-  - `waypoint_reached`, `mapshot`, `doorspot`, `doorpoint`, `frontierpoint`,
+  - `waypoint_reached`, `mapshot`, `doorspot`, `doorpoint`, `frontierpoint`, `cornerpoint`,
     `openspace`, `drilldist`.
 - **World setup:**
   - `MONSTERS HIDE` / `SHOW`: every living map monster out of the world

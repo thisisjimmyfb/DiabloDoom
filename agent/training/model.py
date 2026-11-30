@@ -54,6 +54,7 @@ def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: st
                              item_tics=getattr(args, "item_tics", 0),
                              nodraw=args.nodraw, noblit=args.noblit, time_penalty=args.time_penalty,
                              waypoints=getattr(args, "waypoints", False),
+                             waypoint_place="corner" if getattr(args, "waypoint_mode", None) == "corner" else None,
                              combat=getattr(args, "combat", 0.5),
                              headless=getattr(args, "headless", True),
                              obs_size=getattr(args, "obs_size", None) or DEFAULT_OBS_SIZE,

@@ -80,6 +80,12 @@ boolean RL_DoorPoint(unsigned seed, int min_dist, int max_dist, int *x, int *y, 
 // unvisited room, past its first door (*door the door sector), else the room.
 boolean RL_FrontierPoint(int *x, int *y, int *door, boolean *far);
 
+// WAYPOINT CORNER [max] (2026-11-29): on the walking path to the nearest
+// unvisited room, the next point where it turns (the farthest cell the
+// player can walk to in a straight line), at most max_dist away; past a
+// closed door blocking the way (*door its sector, else -1).
+boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door);
+
 // Copy the current screen (I_VideoBuffer, 320x200 8-bit), the
 // palette and the depth buffer into the -shm segment. No-op without -shm.
 void RL_PublishFrame(void);

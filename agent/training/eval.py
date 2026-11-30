@@ -75,6 +75,11 @@ def parse_args():
     p.add_argument("--seed", type=int, default=None,
                    help="group starts, action sampling and the gun (default: from the clock, printed "
                         "so a run can be repeated; 0 before 2026-11-19)")
+    p.add_argument("--waypoint-mode", choices=("corner", "random"), default="corner",
+                   help="where --waypoints go (2026-11-29): corner (default), the next turn of the walking path "
+                        "to the nearest unvisited room, at most 384 units on and past a closed door blocking it, "
+                        "the next one as soon as it is reached, every group; random, a random point of a "
+                        "neighbouring sector, as training's untyped rollouts (WAYPOINT RANDOM)")
     p.add_argument("--temperature", type=float, default=1.0,
                    help="sample each key on or off at temperature T: 1 as trained (default), lower is more "
                         "decisive, 0 presses each key whose chance is over half")
@@ -299,8 +304,17 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
     practice = dict(seen=0, seen_consulted=0, spawned=0, picked=0, uniques=0, unique_consulted=0)
     seeing, seen_done, unique_tic, unique_done = False, False, None, False
     # Waypoints (--waypoints), on the training env's schedule (EnvConfig):
-    # WAYPOINT RANDOM, a random point of the current sector.
+    # WAYPOINT RANDOM, a random point of the current sector; --waypoint-mode
+    # corner (2026-11-29, the default): WAYPOINT CORNER, the next turn of the
+    # walking path, reached within waypoint_corner_reach (touch only past a
+    # door), the next one at once.
     wcfg, wp_rng, wp_tic, wp_stats = EnvConfig(), np.random.default_rng(args.seed), -10 ** 9, [0, 0]
+    corner = args.waypoint_mode == "corner"
+    wp_door = False                   # the corner waypoint set is past a door: touch only
+    wp_next = False                   # a corner just reached: clear it and set the next with the next action
+    wp_last = None                    # the corner just reached: never counted again at once
+    wp_refresh = None                 # the corner being re-planned (every waypoint_corner_every tics)
+    wp_cur = None                     # the waypoint counted as set and not yet reached
     deaths, give_gun = 0, args.give_gun
     gun_seed = args.gun_seed if args.gun_seed is not None else args.seed
     t_start = time.monotonic()
@@ -356,7 +370,15 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
                 kit = " KIT" if args.gun_kit else ""
                 line = f"GIVEGUN {(gun_seed + deaths) % 2 ** 28 * 7 + 3}{kit};{line}"
                 give_gun = False
-            if args.waypoints and (d.get("waypoint") is None or wcfg.waypoint_every > 0) \
+            if corner and args.waypoints and ((wp_next and tics >= wp_tic) or (d.get("waypoint") is None and tics >= wp_tic)):
+                line = f"WAYPOINT;WAYPOINT CORNER {int(wcfg.waypoint_corner_max)};{line}"
+                wp_tic, wp_asked, wp_next = tics + wcfg.waypoint_gap, True, False   # none found: try again in a second
+            elif (corner and args.waypoints and d.get("waypoint") is not None and wcfg.waypoint_corner_every > 0
+                  and tics - wp_tic >= wcfg.waypoint_corner_every - wcfg.waypoint_gap):
+                # Re-planned from where the player stands (it may have drifted off the line).
+                line = f"WAYPOINT CORNER {int(wcfg.waypoint_corner_max)};{line}"
+                wp_refresh, wp_tic, wp_asked = tuple(d["waypoint"]), tics + wcfg.waypoint_gap, True
+            elif not corner and args.waypoints and (d.get("waypoint") is None or wcfg.waypoint_every > 0) \
                     and tics - wp_tic >= (wcfg.waypoint_gap if d.get("waypoint") is None else wcfg.waypoint_every):
                 line = f"WAYPOINT RANDOM {int(wp_rng.integers(0, 2 ** 31))} {int(wcfg.waypoint_min)};{line}"
                 wp_tic, wp_asked = tics, True
@@ -376,9 +398,28 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
             tics += step_tics
             if args.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
                 time.sleep(max(0.0, tics / 35.0 - (time.monotonic() - t_start)))
-            if wp_asked and d.get("waypoint") is not None:
+            refresh, wp_refresh = wp_refresh, None
+            new = tuple(d["waypoint"]) if wp_asked and d.get("waypoint") is not None else None
+            if new is not None and refresh is not None and new == refresh:
+                pass                          # re-planned to the same point: nothing new
+            elif new is not None and corner and new == wp_last:
+                # The corner just reached again (standing at it, or no way on yet): try again in a second.
+                wp_cur, wp_next, wp_tic = None, True, tics + wcfg.waypoint_gap
+            elif new is not None:
                 wp_stats[0] += 1
-            if any(ev.get("event") == "waypoint_reached" for ev in events):
+                wp_cur = new
+                wp_door = any(ev.get("event") == "cornerpoint" and ev.get("door", -1) >= 0 for ev in events)
+            elif wp_asked and refresh is not None and not any(ev.get("event") == "waypoint_reached" for ev in events):
+                wp_cur = None                 # re-planned to none (no path); touched, it counts as reached below
+            wp_asked = False
+            # Reached: only the waypoint counted as set (wp_cur), once.
+            near = (corner and not wp_door and wp_cur is not None and "x" in d
+                    and np.hypot(d["x"] - wp_cur[0], d["y"] - wp_cur[1]) <= wcfg.waypoint_corner_reach)
+            if wp_cur is not None and (near or any(ev.get("event") == "waypoint_reached" for ev in events)):
+                # Touched, or within reach of a corner: the next one goes out with the next action.
+                wp_stats[1] += 1
+                wp_tic, wp_next, wp_last, wp_cur = tics, corner, wp_cur, None
+            elif not corner and any(ev.get("event") == "waypoint_reached" for ev in events):
                 wp_stats[1] += 1
                 wp_tic = tics
             for ev in events:
