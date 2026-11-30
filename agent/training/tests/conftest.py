@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from env import ACTIONS, cleanup_stale
+from env import ACTIONS, KEYS, cleanup_stale
 from env.obs import FrameStack
 from model import DEFAULT_OBS_DEPTH, DEFAULT_OBS_SIZE, N_PRIV
 
@@ -42,6 +42,7 @@ def make_rollout(rng):
         rew = rng.normal(size=n_steps).tolist()
         return {"obs": obs, "priv": [rng.random(N_PRIV).astype(np.float32) for _ in range(n_steps)],
                 "act": rng.integers(0, len(ACTIONS), n_steps).tolist(),
+                "keys": rng.integers(0, 2 ** len(KEYS), n_steps).tolist(),
                 "logp": (-rng.random(n_steps)).tolist(), "rew": rew,
                 "tics": rng.integers(1, 40, n_steps).tolist(), "len": n_steps, "ret": float(sum(rew)),
                 "rollout_tics": 500, "sectors_gained": int(rng.integers(0, 9)),

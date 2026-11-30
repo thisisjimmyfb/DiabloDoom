@@ -53,9 +53,10 @@ import numpy as np
 import torch
 
 from model import (Policy, add_env_args, avatar_args, check_slots, checkpoint_obs_depth, checkpoint_obs_size, default_groups, env_label,
-                   load_weights, get_privileged_info, resolve_iwads, resolve_maps, run_env)
+                   load_policy_weights, load_weights, get_privileged_info, resolve_iwads, resolve_maps, run_env)
 from hub import add_hub_args, hub_fetch_checkpoint
-from env import ACTIONS, CONSULT, Engine, EngineConfig, EngineError, RewardConfig, cleanup_stale  # noqa: E402
+from env import ACTIONS, CONSULT, KEYS, Engine, EngineConfig, EngineError, RewardConfig, cleanup_stale  # noqa: E402
+from env.env import USES, action_fires, held_keys  # noqa: E402
 from env.env import EXPLORE, EnvConfig  # noqa: E402
 from env.obs import FrameStack, Preprocessor  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
@@ -75,9 +76,8 @@ def parse_args():
                    help="group starts, action sampling and the gun (default: from the clock, printed "
                         "so a run can be repeated; 0 before 2026-11-19)")
     p.add_argument("--temperature", type=float, default=1.0,
-                   help="sample actions at temperature T, key by key (move/USE/CONSULT, forward, strafe, "
-                        "turn): 1 as trained (default), lower is more decisive, 0 takes each key's "
-                        "most likely value")
+                   help="sample each key on or off at temperature T: 1 as trained (default), lower is more "
+                        "decisive, 0 presses each key whose chance is over half")
     p.add_argument("--headless", action=argparse.BooleanOptionalAction, default=False,
                    help="no game windows (and no sound) (default: a window per game; in the training-style "
                         "eval no sound, running as fast as it can, --group-size x --groups at a time)")
@@ -133,12 +133,14 @@ def load_policy(path: Path, device: torch.device) -> Policy:
     (policy.obs_size)."""
     weights = load_weights(str(path))
     n = weights["policy_head.weight"].shape[0]
-    if n != len(ACTIONS):
-        raise SystemExit(f"{path}: the policy has {n} actions, this game has {len(ACTIONS)} "
-                         f"({', '.join(ACTIONS)}); it was trained on a different action set")
+    if n != len(KEYS):
+        why = (" (one softmax over the actions: from before the per-key head, 2026-11-28)" if n == CONSULT + 1
+               else "")
+        raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
+                         f"{len(KEYS)} ({', '.join(KEYS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
     policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt)).to(device)
-    policy.load_state_dict(weights)
+    load_policy_weights(policy, weights)
     policy.eval()
     return policy
 
@@ -230,7 +232,8 @@ def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: 
     def share(pred) -> float:
         tot = counts.sum()
         return sum(c for a, c in zip(ACTIONS, counts) if pred(a)) / tot if tot else 0.0
-    keys = lambda a: a[6:].replace("CTRL", "") if a.startswith("PRESS") else ""
+    # keys = lambda a: a[6:].replace("CTRL", "") if a.startswith("PRESS") else ""   (before USE combined, 2026-11-29)
+    keys = lambda a: "".join(held_keys(a))
     sectors = last.get("sectors", 0) - first.get("sectors", 0)
     held = last.get("keys", 0) or 0
     key_names = [c for bit, c in ((1, "blue"), (2, "yellow"), (4, "red")) if held & bit]
@@ -250,8 +253,8 @@ def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: 
         f"[eval]   forward {share(lambda a: 'W' in keys(a)):.0%}  back {share(lambda a: 'S' in keys(a)):.0%}  "
         f"strafe {share(lambda a: 'A' in keys(a) or 'D' in keys(a)):.0%}  "
         f"turn L {share(lambda a: 'L' in keys(a)):.0%}  turn R {share(lambda a: 'R' in keys(a)):.0%}  "
-        f"fire {share(lambda a: a.endswith('CTRL')):.0%}  "
-        f"idle {share(lambda a: a == 'PRESS'):.0%}  USE {int(counts[ACTIONS.index('USE')])}  "
+        f"fire {share(action_fires):.0%}  "
+        f"idle {share(lambda a: a == 'PRESS'):.0%}  USE {int(sum(counts[i] for i in USES))}  "
         f"CONSULT {int(counts[CONSULT])}",
         "[eval]   top actions: " + ", ".join(f"{a} {c / counts.sum():.0%}" for c, a in top),
     ] + ([f"[eval]   practice: monsters seen {practice['seen']}, consulted on {practice['seen_consulted']}; "

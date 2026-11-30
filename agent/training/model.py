@@ -18,14 +18,17 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from env import ACTIONS, CONSULT  # noqa: E402
+from env import ACTIONS, CONSULT, KEYS  # noqa: E402
+from env.env import N_MOVE, USE, USE_PRESS  # noqa: E402
 
 # Warm-up uses movement only (no CONSULT, no fire: 2026-11-18), each action held for
 # WARMUP_HOLD tics (decisions are per tic: single random tics would
 # barely move the player).
-WARMUP_ACTIONS = [i for i in range(len(ACTIONS)) if i != CONSULT and not ACTIONS[i].endswith("CTRL")]
+# WARMUP_ACTIONS = [i for i in range(len(ACTIONS)) if i != CONSULT and not ACTIONS[i].endswith("CTRL")]   (before USE combined, 2026-11-29)
+WARMUP_ACTIONS = [i for i in range(CONSULT) if not ACTIONS[i].endswith("CTRL")]
 WARMUP_HOLD = 15
 N_PRIV = 2  # privileged critic inputs: HP/100, exit path distance (SPEC.md §6)
+N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, env.GUN_NAMES
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +64,12 @@ def get_privileged_info(info: dict) -> list[float]:
     s = info.get("state", {})
     exit_dist = s.get("exit_dist")      # -1: the level has no exit line
     return [s.get("hp", 0) / 100.0, (exit_dist / 4096.0) if exit_dist is not None and exit_dist >= 0 else 0.0]
+
+
+def get_gun_label(info: dict) -> int:
+    """The auxiliary gun head's target: the ready weapon (weapontype_t), -1 unknown."""
+    w = info.get("state", {}).get("weapon")
+    return int(w) if isinstance(w, (int, float)) and 0 <= w < N_GUNS else -1
 
 
 # ---------------------------------------------------------------------------
@@ -107,13 +116,66 @@ def checkpoint_obs_depth(ckpt: dict) -> bool:
 
 
 FIRE_PRIOR = 0.1
+N_KEYS = len(KEYS)
+MAX_ENT = N_KEYS * float(np.log(2))   # every key a coin flip (ln len(ACTIONS) before 2026-11-28)
+_K = {k: i for i, k in enumerate(KEYS)}
+
+
+def key_dist(logits: torch.Tensor) -> torch.distributions.Bernoulli:
+    """The policy's action distribution (2026-11-28): one independent
+    on/off per key (KEYS); a sample's log-probability and entropy are the
+    sums over its keys (key_logp, key_entropy)."""
+    return torch.distributions.Bernoulli(logits=logits.float())
+
+
+def key_logp(logits: torch.Tensor, keys: torch.Tensor) -> torch.Tensor:
+    return key_dist(logits).log_prob(keys.float()).sum(-1)
+
+
+def key_entropy(logits: torch.Tensor) -> torch.Tensor:
+    return key_dist(logits).entropy().sum(-1)
+
+
+def pack_keys(keys: torch.Tensor) -> torch.Tensor:
+    """[N, N_KEYS] 0/1 -> one int a sample, bit i key i (rollout records)."""
+    return (keys.long() << torch.arange(N_KEYS, device=keys.device)).sum(-1)
+
+
+def unpack_keys(bits: torch.Tensor) -> torch.Tensor:
+    return ((bits.long()[..., None] >> torch.arange(N_KEYS, device=bits.device)) & 1).float()
+
+
+def keys_to_actions(keys: torch.Tensor) -> torch.Tensor:
+    """[N, N_KEYS] 0/1 -> ACTIONS indices (env.KEYS: opposite keys cancel;
+    CONSULT overrides the rest; USE goes with the PRESS keys, 2026-11-29: it
+    overrode them before)."""
+    k = keys.bool()
+
+    def axis(a, b):
+        return (k[:, _K[a]] & ~k[:, _K[b]]).long() + 2 * (k[:, _K[b]] & ~k[:, _K[a]]).long()
+    press = 18 * axis("W", "S") + 6 * axis("A", "D") + 2 * axis("L", "R") + k[:, _K["CTRL"]].long()
+    # out = torch.where(k[:, _K["USE"]], torch.full_like(press, USE), press)   (USE alone, before 2026-11-29)
+    use = torch.where(press == 0, torch.full_like(press, USE), press + (USE_PRESS - 1))
+    out = torch.where(k[:, _K["USE"]], use, press)
+    return torch.where(k[:, _K["CONSULT"]], torch.full_like(press, CONSULT), out)
+
+
+def head_prior() -> torch.Tensor:
+    """The per-key head's starting biases: CTRL on FIRE_PRIOR of the time
+    (2026-11-19; as the CTRL actions' share before), USE and CONSULT about
+    as rare as one action of the old softmax (1 in len(ACTIONS)), the move
+    keys even."""
+    b = torch.zeros(N_KEYS)
+    b[_K["CTRL"]] = float(np.log(FIRE_PRIOR / (1 - FIRE_PRIOR)))
+    b[_K["USE"]] = b[_K["CONSULT"]] = float(-np.log(len(ACTIONS) - 1))
+    return b
 
 
 class Policy(nn.Module):
     """Nature CNN -> 512 features -> action logits; value head on
     detached features plus privileged inputs (critic, training only)."""
 
-    def __init__(self, n_actions: int = len(ACTIONS), frames: int = 4,
+    def __init__(self, n_actions: int = N_KEYS, frames: int = 4,
                  obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH):
         super().__init__()
         self.obs_size = tuple(obs_size)          # (W, H) of each frame
@@ -130,20 +192,71 @@ class Policy(nn.Module):
             nn.Flatten(),
             layer_init(nn.Linear(64 * conv_w * conv_h, 512)), nn.ReLU(),   # in = 64 * conv_out(W) * conv_out(H) (64 * 12 * 6 = 4608)
         )
+        # Per key (2026-11-28): N_KEYS logits, one on/off each (key_dist);
+        # len(ACTIONS) logits of one softmax before, the CTRL actions' biases
+        # set so that they took FIRE_PRIOR in all.
         self.policy_head = layer_init(nn.Linear(512, n_actions), std=0.01)
-        # Fire (2026-11-19): the CTRL actions start FIRE_PRIOR likely in all
-        # (half the actions, so a near-uniform policy fired half the time).
-        if n_actions == len(ACTIONS):
-            fire = torch.tensor([a.endswith("CTRL") for a in ACTIONS])
+        if n_actions == N_KEYS:
             with torch.no_grad():
-                self.policy_head.bias[fire] = float(np.log(FIRE_PRIOR / fire.sum() * (~fire).sum() / (1 - FIRE_PRIOR)))
+                self.policy_head.bias.copy_(head_prior())
         self.value_head = layer_init(nn.Linear(512 + N_PRIV, 1), std=1.0)
+        # Auxiliary gun head (2026-11-28, training only): names the ready gun
+        # from the features, supervised by the state line's weapon, so the
+        # trunk encodes which gun is up (the policy still acts on frames alone).
+        self.gun_head = layer_init(nn.Linear(512, N_GUNS), std=0.01)
 
-    def forward(self, obs: torch.Tensor, priv: torch.Tensor):
+    def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
         h = self.trunk(obs.float() / 255.0)
         logits = self.policy_head(h)
         value = self.value_head(torch.cat([h.detach(), priv], dim=1)).squeeze(1)
+        if aux:
+            return logits, value, self.gun_head(h)
         return logits, value
+
+
+AUX_PREFIX = "gun_head."
+
+
+def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
+    """Load weights. From a checkpoint before 2026-11-28, what doesn't fit
+    starts fresh: the gun head (missing) and the policy head (a softmax
+    over len(ACTIONS), now N_KEYS logits). Returns the fresh parameters."""
+    own = policy.state_dict()
+    fresh = [k for k, v in weights.items()
+             if k.startswith("policy_head.") and k in own and v.shape != own[k].shape]
+    res = policy.load_state_dict({k: v for k, v in weights.items() if k not in fresh}, strict=False)
+    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, "policy_head."))]
+    if bad or res.unexpected_keys:
+        raise RuntimeError(f"policy weights don't match: missing {bad}, unexpected {res.unexpected_keys}")
+    return list(res.missing_keys)
+
+
+def make_optimizer(policy: Policy, lr: float) -> torch.optim.Optimizer:
+    """Adam: the trunk and heads in one group, the gun head in a second."""
+    main = [q for n, q in policy.named_parameters() if not n.startswith(AUX_PREFIX)]
+    opt = torch.optim.Adam(main, lr=lr, eps=1e-5)
+    opt.add_param_group({"params": [q for n, q in policy.named_parameters() if n.startswith(AUX_PREFIX)]})
+    return opt
+
+
+def load_optimizer_state(opt: torch.optim.Optimizer, state: dict) -> None:
+    """Load a saved Adam state; one saved as a single group (before the gun
+    head's group, 2026-11-28) is split, the gun head's moments starting fresh."""
+    groups = state["param_groups"]
+    if len(groups) == 1 and len(opt.param_groups) == 2:
+        ids = list(groups[0]["params"])
+        n_main, n_aux = len(opt.param_groups[0]["params"]), len(opt.param_groups[1]["params"])
+        aux = ids[n_main:]
+        nxt = max(ids, default=-1) + 1
+        aux += list(range(nxt, nxt + n_aux - len(aux)))
+        state = {"state": state["state"],
+                 "param_groups": [{**groups[0], "params": ids[:n_main]}, {**groups[0], "params": aux}]}
+    # Moments whose shape no longer fits (the policy head, 2026-11-28) start fresh.
+    params = [q for g in opt.param_groups for q in g["params"]]
+    ids = [i for g in state["param_groups"] for i in g["params"]]
+    keep = {i: s for i, q in zip(ids, params) if (s := state["state"].get(i)) is not None
+            and all(v.shape == q.shape for k, v in s.items() if k != "step" and torch.is_tensor(v))}
+    opt.load_state_dict({"state": keep, "param_groups": state["param_groups"]})
 
 
 def parse_mix(text: str) -> dict[str, int]:

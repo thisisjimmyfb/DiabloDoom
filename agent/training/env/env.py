@@ -32,16 +32,44 @@ from .obs import FrameStack, Preprocessor
 # 6*strafe + 2*turn + fire. Then USE and CONSULT. The engine's multi-tic commands (WALK, GOTO, the 45-degree
 # TURNL/TURNR, ...) stay for the farm driver; the policy doesn't send them.
 # No MAP (removed 2026-11-14): the env's forced glances show the map.
-ACTIONS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
-           for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
-           for c in ("", "CTRL")] + ["USE", "CONSULT"]
+# ACTIONS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
+#            for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
+#            for c in ("", "CTRL")] + ["USE", "CONSULT"]   (USE alone, overriding the keys, before 2026-11-29)
+_PRESS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
+          for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
+          for c in ("", "CTRL")]
+# USE with keys held (2026-11-29): each PRESS action but "PRESS" itself (that is
+# USE) with USE in the same tic, a driver batch: index USE_PRESS - 1 + the PRESS index.
+ACTIONS = _PRESS + ["USE", "CONSULT"] + [f"{a};USE" for a in _PRESS[1:]]
 N_MOVE = 54                       # the PRESS actions, before USE and CONSULT
 CONSULT = ACTIONS.index("CONSULT")
-# The PRESS actions that fire (the CTRL key).
-FIRES = frozenset(i for i, a in enumerate(ACTIONS[:N_MOVE]) if a.endswith("CTRL"))
-# The PRESS actions that turn (L or R; the CTRL key's letters don't count).
-TURNS = frozenset(i for i, a in enumerate(ACTIONS[:N_MOVE]) if set(a[6:].replace("CTRL", "")) & {"L", "R"})
 USE = ACTIONS.index("USE")
+USE_PRESS = CONSULT + 1           # the first PRESS ...;USE action
+
+
+def held_keys(a: str) -> set:
+    """The move and turn letters an action name holds (CTRL and USE aside)."""
+    a = a.removesuffix(";USE")
+    return set(a[6:].replace("CTRL", "")) if a.startswith("PRESS") else set()
+
+
+def action_fires(a: str) -> bool:
+    return a.removesuffix(";USE").endswith("CTRL")
+
+
+# The actions that fire (the CTRL key).
+# FIRES = frozenset(i for i, a in enumerate(ACTIONS[:N_MOVE]) if a.endswith("CTRL"))   (before USE combined, 2026-11-29)
+FIRES = frozenset(i for i, a in enumerate(ACTIONS) if action_fires(a))
+# The actions that turn (L or R).
+TURNS = frozenset(i for i, a in enumerate(ACTIONS) if held_keys(a) & {"L", "R"})
+# The actions that use (2026-11-29; USE alone before).
+USES = frozenset([USE, *range(USE_PRESS, len(ACTIONS))])
+# Per-key policy output (2026-11-28; one softmax over ACTIONS before): the
+# policy turns each key on or off, and model.keys_to_actions maps the keys
+# to an ACTIONS index: W+S, A+D and L+R cancel (as held keys do), CONSULT
+# wins over everything; USE goes with the other keys (2026-11-29; alone,
+# overriding them, before).
+KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE", "CONSULT")
 # Rollout types (2026-11-20; reset's options["type"]): what the world holds,
 # never how it is scored -- every type has the same reward function.
 #   combat:   the combat drill: map monsters hidden, DRILL ON (one awake
@@ -88,9 +116,8 @@ def replay_dir_name(iwad: str | None, warp: str) -> str:
     return f"{Path(iwad).stem if iwad else 'default'}_{tag}"
 # Each action's forward/back key: +1 W, -1 S, 0 none (strafes, A/D,
 # aren't tracked).
-MOVE_DIR = [(1 if "W" in a[6:].replace("CTRL", "") else -1 if "S" in a[6:].replace("CTRL", "") else 0)
-            if a.startswith("PRESS") else 0 for a in ACTIONS]
-FIRE = [a.endswith("CTRL") for a in ACTIONS]
+MOVE_DIR = [1 if "W" in held_keys(a) else -1 if "S" in held_keys(a) else 0 for a in ACTIONS]
+FIRE = [action_fires(a) for a in ACTIONS]
 
 EXPLORE = "EXPLORE"
 COMBAT_MODES = {"PLANNING", "TARGETING", "CONFIRM", "PULSE", "REACTION", "ROUND_END"}
@@ -1098,7 +1125,7 @@ class DiabloDoomEnv(gym.Env):
         if rc.door and any(e.get("event") == "use" and e.get("closed") for e in events):
             add("door", rc.door)
         # A USE that hits nothing (RewardConfig.use_miss).
-        if (a == USE and sent and rc.use_miss and not prev.get("wall_use")
+        if (a in USES and sent and rc.use_miss and not prev.get("wall_use")
                 and not any(e.get("event") == "use" for e in events)):
             add("use_miss", rc.use_miss)
 

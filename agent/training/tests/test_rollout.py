@@ -27,7 +27,7 @@ def test_warmup_moves_only():
     """Warm-up actions never consult or fire."""
     assert CONSULT not in WARMUP_ACTIONS
     assert not any(ACTIONS[a].endswith("CTRL") for a in WARMUP_ACTIONS)
-    assert len(WARMUP_ACTIONS) == len(ACTIONS) - 1 - 27
+    # assert len(WARMUP_ACTIONS) == len(ACTIONS) - 1 - 27   (a count; the USE combos, 2026-11-29, changed it)
     opts = sample_group_options(np.random.default_rng(0), 20, 1, [], warmup_max=40)
     assert all(a in WARMUP_ACTIONS for o in opts for a in o["warmup"])
 
@@ -88,3 +88,29 @@ def test_reward_back():
     assert r["len"] == 4 and r["rew"] == [7.0, 1.0, 1.0, 1.0], r["rew"]
     assert r["rew_now"] == [6.0, 0.0, 0.0, 0.0] and r["step_terms"][0] == {"proj": 6.0}
     assert r["terms"] == {"proj": 6.0} and r["ret"] == 10.0
+
+
+def test_keys_to_actions():
+    """The per-key head (2026-11-28): opposite keys cancel, CONSULT overrides
+    the rest, USE goes with the PRESS keys in one batch line (2026-11-29) and
+    still fires, turns and uses as the env scores it, and the keys survive packing for the batch;
+    at temperature 0 a key is on when its chance is over half."""
+    import torch
+    from env import KEYS
+    from model import keys_to_actions, pack_keys, unpack_keys
+    from rollout import pick_keys
+
+    def act(*on):
+        return ACTIONS[int(keys_to_actions(torch.tensor([[float(k in on) for k in KEYS]]))[0])]
+    assert act() == "PRESS" and act("W") == "PRESS W" and act("W", "S") == "PRESS"
+    assert act("S", "A", "R", "CTRL") == "PRESS SAR CTRL" and act("A", "D", "L") == "PRESS L"
+    # assert act("W", "USE", "CTRL") == "USE" and act("USE", "CONSULT") == "CONSULT"   (USE alone, before 2026-11-29)
+    assert act("USE") == "USE" and act("USE", "CONSULT") == "CONSULT"
+    assert act("W", "L", "USE", "CTRL") == "PRESS WL CTRL;USE" and act("W", "S", "USE") == "USE"
+    from env.env import FIRES, TURNS, USES
+    i = ACTIONS.index
+    assert i("PRESS WL CTRL;USE") in FIRES & TURNS & USES
+    assert i("PRESS S;USE") in USES - TURNS and i("PRESS WL CTRL") not in USES
+    k = torch.bernoulli(torch.full((64, len(KEYS)), 0.5))
+    assert torch.equal(unpack_keys(pack_keys(k)), k)
+    assert pick_keys(torch.tensor([[2.0, -2.0] * 4 + [0.5]]), 0).tolist() == [[1.0, 0.0] * 4 + [1.0]]

@@ -40,7 +40,7 @@ def test_wrong_action_count(tmp_path):
     path = tmp_path / "old.pt"
     torch.save({"policy": policy.state_dict(), "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True}, path)
     p = play("--checkpoint", str(path), "--headless", timeout=120)
-    assert p.returncode != 0 and "12 actions" in p.stderr and "different action set" in p.stderr
+    assert p.returncode != 0 and "12 outputs" in p.stderr
 
 
 @pytest.mark.game
@@ -63,12 +63,12 @@ def test_consult(tmp_path):
     """A CONSULT while exploring is sent (the game only shows "CONSULT" as
     the status message) and the drive goes on; --on-consult stop sends it
     and stops. The checkpoint always picks CONSULT."""
-    from env import CONSULT
+    from env import KEYS
     policy = Policy()
     with torch.no_grad():
         policy.policy_head.weight.zero_()
         policy.policy_head.bias.fill_(-50.0)
-        policy.policy_head.bias[CONSULT] = 50.0
+        policy.policy_head.bias[KEYS.index("CONSULT")] = 50.0
     path = tmp_path / "consult.pt"
     torch.save({"policy": policy.state_dict(), "iteration": 0, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True}, path)
 

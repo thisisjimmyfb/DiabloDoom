@@ -45,7 +45,7 @@ import numpy as np
 import torch
 
 from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, door_pairs, proj_pairs,
-                   parse_mix,
+                   load_policy_weights, parse_mix,
                    FREE_CORES, available_cores, default_groups, env_label, move_groups,
                    pick_eval_maps, resolve_maps,
                    iwad_label, run_env, resolve_iwads, rng_state,
@@ -465,7 +465,7 @@ def main():
                 if upd_thread is not None:
                     upd_thread.join()       # --overlap: let a background update finish first
                 ckpt = torch.load(run_dir / CKPT_NAME, map_location=device, weights_only=False)
-                policy.load_state_dict(ckpt["policy"])
+                load_policy_weights(policy, ckpt["policy"])
                 # the checkpoint's own iteration: an interrupt between its
                 # write and saved_it's update would leave saved_it behind
                 last_eval = end_of_run_eval(last_eval, ckpt["iteration"] + 1)

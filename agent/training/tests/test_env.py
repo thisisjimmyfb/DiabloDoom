@@ -1452,12 +1452,15 @@ def test_combat_rewards():
 
 
 def test_fire_prior():
-    """A fresh policy (2026-11-19) picks a CTRL action FIRE_PRIOR of the
-    time, not half."""
+    """A fresh policy (2026-11-19) fires FIRE_PRIOR of the time, not half
+    (2026-11-28: the per-key head's CTRL key, through keys_to_actions)."""
     import torch
-    from model import FIRE_PRIOR, Policy
-    p = torch.softmax(Policy().policy_head.bias, 0)
-    assert float(p[[a.endswith("CTRL") for a in ACTIONS]].sum()) == pytest.approx(FIRE_PRIOR, abs=1e-6)
+    from env.env import FIRES
+    from model import FIRE_PRIOR, Policy, keys_to_actions
+    torch.manual_seed(0)
+    p = torch.sigmoid(Policy().policy_head.bias).expand(200000, -1)
+    fired = torch.isin(keys_to_actions(torch.bernoulli(p)), torch.tensor(sorted(FIRES)))
+    assert float(fired.float().mean()) == pytest.approx(FIRE_PRIOR * float((1 - p[0, -2]) * (1 - p[0, -1])), abs=3e-3)
 
 
 @pytest.mark.game

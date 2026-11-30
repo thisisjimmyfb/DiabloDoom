@@ -19,11 +19,11 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.distributions import Categorical
 
 from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth, checkpoint_obs_size,
-                   load_latest_checkpoint,
-                   load_weights, restore_rng)
+                   MAX_ENT, key_dist, key_entropy, key_logp, load_latest_checkpoint, load_optimizer_state,
+                   load_policy_weights, unpack_keys,
+                   load_weights, make_optimizer, restore_rng)
 from env.env import GUN_NAMES  # noqa: E402  (model.py put env on sys.path)
 
 
@@ -154,12 +154,12 @@ def term_grad_cosines(policy: Policy, batch: dict, args, device: torch.device) -
     params = [p for p in policy.parameters() if p.requires_grad]
     grads = {t: torch.zeros(sum(p.numel() for p in params), device=device) for t in names}
     obs, priv = torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"])
-    act = torch.as_tensor(batch["act"])
+    keys = torch.as_tensor(batch["keys"])
     micro = getattr(args, "micro_batch", 0) or k
     for m0 in range(0, k, micro):
         sub = idx[m0:m0 + micro]
         logits, _ = policy(obs[sub].to(device), priv[sub].to(device))
-        lp = Categorical(logits=logits).log_prob(act[sub].to(device))
+        lp = key_logp(logits, keys[sub].to(device))
         for j, t in enumerate(names):
             a = torch.as_tensor(batch["term_adv"][t][sub.numpy()], device=device)
             g = torch.autograd.grad(-(a * lp).sum() / k, params, retain_graph=j < len(names) - 1,
@@ -214,7 +214,12 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
         return None
     return {"obs": obs,
             "priv": np.concatenate([np.asarray(r["priv"], dtype=np.float32) for r, _ in keep]),
+            "gun": np.concatenate([np.asarray(r.get("gun_t") or [-1] * len(r["act"]), dtype=np.int64)
+                                   for r, _ in keep]),
             "act": np.concatenate([np.asarray(r["act"], dtype=np.int64) for r, _ in keep]),
+            # the keys the policy picked (env.KEYS, 0/1; act is what they sent)
+            "keys": np.concatenate([unpack_keys(torch.as_tensor(np.asarray(r["keys"], dtype=np.int64))).numpy()
+                                    for r, _ in keep]),
             "logp": np.concatenate([np.asarray(r["logp"], dtype=np.float32) for r, _ in keep]),
             "adv": np.concatenate([a for _, a in keep]).astype(np.float32),
             # chained rewards only: one-off ones are credited on their own step
@@ -228,7 +233,8 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     n = len(batch["act"])
     obs = torch.as_tensor(batch["obs"])                # stays on CPU; moved per minibatch
     priv = torch.as_tensor(batch["priv"])
-    act = torch.as_tensor(batch["act"], device=device)
+    gun = torch.as_tensor(batch["gun"] if "gun" in batch else np.full(n, -1), device=device)
+    act = torch.as_tensor(batch["keys"], device=device)       # the keys (2026-11-28; ACTIONS indices before)
     old_lp = torch.as_tensor(batch["logp"], device=device)
     adv = torch.as_tensor(batch["adv"], device=device)
     ret = torch.as_tensor(batch["ret"], device=device)
@@ -241,7 +247,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     if getattr(args, "norm_adv", False) and adv_std > 1e-8:
         adv = adv / adv_std
     stats = {k: [] for k in ("pg_loss", "v_loss", "entropy", "approx_kl", "clipfrac", "ref_kl",
-                             "grad_norm", "pg_grad_norm", "v_grad_norm")}
+                             "grad_norm", "pg_grad_norm", "v_grad_norm", "gun_loss", "gun_acc")}
     # Health (training_health): which units of the trunk's last layer (the
     # ReLU features both heads read) fire on any sample of the batch, and
     # the optimizer steps skipped for a non-finite loss or gradient.
@@ -256,7 +262,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     hook = policy.trunk.register_forward_hook(watch)
     try:
         nonfinite = _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act,
-                                   old_lp, adv, ret, stats)
+                                   old_lp, adv, ret, stats, gun)
     finally:
         hook.remove()
     out = {k: float(np.mean(v)) for k, v in stats.items() if v}
@@ -275,7 +281,8 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
     """The loss's entropy term from each sample's entropy: with --ent-target,
     a floor (only states below it pay); else the plain bonus. The floor is
     --ent-target times the sample's highest possible entropy, max_ent = ln
-    of the actions it could take (2026-11-20; default every action): one
+    of the actions it could take (2026-11-20; default every action; since
+    2026-11-28 the per-key head's MAX_ENT, N_KEYS * ln 2): one
     rule for every sample (an absolute floor before, 2.5 nats; the combat
     drill's action mask, 2026-11-20, had 6 actions, so ln 6)."""
     if ent_s.numel() == 0:
@@ -283,17 +290,19 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
     target = getattr(args, "ent_target", 0.0)
     if target > 0:
         if max_ent is None:
-            max_ent = torch.full_like(ent_s, float(np.log(len(ACTIONS))))
+            # max_ent = torch.full_like(ent_s, float(np.log(len(ACTIONS))))   (one softmax, before 2026-11-28)
+            max_ent = torch.full_like(ent_s, MAX_ENT)
         return args.ent_coef * torch.relu(target * max_ent - ent_s).mean()
     return -args.ent_coef * ent_s.mean()
 
 
 def _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act, old_lp, adv, ret,
-                   stats) -> int:
+                   stats, gun=None) -> int:
     """The epochs of policy_update(); returns the optimizer steps skipped for
     a non-finite loss or gradient norm (so a blow-up never reaches the
     weights)."""
     nonfinite = 0
+    aux_coef = getattr(args, "aux_gun_coef", 0.0)
     for _ in range(args.epochs):
         perm = torch.randperm(n)
         for start in range(0, n, args.minibatch):
@@ -304,28 +313,44 @@ def _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act, old_
             optimizer.zero_grad(set_to_none=True)
             micro = getattr(args, "micro_batch", 0) or len(idx)
             sums = dict.fromkeys(("pg", "v", "ent", "kl", "clip", "ref_kl", "loss"), 0.0)
+            gun_sums, gun_n = [0.0, 0.0], 0
             for m0 in range(0, len(idx), micro):
                 sub_idx = idx[m0:m0 + micro]
                 w = len(sub_idx) / len(idx)
                 mb_obs = obs[sub_idx].to(device, non_blocking=True)
                 mb_priv = priv[sub_idx].to(device, non_blocking=True)
-                logits, value = policy(mb_obs, mb_priv)
-                dist = Categorical(logits=logits)
-                lp = dist.log_prob(act[sub_idx])
+                gl = None
+                if aux_coef > 0 and gun is not None:
+                    logits, value, gl = policy(mb_obs, mb_priv, aux=True)
+                else:
+                    logits, value = policy(mb_obs, mb_priv)
+                lp = key_logp(logits, act[sub_idx])
                 ratio = (lp - old_lp[sub_idx]).exp()
                 a = adv[sub_idx]
                 # Token-level mean over the minibatch: the 1/sum|o_i| of
                 # SPEC.md §7.1, estimated per minibatch.
                 pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
-                ent_s = dist.entropy()
+                ent_s = key_entropy(logits)
                 ent = ent_s.mean()
                 v_loss = 0.5 * (value - ret[sub_idx]).pow(2).mean()
                 loss = pg + entropy_loss(ent_s, args) + args.vf_coef * v_loss
+                if gl is not None:
+                    # the auxiliary gun head (2026-11-28): cross-entropy on the
+                    # samples whose gun is known
+                    g = gun[sub_idx]
+                    known = g >= 0
+                    if known.any():
+                        g_loss = nn.functional.cross_entropy(gl[known], g[known])
+                        loss = loss + aux_coef * g_loss
+                        k = int(known.sum())
+                        gun_sums[0] += g_loss.item() * k
+                        gun_sums[1] += (gl[known].argmax(1) == g[known]).float().sum().item()
+                        gun_n += k
                 if ref is not None and args.beta > 0:
                     with torch.no_grad():
                         ref_logits, _ = ref(mb_obs, mb_priv)
-                    logp = torch.log_softmax(logits, dim=1)
-                    kl = (logp.exp() * (logp - torch.log_softmax(ref_logits, dim=1))).sum(1).mean()
+                    # kl = sum p (log p - log p_ref) over the softmax, before 2026-11-28
+                    kl = torch.distributions.kl_divergence(key_dist(logits), key_dist(ref_logits)).sum(1).mean()
                     loss = loss + args.beta * kl
                     sums["ref_kl"] += w * kl.item()
                 (w * loss).backward()
@@ -364,6 +389,9 @@ def _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act, old_
             stats["pg_loss"].append(sums["pg"])
             stats["v_loss"].append(sums["v"])
             stats["entropy"].append(sums["ent"])
+            if gun_n:
+                stats["gun_loss"].append(gun_sums[0] / gun_n)
+                stats["gun_acc"].append(gun_sums[1] / gun_n)
             if ref is not None and args.beta > 0:
                 stats["ref_kl"].append(sums["ref_kl"])
     return nonfinite
@@ -517,6 +545,7 @@ def print_train(it: int, m: dict, upd: dict, extra: str = "") -> None:
           # + (f" aim {m.get('fire_on', 0):.2f}/{m.get('fire_off', 0):.2f}" ...) until 2026-11-24
           # + ("".join(f" {g} {v:.2f}" for g, v in m["acc"].items()) ...) 2026-11-24: too much; acc stays in metrics.jsonl
           + (f" dead {upd['dead_units']:.2f}" if "dead_units" in upd else "")
+          + (f" gun {upd['gun_acc']:.2f}" if "gun_acc" in upd else "")
           + (" cos min {} {:.3f}".format(*min(upd["term_cos"].items(), key=lambda kv: kv[1]))
              if upd.get("term_cos") else "")
           + (f" collapsed {m['collapsed_share']:.2f} steps {m['steps']}")
@@ -549,14 +578,17 @@ def add_learn_args(p) -> None:
                         "8192 at 160x100 ran out of 16 GB)")
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--ent-coef", type=float, default=0.1)   # 0.01 before 2026-11-19, as a plain bonus
-    p.add_argument("--ent-target", type=_share, default=0.55,   # 0.62 before 2026-11-23 (entropy sat on the floor, accuracy flat); 2.5 nats (absolute) before 2026-11-20; 1.0 before 2026-11-19
-                   help="entropy floor per state, as a share of its highest possible entropy (ln of the actions "
-                        "it could take: all 56): --ent-coef then weighs "
-                        "max(0, target * ln(actions) - entropy), so only states below it are pushed back up "
-                        "(default 0.62: 2.5 nats with every action, as the absolute floor before 2026-11-20; "
+    p.add_argument("--ent-target", type=_share, default=0.35,   # 0.55 until the per-key head (2026-11-28): 0.55 * ln 56 = 2.2 nats then, 0.35 * 9 ln 2 = 2.2 now; 0.62 before 2026-11-23 (entropy sat on the floor, accuracy flat); 2.5 nats (absolute) before 2026-11-20; 1.0 before 2026-11-19
+                   help="entropy floor per state, as a share of its highest possible entropy (the per-key head, "
+                        "2026-11-28: every key a coin flip, 9 ln 2 = 6.2 nats; ln 56 before): --ent-coef then weighs "
+                        "max(0, target * max entropy - entropy), so only states below it are pushed back up "
+                        "(default 0.35: 2.2 nats, the old head's 0.55; "
                         "0: the plain bonus on all states, which wants a smaller "
                         "--ent-coef, e.g. 0.01)")
     p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--aux-gun-coef", type=float, default=0.1,
+                   help="weight of the auxiliary gun head's loss (2026-11-28): naming the ready gun from the "
+                        "frame features, so the trunk encodes it; training only, never a policy input (0: off)")
     p.add_argument("--max-grad-norm", type=float, default=0.5,
                    help="gradient norm limit per optimizer step, applied to the value head and to the rest (trunk and policy head) apart since 2026-11-20 (one limit over both before)")
     p.add_argument("--stop-dead-units", type=float, default=0.5,
@@ -633,15 +665,17 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
         args.obs_size = tuple(asked) if asked is not None else DEFAULT_OBS_SIZE
         args.obs_depth = DEFAULT_OBS_DEPTH
     policy = Policy(obs_size=args.obs_size, depth=args.obs_depth).to(device)
-    optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
+    # optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)   (one group, before 2026-11-28)
+    optimizer = make_optimizer(policy, args.lr)
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     start_it, total_steps, total_tics = 0, 0, 0
     run_id = uuid.uuid4().hex[:8]
     if ckpt is not None:
-        policy.load_state_dict(ckpt["policy"])
-        optimizer.load_state_dict(ckpt["optimizer"])
+        if fresh := load_policy_weights(policy, ckpt["policy"]):
+            print(f"[ckpt] not in the checkpoint or reshaped, starting fresh: {', '.join(fresh)}")
+        load_optimizer_state(optimizer, ckpt["optimizer"])
         restore_rng(ckpt["rng"], sampler)
         start_it = ckpt["iteration"] + 1
         total_steps, total_tics = ckpt["total_steps"], ckpt["total_tics"]
@@ -650,13 +684,14 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
             print(f"[ckpt] warning: reference policy changed ({ckpt.get('ref')} -> {args.ref})")
     elif args.init:
         require_obs_size(args.init, args.obs_size, "--init", args.obs_depth)
-        policy.load_state_dict(load_weights(args.init))
+        if fresh := load_policy_weights(policy, load_weights(args.init)):
+            print(f"[init] not in {args.init} or reshaped, starting fresh: {', '.join(fresh)}")
         print(f"[init] weights from {args.init}")
     ref = None
     if args.ref:
         require_obs_size(args.ref, args.obs_size, "--ref", args.obs_depth)
         ref = Policy(obs_size=args.obs_size, depth=args.obs_depth).to(device)
-        ref.load_state_dict(load_weights(args.ref))
+        load_policy_weights(ref, load_weights(args.ref))
         ref.eval()
         for prm in ref.parameters():
             prm.requires_grad_(False)

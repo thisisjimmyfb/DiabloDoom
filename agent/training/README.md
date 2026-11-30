@@ -36,12 +36,19 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   log-coded near-bright (`env.obs.depth_code`). Needs an engine from
   2026-11-22 (`-shm` version 2); a checkpoint records it (`obs_depth`), and
   a resumed run keeps its own.
-- **Actions:** `Discrete(56)` (29 before 2026-11-18), one decision every game tic (2026-11-15),
+- **Actions:** `Discrete(109)` (56 before 2026-11-29, 29 before 2026-11-18), one decision every game tic (2026-11-15),
   see `env.ACTIONS`: `PRESS <keys>`, the keys held for the next tic, in
   every combination of one key or none from each pair (W/S run
   forward/back, A/D strafe, L/R turn about 7° a tic; `PRESS` alone holds
   nothing), each without and with `CTRL`, the fire key (2026-11-18), then
-  `USE` and `CONSULT`. The engine's multi-tic commands
+  `USE` and `CONSULT`, then (2026-11-29) each `PRESS` action with `;USE`, held keys and USE in the
+  same tic. The policy picks keys, not one of the 56 (2026-11-28,
+  the per-key head; one softmax over the 56 before): an on/off for each of
+  `env.KEYS` (W, S, A, D, L, R, CTRL, USE, CONSULT), and `model.keys_to_actions`
+  maps them to the action sent: W+S, A+D and L+R cancel as held keys do,
+  CONSULT wins over everything; USE goes with the other keys (2026-11-29; before, it
+  overrode them, throwing away the step's movement and shot). So a lesson about one key,
+  such as when to fire, holds whatever the others do. The engine's multi-tic commands
   (`WALK`, `GOTO`, the 45° `TURNL`/`TURNR`, ...) stay for the farm driver.
   There is no `MAP` action (removed 2026-11-14), and no forced map
   glances either (removed 2026-11-16: with 4 frames of memory the policy
@@ -261,10 +268,17 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   total: it stops at update N, and does nothing if the run already has N.
 
 - **Policy:** the step-1 feedforward network: Nature CNN on the
-  8 x H x W stack (8 x 80 x 128: [gray, depth] for 4 frames; 4 x 80 x 128 before 2026-11-22), A action logits (A = 29, sampled), and a value head on detached
+  8 x H x W stack (8 x 80 x 128: [gray, depth] for 4 frames; 4 x 80 x 128 before 2026-11-22), A logits (since 2026-11-28 one a key, A = 9, each key sampled on or off; one softmax over the 56 actions before, A = 29 until 2026-11-18), and a value head on detached
   features plus HP and exit distance (straight-line distance to the exit
-  line; 0 on a level without one). Parameters:
-  87,203 + 513 * A + 32,768 * conv_out(W) * conv_out(H) (2,475,227 at A = 56; 79,011 + ... without depth), where
+  line; 0 on a level without one), and (2026-11-28) an auxiliary gun head on the
+  same features: 9 logits naming the ready gun, trained by cross-entropy against the
+  state line's `weapon` at `--aux-gun-coef` (0.1; 0 off) so the trunk encodes which
+  gun is up. Training only: the policy still acts on the frames alone (the gun is on
+  screen, the sprite and the status-bar panel), and `gun` in the train line is the
+  head's batch accuracy. A checkpoint from before it loads with the head fresh.
+  Parameters:
+  91,820 + 513 * A + 32,768 * conv_out(W) * conv_out(H) (2,455,733 at A = 9; 83,628 + ... without depth;
+  2,479,844 with the 56-action head; 87,203 / 2,475,227 / 79,011 before the gun head), where
   conv_out(n) = ((n - 8) // 4 + 1 - 4) // 2 + 1 - 2 (`model.conv_out`;
   conv_out(128) = 12, conv_out(80) = 6). The value head trains from the start
   but never shapes the policy during GRPO.
@@ -355,8 +369,9 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   reported as `collapsed_share`.
 - **Loss:** clipped ratio (`--clip` 0.2), `--epochs` 4, an entropy
   floor per state (2026-11-19; a plain bonus at 0.01 before): only states
-  with entropy under `--ent-target` (0.55; 0.62 before 2026-11-23) x their highest possible entropy
-  (ln of the 56 actions: 2.2 nats, 2.5 at 0.62; a share since 2026-11-20, an absolute
+  with entropy under `--ent-target` (0.35 since the per-key head, 2026-11-28; 0.55 before; 0.62 before 2026-11-23) x their highest possible entropy
+  (every key a coin flip, 9 ln 2 = 6.2 nats, so 0.35 is 2.2 nats, the old 0.55 x ln 56; a step's
+  entropy is the sum of its keys'; a share since 2026-11-20, an absolute
   2.5 nats before) pay `--ent-coef` 0.1 x the shortfall (`--ent-target 0
   --ent-coef 0.01` is the old bonus), and an optional KL to a reference policy
   (`--ref`, `--beta`).

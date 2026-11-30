@@ -13,11 +13,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.distributions import Categorical
 
-from model import WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_privileged_info, run_env
+from model import (WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info, key_logp,
+                   keys_to_actions, pack_keys, run_env)
 from env import ACTIONS, goal_dist  # noqa: E402  (model.py put env on sys.path)
-from env.env import GUN_NAMES, N_MOVE  # noqa: E402
+from env.env import GUN_NAMES  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
 
 
@@ -31,29 +31,21 @@ def nvtx(name: str):
     return torch.cuda.nvtx.range(name) if torch.cuda.is_available() else contextlib.nullcontext()
 
 
+def pick_keys(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
+    """Keys (env.KEYS, 0/1) sampled at a temperature, each on with p^(1/T)
+    / (p^(1/T) + (1-p)^(1/T)) (2026-11-28, the per-key head: the keys are
+    independent, so no chain rule): at 1 the policy as trained, toward 0
+    each key on when p > 1/2; 0 (or less) is that limit."""
+    if temperature <= 0:
+        return (logits > 0).float()
+    return torch.bernoulli(torch.sigmoid(logits.float() / temperature))
+
+
 def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
-    """Actions sampled at a temperature, one key at a time (the chain
-    rule): move / USE / CONSULT, then the forward key, the strafe key
-    given it, the turn key given both, the fire key given all three
-    (env.ACTIONS: PRESS index 18*forward + 6*strafe + 2*turn + fire,
-    then USE, CONSULT; 2026-11-18, before it no fire key), each factor
-    sharpened to p^(1/T). At 1 that is the policy as trained; toward 0
-    each key takes its most likely value, so a forward push split over 9
-    PRESS combinations still wins over one larger turn; 0 (or less) is
-    that limit."""
-    def draw(q):
-        if temperature <= 0:
-            return q.argmax(dim=-1)
-        return Categorical(logits=torch.log(q.clamp_min(1e-12)) / temperature).sample()
-    p = torch.softmax(logits.float(), dim=-1)
-    rows = torch.arange(p.shape[0], device=p.device)
-    move = p[:, :N_MOVE].reshape(-1, 3, 3, 3, 2)
-    kind = draw(torch.stack([move.sum((1, 2, 3, 4)), p[:, N_MOVE], p[:, N_MOVE + 1]], dim=-1))
-    f = draw(move.sum((2, 3, 4)))
-    s = draw(move[rows, f].sum((-1, -2)))
-    t = draw(move[rows, f, s].sum(-1))
-    c = draw(move[rows, f, s, t])
-    return torch.where(kind == 0, 18 * f + 6 * s + 2 * t + c, N_MOVE - 1 + kind)
+    """ACTIONS indices from keys picked at a temperature (pick_keys). Before
+    2026-11-28 (one softmax over ACTIONS) it sampled key by key with the
+    chain rule: move / USE / CONSULT, forward, strafe given it, turn, fire."""
+    return keys_to_actions(pick_keys(logits, temperature))
 
 
 def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
@@ -69,7 +61,8 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     t_start = time.time()
     cur_obs = obs.copy()
     cur_priv = np.array([get_privileged_info(i) for i in infos], dtype=np.float32)
-    recs = [{"obs": [], "priv": [], "act": [], "logp": [], "rew": [], "rew_now": [], "tics": [],
+    cur_gun = [get_gun_label(i) for i in infos]
+    recs = [{"obs": [], "priv": [], "gun_t": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_now": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -82,10 +75,11 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             o = torch.as_tensor(cur_obs[active], device=device)
             p = torch.as_tensor(cur_priv[active], device=device)
             logits, _ = policy(o, p)
-            dist = Categorical(logits=logits)
-            a = dist.sample() if temperature == 1.0 else pick_actions(logits, temperature)
-            lp = dist.log_prob(a)
-            a_np, lp_np = a.cpu().numpy(), lp.cpu().numpy()   # waits for the GPU
+            # per key (2026-11-28; one Categorical over ACTIONS before)
+            keys = pick_keys(logits, temperature)
+            lp = key_logp(logits, keys)
+            a = keys_to_actions(keys)
+            a_np, lp_np, k_np = a.cpu().numpy(), lp.cpu().numpy(), pack_keys(keys).cpu().numpy()   # waits for the GPU
         t1 = time.perf_counter()
         with nvtx("env_step"):
             nobs, rew, term, trunc, ninfo = vec.step(active, a_np)
@@ -95,7 +89,9 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             r = recs[i]
             r["obs"].append(cur_obs[i].copy())
             r["priv"].append(cur_priv[i].copy())
+            r["gun_t"].append(cur_gun[i])  # the gun head's labels ("gun" is the rollout's gun)
             r["act"].append(int(a_np[k]))
+            r["keys"].append(int(k_np[k]))
             r["logp"].append(float(lp_np[k]))
             r["rew"].append(float(rew[k]))
             r["rew_now"].append(float(ninfo[k].get("reward_now", 0.0)))   # its one-off part
@@ -114,6 +110,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
                     r["terms"][name] = r["terms"].get(name, 0.0) + v
             cur_obs[i] = nobs[k]
             cur_priv[i] = get_privileged_info(ninfo[k])
+            cur_gun[i] = get_gun_label(ninfo[k])
             if term[k] or trunc[k]:
                 r["end_info"] = ninfo[k]
                 r["terminated"] = bool(term[k])

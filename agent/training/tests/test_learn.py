@@ -261,8 +261,8 @@ def test_entropy_floor():
     assert loss.item() == 0.0 and ent.grad.abs().sum().item() == 0.0
     assert entropy_loss(torch.tensor([0.6, 3.0]), args, two).item() == pytest.approx(0.01 * 0.4 / 2)
     import math
-    from env import ACTIONS
-    assert entropy_loss(torch.tensor([0.0]), args).item() == pytest.approx(0.01 * 0.5 * math.log(len(ACTIONS)))
+    from model import MAX_ENT
+    assert entropy_loss(torch.tensor([0.0]), args).item() == pytest.approx(0.01 * 0.5 * MAX_ENT)
     assert entropy_loss(torch.tensor([0.5]), args, torch.tensor([math.log(6)])).item() == \
         pytest.approx(0.01 * (0.5 * math.log(6) - 0.5))
     args.ent_target = 0.0
@@ -279,3 +279,47 @@ def test_redundant_pairs():
     assert redundant_pairs(hist, args) == {"damage|kill": pytest.approx((0.95 + 0.92 + 0.93) / 3)}
     args.redundant_window = 0
     assert redundant_pairs(hist, args) == {}
+
+
+def test_aux_gun_head(tmp_path, rng, make_rollout):
+    """The auxiliary gun head (2026-11-28): a checkpoint from before it
+    (no gun_head weights, one Adam group) and the per-key head (a softmax
+    over ACTIONS) resumes with both heads fresh, their Adam moments too,
+    and the rest unchanged; updates then teach the gun head to name the gun
+    from the frames (here, one gun's frames bright, the other's dark), and
+    samples with an unknown gun (-1) are left out."""
+    from env import ACTIONS
+    from model import CKPT_NAME, head_prior, load_optimizer_state, make_optimizer, rng_state, save_checkpoint
+    from learn import setup_learner
+    old = Policy(n_actions=len(ACTIONS))
+    sd = {k: v for k, v in old.state_dict().items() if not k.startswith("gun_head.")}
+    main = [q for n, q in old.named_parameters() if not n.startswith("gun_head.")]
+    opt = torch.optim.Adam(main, lr=1e-3)
+    opt.zero_grad()
+    (0 * sum(q.sum() for q in main)).backward()     # moments exist (zero), weights untouched
+    opt.step()
+    save_checkpoint(tmp_path / CKPT_NAME, {"policy": sd, "optimizer": opt.state_dict(), "iteration": 3,
+                                           "total_steps": 0, "total_tics": 0, "rng": rng_state(), "run_id": "x",
+                                           "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True})
+    a = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None)
+    policy, optimizer, *_ = setup_learner(a, tmp_path, torch.device("cpu"))
+    assert all(torch.equal(policy.state_dict()[k], v) for k, v in sd.items() if not k.startswith("policy_head."))
+    assert torch.equal(policy.policy_head.bias.detach(), head_prior())
+    assert len(optimizer.state) == len(main) - 2, "the trunk's and value head's moments carry over; the heads' start fresh"
+    load_optimizer_state(make_optimizer(policy, 1e-3), optimizer.state_dict())   # the new form round-trips
+
+    rolls = [make_rollout(30) for _ in range(4)]
+    for k, r in enumerate(rolls):
+        r["obs"] = [np.full_like(f, 200 if k % 2 else 10) for f in r["obs"]]
+        r["gun_t"] = [3 if k % 2 else 1] * r["len"]
+    rolls[0]["gun_t"][:10] = [-1] * 10
+    advs, _ = group_advantages([rolls], "outcome")
+    batch = build_batch(rolls, advs, 0.999)
+    args = types.SimpleNamespace(epochs=4, minibatch=32, clip=0.2, ent_coef=0.01, vf_coef=0.5, beta=0.0,
+                                 max_grad_norm=0.5, aux_gun_coef=1.0)
+    accs = [policy_update(policy, optimizer, None, dict(batch), args, torch.device("cpu"))["gun_acc"]
+            for _ in range(12)]
+    assert accs[-1] == 1.0 and accs[0] < 0.9
+    off = policy_update(policy, optimizer, None, dict(batch), types.SimpleNamespace(**{**vars(args), "aux_gun_coef": 0.0}),
+                        torch.device("cpu"))
+    assert "gun_acc" not in off, "--aux-gun-coef 0: off"

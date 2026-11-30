@@ -386,7 +386,7 @@ def test_obs_size(tmp_path):
     import argparse
     import types
     from learn import setup_learner
-    from env import ACTIONS
+    from env import KEYS
     from model import DEFAULT_OBS_SIZE, parse_obs_size
 
     assert parse_obs_size("160x100") == (160, 100) and parse_obs_size("96") == (96, 60) and parse_obs_size("320") == (320, 200)
@@ -396,13 +396,13 @@ def test_obs_size(tmp_path):
     for size in ((84, 84), (160, 100), (320, 200)):
         p = Policy(obs_size=size)
         logits, value = p(torch.zeros(2, 8, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
-        assert logits.shape == (2, len(ACTIONS)) and value.shape == (2,)
+        assert logits.shape == (2, len(KEYS)) and value.shape == (2,)
     assert Policy().obs_size == DEFAULT_OBS_SIZE
     # Depth (2026-11-22): 8 channels, [gray, depth] a frame; a checkpoint
     # without obs_depth saw grayscale only (4 channels).
     from model import checkpoint_obs_depth
     gray = Policy(depth=False)
-    assert gray(torch.zeros(1, 4, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(ACTIONS))
+    assert gray(torch.zeros(1, 4, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
     assert not checkpoint_obs_depth({}) and checkpoint_obs_depth({"obs_depth": True})
 
     def args(size=None):
