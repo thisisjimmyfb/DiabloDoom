@@ -426,6 +426,7 @@ P_FireDiabloWeapon
     }
 
     hits0 = rl_player_hits;
+    RL_PelletBegin();       // the shot's pellets (2026-11-28)
     // Fire synchronously (the old T_NativeFire logic, folded in): the
     // damage callback runs now, so the executor reads t_last_damage
     // right after this returns. The A_Fire* functions take (player,
@@ -476,9 +477,11 @@ P_FireDiabloWeapon
     // hit comes later, so it is never a miss; the env's combat stats).
     {
         weapontype_t w = player->readyweapon;
-        RL_Emit("{\"event\":\"shot\",\"hit\":%s,\"proj\":%s,\"gametic\":%d}",
+        char pel[512];
+        RL_PelletEnd(player, pel, sizeof pel);  // pellets, hits, miss, center (2026-11-28)
+        RL_Emit("{\"event\":\"shot\",\"hit\":%s,\"proj\":%s,\"gametic\":%d%s}",
                 rl_player_hits != hits0 ? "true" : "false",
-                (w == wp_missile || w == wp_plasma || w == wp_bfg) ? "true" : "false", gametic);
+                (w == wp_missile || w == wp_plasma || w == wp_bfg) ? "true" : "false", gametic, pel);
     }
 
     // Play the attack state chain on EVERY shot, not just on reload

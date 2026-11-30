@@ -205,9 +205,15 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   -0.35, -0.5 and -1 std, -10 and -20 points before): `aim_off` alone charges a press off target. `aim` (late 2026-11-22, +-10 a fire press on target / off
   (`aim_off`; -5 before, then -7, then -10, just before that); asymmetric earlier that day: +7 on target, -3, -2, then -1 off; +-7 before), one-off; +-10 one-off before; chained at +-10, +-5, +-2, then +-0.5, before; +-0.35 std one-off, and +-0.05 and +-0.02 a tic, fire or not, earlier that day) judges each fire press, a monster
   in line of sight or not (2026-11-24; only with one before), in the state it acted on: + with the crosshair on a monster (the engine's
-  `aim_on`, Doom's autoaim probes), - without; hitscan guns only (a projectile has to lead; fists and
+  `aim_on`, Doom's autoaim probes), - without (2026-11-28: beside an on-screen monster, scaled by the miss, `foe_dist` x sin |`foe_rel`| over `aim_off_span` 64 units, at least `aim_off_near` 0.2 of it; flat before); hitscan guns only (a projectile has to lead; fists and
   chainsaw too since 2026-11-24, `aim_on` probing their 64-unit reach; a projectile gun's press with no
-  monster in sight costs `aim_off` since then too);
+  monster in sight costs `aim_off` since then too; since 2026-11-29 only a press that fires, so held
+  fire through a reload is free, `aim_off_proj_fired`). Since 2026-11-28 (`aim_per_pellet`) the guns and
+  melee are judged by the shot instead of the press: +10 x the share of the shot's pellets that hit,
+  -10 / pellets for each missed pellet scaled by how far beside the nearest monster that pellet passed
+  (the engine's `shot` fields `pellets`, `hits`, `miss`; at least `aim_off_near` 0.5 of it, 0.2 until
+  2026-11-29, when spraying far monsters at ~33% hits still paid), and +-3 (`aim_center`) by the facing ray,
+  credited to the press's step; presses that fire nothing are free, `track` pays on shots that land;
   metrics `fire_on` / `fire_off` (2026-11-22 to 2026-11-24, the press rate on and off target; each
   `rollouts.jsonl` row's `aim` [steps on, fire; off, fire]) were replaced 2026-11-24 by accuracy by gun:
   metric `acc` {gun: hits / shots} (`acc_shots` the shots; in metrics.jsonl, not on the train line),

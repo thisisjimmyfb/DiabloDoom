@@ -211,6 +211,42 @@ void RL_Emit(const char *fmt, ...)
     }
 }
 
+// The aim_on probes (RL_EmitState's aim_on): the living monster a shot now
+// would be aimed at, or NULL. Leaves linetarget as the probes set it.
+// static mobj_t *RL_AimProbe(player_t *p)   (before 2026-11-27: far added)
+// far: the facing ray at the guns' 1024 units whatever the weapon (aim_ray).
+static mobj_t *RL_AimProbe(player_t *p, boolean far)
+{
+    mobj_t *mo = p->mo;
+    angle_t an;
+    boolean single;     // melee too, before 2026-11-27
+    fixed_t reach;
+
+    if (mo == NULL)
+        return NULL;
+    an = mo->angle;
+    // melee = p->readyweapon == wp_fist || p->readyweapon == wp_chainsaw;   (single's, before 2026-11-27)
+    // single = melee || p->readyweapon == wp_pistol || p->readyweapon == wp_chaingun;   (the shotguns' side probes, before 2026-11-27)
+    single = true;      // 2026-11-27: the facing ray alone for every weapon, no tolerance either side
+    reach = p->readyweapon == wp_fist ? MELEERANGE
+          : p->readyweapon == wp_chainsaw ? MELEERANGE + 1 : 16*64*FRACUNIT;
+    if (far)
+        reach = 16*64*FRACUNIT;
+    // P_AimLineAttack(mo, an, 16*64*FRACUNIT);   (every weapon, before 2026-11-24)
+    P_AimLineAttack(mo, an, reach);
+    if (!linetarget && !single)
+        P_AimLineAttack(mo, an + (1<<26), 16*64*FRACUNIT);
+    if (!linetarget && !single)
+        P_AimLineAttack(mo, an - (1<<26), 16*64*FRACUNIT);
+    if (linetarget && linetarget->player == NULL && linetarget->health > 0
+        && !(linetarget->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
+        && ((linetarget->flags & MF_COUNTKILL) || linetarget->type == MT_SKULL))
+        return linetarget;
+    return NULL;
+}
+
+static mobj_t *RL_NearestFoe(mobj_t *mo, int *dist_out);
+
 void RL_PublishFrame(void)
 {
     volatile uint32_t *h;
@@ -1883,28 +1919,17 @@ void RL_EmitState(const char *why, int tics)
         // nearest living monster in line of sight, in any direction (behind
         // the player too: turning away no longer ends the range accounting;
         // within the 90-degree view before), woken or not, -1 when none.
+        // foe_rel (2026-11-27, the env's range reward: approaching pays only facing the
+        // monster): that monster's angle from the facing, degrees, -180..180, positive left.
         {
-            thinker_t *th;
-            int best = -1;
-            for (th = thinkercap.next; th != &thinkercap; th = th->next)
-            {
-                mobj_t *m;
-                int dist;
-                if (th->function.acp1 != (actionf_p1) P_MobjThinker)
-                    continue;
-                m = (mobj_t *) th;
-                if (m->player != NULL || m->health <= 0
-                    || (m->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
-                    || !((m->flags & MF_COUNTKILL) || m->type == MT_SKULL))
-                    continue;
-                dist = P_AproxDistance(m->x - mo->x, m->y - mo->y) >> FRACBITS;
-                if (dist > 2048 || (best >= 0 && dist >= best))
-                    continue;
-                if (!P_CheckSight(mo, m))
-                    continue;
-                best = dist;
-            }
+            int best;
+            mobj_t *foe = RL_NearestFoe(mo, &best);
             RL_PUT(",\"foe_dist\":%d", best);
+            if (foe != NULL)
+            {
+                int rel = RL_AngleDeg(R_PointToAngle2(mo->x, mo->y, foe->x, foe->y) - mo->angle);
+                RL_PUT(",\"foe_rel\":%d", rel > 180 ? rel - 360 : rel);
+            }
         }
         // attack_age (2026-11-20, the env's combat test for its turn
         // penalty): tics since a monster last began an attack on the
@@ -1922,24 +1947,16 @@ void RL_EmitState(const char *why, int tics)
         // probe's monster was a near miss; the shotguns' pellet cones keep all three.
         // Fists and chainsaw (2026-11-24): the facing probe at their reach
         // (A_Punch MELEERANGE, A_Saw MELEERANGE+1), so a monster out of reach is off.
+        // Every weapon (2026-11-27): the facing probe alone -- the shotguns'
+        // side probes counted a monster about 5.6 degrees off the centre as on.
         {
             mobj_t *saved = linetarget;
-            boolean on = false;
-            angle_t an = mo->angle;
-            boolean melee = p->readyweapon == wp_fist || p->readyweapon == wp_chainsaw;
-            boolean single = melee || p->readyweapon == wp_pistol || p->readyweapon == wp_chaingun;
-            fixed_t reach = p->readyweapon == wp_fist ? MELEERANGE
-                          : p->readyweapon == wp_chainsaw ? MELEERANGE + 1 : 16*64*FRACUNIT;
-            // P_AimLineAttack(mo, an, 16*64*FRACUNIT);   (every weapon, before 2026-11-24)
-            P_AimLineAttack(mo, an, reach);
-            if (!linetarget && !single)
-                P_AimLineAttack(mo, an + (1<<26), 16*64*FRACUNIT);
-            if (!linetarget && !single)
-                P_AimLineAttack(mo, an - (1<<26), 16*64*FRACUNIT);
-            if (linetarget && linetarget->player == NULL && linetarget->health > 0
-                && !(linetarget->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
-                && ((linetarget->flags & MF_COUNTKILL) || linetarget->type == MT_SKULL))
-                on = true;
+            // The probes moved to RL_AimProbe (2026-11-27).
+            // mobj_t *aimed = RL_AimProbe(p);   (before 2026-11-27)
+            boolean ray = RL_AimProbe(p, true) != NULL;
+            mobj_t *aimed = RL_AimProbe(p, false);
+            boolean on = aimed != NULL;
+            linetarget = aimed;
             // aim_streak (2026-11-22, the env's track reward): consecutive tics
             // the probes found this same monster; anything else in the way (a
             // wall, another monster) or a skipped tic restarts it. The pointer
@@ -1956,6 +1973,9 @@ void RL_EmitState(const char *why, int tics)
             linetarget = saved;
             RL_PUT(",\"aim_on\":%s", on ? "true" : "false");
             RL_PUT(",\"aim_streak\":%d", rl_track_n);
+            // aim_ray (2026-11-27, the env's melee aim): the facing ray finds a
+            // living monster within 1024 units, in reach or not (aim_on with a gun).
+            RL_PUT(",\"aim_ray\":%s", ray ? "true" : "false");
         }
         // automap: the map is on screen (Tab or the driver's MAP); the
         // env's forced map glances check it before sending MAP.
@@ -2784,6 +2804,105 @@ static int RL_InView(void)
             n++;
     }
     return n;
+}
+
+// The nearest living monster in line of sight within 2048 units, any
+// direction, woken or not (the state line's foe_dist / foe_rel), or NULL;
+// *dist its distance in map units, -1 with none.
+static mobj_t *RL_NearestFoe(mobj_t *mo, int *dist_out)
+{
+    thinker_t *th;
+    int best = -1;
+    mobj_t *foe = NULL;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *m;
+        int dist;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        m = (mobj_t *) th;
+        if (m->player != NULL || m->health <= 0
+            || (m->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
+            || !((m->flags & MF_COUNTKILL) || m->type == MT_SKULL))
+            continue;
+        dist = P_AproxDistance(m->x - mo->x, m->y - mo->y) >> FRACBITS;
+        if (dist > 2048 || (best >= 0 && dist >= best))
+            continue;
+        if (!P_CheckSight(mo, m))
+            continue;
+        best = dist;
+        foe = m;
+    }
+    *dist_out = best;
+    return foe;
+}
+
+// Shots by pellet (2026-11-28, the env's aim by pellet): while the player's
+// shot fires (P_FireDiabloWeapon: RL_PelletBegin .. RL_PelletEnd), each
+// P_LineAttack the player makes is one pellet -- a bullet, a shotgun
+// pellet, a punch or a saw bite -- with its angle and whether it hurt a
+// monster (rl_player_hits rose: countable monsters and lost souls, never
+// barrels or corpses).
+#define RL_PELLET_MAX 32
+boolean rl_pellet_rec = false;
+static int rl_pellets, rl_pellet_hits, rl_pellet_misses;
+static angle_t rl_pellet_miss_an[RL_PELLET_MAX];
+
+void RL_PelletBegin(void)
+{
+    rl_pellet_rec = true;
+    rl_pellets = rl_pellet_hits = rl_pellet_misses = 0;
+}
+
+void RL_Pellet(angle_t angle, boolean hit)
+{
+    rl_pellets++;
+    if (hit)
+        rl_pellet_hits++;
+    else if (rl_pellet_misses < RL_PELLET_MAX)
+        rl_pellet_miss_an[rl_pellet_misses++] = angle;
+}
+
+// How far beside foe a ray from mo at angle an passes at foe's distance,
+// map units (dist * sin of the angle between them); -1 with no foe or past
+// 45 degrees.
+static int RL_MissBy(mobj_t *mo, mobj_t *foe, int dist, angle_t an)
+{
+    angle_t d;
+    if (foe == NULL || dist < 0)
+        return -1;
+    d = R_PointToAngle2(mo->x, mo->y, foe->x, foe->y) - an;
+    if (d > ANG180)
+        d = 0 - d;
+    if (d > ANG45)
+        return -1;
+    return FixedMul(dist << FRACBITS, finesine[d >> ANGLETOFINESHIFT]) >> FRACBITS;
+}
+
+// Ends the record and writes the shot event's pellet fields into buf
+// (empty when the shot made no line attacks: a projectile): pellets,
+// hits, miss (each missed pellet's RL_MissBy from the nearest monster in
+// sight), center (the facing ray on a living monster at the weapon's
+// reach: aim_on at the shot) and, off it, center_miss (RL_MissBy of the
+// facing).
+void RL_PelletEnd(player_t *p, char *buf, size_t n)
+{
+    mobj_t *mo = p->mo, *foe, *saved = linetarget;
+    int dist, i, at;
+    boolean on;
+    rl_pellet_rec = false;
+    buf[0] = '\0';
+    if (rl_pellets == 0 || mo == NULL)
+        return;
+    foe = RL_NearestFoe(mo, &dist);
+    on = RL_AimProbe(p, false) != NULL;
+    linetarget = saved;
+    at = snprintf(buf, n, ",\"pellets\":%d,\"hits\":%d,\"miss\":[", rl_pellets, rl_pellet_hits);
+    for (i = 0; i < rl_pellet_misses && at > 0 && (size_t) at < n; i++)
+        at += snprintf(buf + at, n - at, "%s%d", i ? "," : "", RL_MissBy(mo, foe, dist, rl_pellet_miss_an[i]));
+    if (at > 0 && (size_t) at < n)
+        snprintf(buf + at, n - at, "],\"center\":%s,\"center_miss\":%d", on ? "true" : "false",
+                 on ? 0 : RL_MissBy(mo, foe, dist, mo->angle));
 }
 
 void RL_PlayerHit(mobj_t *t, int dealt)

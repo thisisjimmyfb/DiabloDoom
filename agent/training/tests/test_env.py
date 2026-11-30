@@ -1497,7 +1497,8 @@ def test_aim():
     only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
                         consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
-                        damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0)
+                        damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0,
+                        aim_off_proj_fired=False)   # by press (test_aim_off_proj_fired: by shot)
 
     def at(foe, on=None, weapon=1):
         d = {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "foe_dist": foe, "weapon": weapon,
@@ -1520,6 +1521,30 @@ def test_aim():
     # assert got == [0.0, 0.5, -0.25, 0.0, 0.0, 0.0, 0.0, -0.25], got   (no monster in sight paid nothing, before 2026-11-24)
     assert got == [0.0, 0.5, -0.25, 0.0, -0.25, 0.0, 0.0, -0.25, 0.0, -0.25, -0.25, 0.5], got
     assert "aim" in RewardConfig().immediate
+
+
+
+def test_aim_off_proj_fired():
+    """aim_off_proj_fired (2026-11-29): a projectile gun pays aim_off with no
+    monster in sight only for a press that fires (its shot event, a tic
+    late, credited back to the press's step); a press that fires nothing,
+    or a shot with a monster in sight, is free. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
+                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
+                        damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0)
+    shot = {"event": "shot", "hit": False, "proj": True, "gametic": 0}
+
+    def at(foe, events=()):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "foe_dist": foe, "weapon": 4}, list(events)
+    # press (no monster before it, no shot); press, nothing in sight, fires nothing; the
+    # next press, nothing in sight, fires; a press with a monster in sight fires.
+    e = _fake_explore(only, [at(-1), at(-1), at(300, [shot]), at(300), at(300, [shot])])
+    got = []
+    for x in ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS"]:
+        _, r, _, _, info = e.step(ACTIONS.index(x))
+        got.append((r, [b for b in info["reward_back"] if b[1] == "aim"]))
+    assert got == [(0, []), (0, []), (0, [[1, "aim", -0.25]]), (0, []), (0, [])], got
 
 
 def test_track():
@@ -1614,3 +1639,34 @@ def test_depth_preprocess():
         pre(pix, pal)
     st = FrameStack(4, 80, 128)
     assert st.reset(out).shape == (8, 80, 128) and (st.push(out)[6:] == out).all()
+
+
+def test_shot_aim_by_pellet():
+    """Aim by pellet (2026-11-28): a shot pays aim for its share of pellets
+    that hit, aim_off for each missed pellet by how far beside the monster
+    it passed (aim_off_near up close, all of it far off or with none in
+    sight), and aim_center by the facing ray; credited to the press's step,
+    the one before, with track only when a pellet lands."""
+    import types
+    rc = RewardConfig()
+    fake = types.SimpleNamespace(cfg=types.SimpleNamespace(rewards=rc), _track_paid=-1)
+    fake._miss_share = lambda m: DiabloDoomEnv._miss_share(fake, m)
+    share = fake._miss_share
+    assert share(0) == rc.aim_off_near and share(rc.aim_off_span / 2) == 0.5 and share(-1) == share(10 ** 4) == 1.0
+
+    def shot(e, streak=0, step=20, weapon=2):
+        now, back = {}, []
+        DiabloDoomEnv._shot_aim(fake, e, {"weapon": weapon, "aim_streak": streak}, step,
+                                lambda t, v: now.__setitem__(t, now.get(t, 0) + v), back)
+        return now, back
+    miss = [0, rc.aim_off_span / 2, 500, -1]
+    now, back = shot({"pellets": 7, "hits": 3, "miss": miss, "center": True}, streak=5)
+    want = rc.aim * 3 / 7 + rc.aim_off * sum(map(share, miss)) / 7 + rc.aim_center
+    assert not now and back[0] == [1, "aim", pytest.approx(want)]
+    assert [b[0] for b in back[1:]] == [2, 3, 4, 5, 6] and all(b[1] == "track" for b in back[1:]), back
+    fake._track_paid = -1
+    now, back = shot({"pellets": 1, "hits": 0, "miss": [rc.aim_off_span], "center": False, "center_miss": 0}, streak=5)
+    assert back == [[1, "aim", pytest.approx(rc.aim_off - rc.aim_center * rc.aim_off_near)]], "a miss pays no track"
+    assert fake._track_paid == 18, "the steps up to the press are spent"
+    now, back = shot({"pellets": 1, "hits": 1, "miss": [], "center": True}, step=0)
+    assert now == {"aim": rc.aim + rc.aim_center} and not back, "no step before: on its own"

@@ -27,6 +27,7 @@
 #ifndef D_RLENV_H
 #define D_RLENV_H
 
+#include <stddef.h>
 #include "doomtype.h"
 
 extern boolean rlenv;
@@ -82,7 +83,6 @@ boolean RL_FrontierPoint(int *x, int *y, int *door, boolean *far);
 // Copy the current screen (I_VideoBuffer, 320x200 8-bit), the
 // palette and the depth buffer into the -shm segment. No-op without -shm.
 void RL_PublishFrame(void);
-
 // Depth (2026-11-22): each pixel of the 3D view's distance from the
 // viewer along the view direction, in map units (1..65534), published
 // after the palette; 65535 where nothing was drawn (sky), 0 outside the
@@ -166,6 +166,14 @@ void RL_Consult(void);
 // rl_player_hits and sends a "damage" event (amount, max HP, kill).
 struct mobj_s;
 extern int rl_player_hits;
+// Shots by pellet (2026-11-28): P_FireDiabloWeapon brackets a shot with
+// RL_PelletBegin / RL_PelletEnd (which writes the shot event's pellet
+// fields); P_LineAttack calls RL_Pellet for each of the player's pellets.
+extern boolean rl_pellet_rec;
+void RL_PelletBegin(void);
+void RL_Pellet(unsigned int angle, boolean hit);
+struct player_s;
+void RL_PelletEnd(struct player_s *p, char *buf, size_t n);
 void RL_PlayerHit(struct mobj_s *target, int dealt);
 // The player was hit (P_DamageMobj, 2026-11-19): a "hurt" event (the
 // amount before god mode, block, dodge, resistance and armour; monster:

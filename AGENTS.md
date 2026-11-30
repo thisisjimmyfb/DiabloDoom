@@ -227,15 +227,15 @@ exemption until 2026-11-18), and (2026-11-17) `wall_line`, the index of the line
 `hp_max` and `hunted` (a living monster in the player's sector targets the player), the
 frontier save checks (and, 2026-11-25, `hurt_floor`: the player's sector has a damaging floor, and `hurt_trapped`: on one with no way off it within 24 path-grid steps, `RL_HurtTrapped`), and (2026-11-20) `foe_dist`, the distance to the nearest
 living monster in line of sight, any direction (within the 90-degree view at
-first), woken or not (-1 none), the env's range reward, and (2026-11-20) `attack_age`, tics since
+first), woken or not (-1 none), the env's range reward, and (2026-11-27) `foe_rel`, that monster's angle from the facing (degrees, -180..180, positive left; left out when none: the env's range pays closing in only facing it), and (2026-11-20) `attack_age`, tics since
 a monster last began an attack on the player (`A_FaceTarget`, the first action of every
 attack state; practice and hidden monsters don't count; -1 none since the level or save
 loaded), the env's combat test for its turn penalty, and (2026-11-21) `aim_on`, a hitscan shot
 now would be aimed at a living monster (`P_BulletSlope`'s three autoaim probes, 1024 units;
 2026-11-23: the facing probe alone with the pistol or chaingun, whose single bullet flies along
 the facing -- the side probes, 1<<26 either side, only set a spread shot's slope; 2026-11-24: with fists or the chainsaw
-the facing probe at their reach, `MELEERANGE` / +1, as `A_Punch` / `A_Saw` trace; practice and
-hidden monsters don't count), the env's aim reward, and (2026-11-22) `aim_streak`, the consecutive tics
+the facing probe at their reach, `MELEERANGE` / +1, as `A_Punch` / `A_Saw` trace; 2026-11-27: the facing probe alone for every weapon, the shotguns too -- the centre ray must hit the monster, no tolerance either side; practice and
+hidden monsters don't count), the env's aim reward, and (2026-11-27) `aim_ray`, the facing ray finds a living monster within 1024 units, any weapon, in reach or not (the env's melee aim: out of reach is neutral), and (2026-11-22) `aim_streak`, the consecutive tics
 those probes found the same living monster (anything else in the way, a skipped tic or a level load restarts it; 0 off
 target), the env's track reward -- reward shaping only, never
 a policy input, so the 2026-10-21 no-oracle ruling for the farm agent
@@ -298,7 +298,11 @@ taken off, `max` HP, `kill`; 2026-11-20 `inview`, the living monsters inside the
 (2026-11-19: `amount` before god mode, block, dodge, resistance and
 armour, so sent even when no HP is lost; `monster`; 2026-11-20 `kind`: `proj`,
 `hitscan`, `melee` or `world`), each shot a `shot` event (`hit`: it hurt a
-monster at once; `proj`: rocket, plasma or BFG, whose hit comes later), a `proj_end` event when a projectile the player
+monster at once; `proj`: rocket, plasma or BFG, whose hit comes later; 2026-11-28, a shot that made line attacks -- bullets,
+pellets, a punch or saw bite, recorded by `P_LineAttack` between `RL_PelletBegin` / `RL_PelletEnd` -- also `pellets`, `hits`
+(those that hurt a countable monster or lost soul, never a barrel or corpse), `miss` (each missed pellet's distance, map units,
+beside the nearest living monster in sight at that monster's range, -1 with none or past 45 degrees), `center` (the facing ray on
+a living monster at the weapon's reach, `aim_on` at the shot) and `center_miss` (the facing's distance as `miss`): the env's aim by pellet), a `proj_end` event when a projectile the player
 fired is removed (2026-11-21: `hits`, the monsters it damaged, direct or splash, each once; `type`;
 2026-11-22 `fired`, the gametic it was spawned on, its `shot` event's; 2026-11-23 `self`, 1 when it hurt the player who fired it, direct or splash;
 the env's proj reward),

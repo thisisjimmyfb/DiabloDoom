@@ -134,6 +134,7 @@ HITSCAN = (1, 2, 3, 8)
 # The aim reward's weapons (2026-11-24): the hitscan guns, and fists and
 # chainsaw (a 64-unit hitscan; the engine's aim_on probes their reach).
 AIMED = HITSCAN + (0, 7)
+MELEE_GUNS = (0, 7)      # fists, chainsaw (2026-11-27, aim's melee_ray_neutral)
 # weapontype_t names, for the accuracy by gun metric (2026-11-24).
 GUN_NAMES = {0: "fist", 1: "pistol", 2: "shotgun", 3: "chaingun", 4: "rocket",
              5: "plasma", 6: "bfg", 7: "saw", 8: "ssg"}
@@ -377,6 +378,39 @@ class RewardConfig:
     aim: float = 10.0                 # 7.0 earlier 2026-11-22; 10.0 before that (one-off: firing fell to 3%, on and off target); chained at 10, 5, 2, 0.5 before
     # Off target: breaking even at 1/3 on target (late 2026-11-22; -7, 7/17,
     # and -10, symmetric, 1/2, just before; -3, -2, -1 earlier that day: at -1, 1/8, firing spammed) (a fresh policy's ~9% made symmetric +-7 cost about -5.7 a press).
+    # Melee out of reach (2026-11-27): with fists or the chainsaw, a press whose
+    # facing ray finds a monster beyond reach (the engine's aim_ray, 1024 units)
+    # costs nothing instead of aim_off: swinging on the way in taught "never press".
+    melee_ray_neutral: bool = True
+    # Near misses (2026-11-28): with the nearest monster on screen (foe_rel within
+    # aim_off_view), aim_off is scaled by how far beside it the facing passes:
+    # the lateral miss foe_dist * sin(|foe_rel|), in map units, over aim_off_span,
+    # at least aim_off_near of it and at most all; off screen, behind or none in
+    # sight, all of it. 0 span: flat, as before.
+    aim_off_span: float = 64.0
+    # aim_off_near: float = 0.2   (2026-11-28 at first: a near miss cost -2.6 against +13 for a hit, so the
+    #                              per-pellet run sprayed far monsters at ~33% hits: Ultimate Doom E1M3, 36 shots a rollout)
+    aim_off_near: float = 0.5
+    aim_off_view: int = 45
+    # Aim by pellet (2026-11-28): with an engine whose shot events carry the
+    # shot's pellets (pellets, hits, miss, center), a hitscan or melee shot
+    # pays aim * hits / pellets, and each missed pellet aim_off / pellets
+    # times its own near-miss share (how far beside the nearest monster in
+    # sight that pellet's ray passed, over aim_off_span, at least
+    # aim_off_near; all of it with none in sight or past 45 degrees); plus
+    # aim_center with the facing ray on a living monster at the shot, else
+    # -aim_center times the facing's near-miss share. Credited to the
+    # press's step (the shot fires a tic later); a press that fires nothing
+    # (cooldown, reload) is free, and track pays on a shot landing a pellet.
+    # So held-fire spread and long-range coin flips cost what they miss.
+    # False (or an older engine): by the crosshair at each press, as before.
+    aim_per_pellet: bool = True
+    # A projectile gun fired with no monster in sight (2026-11-29): aim_off only for a
+    # press that spawns a projectile (its shot event, credited to the press's step),
+    # so holding fire through a reload or cooldown is free, as for hitscan by pellet.
+    # False: every such press, fired or not, as before.
+    aim_off_proj_fired: bool = True
+    aim_center: float = 3.0
     aim_off: float = -10.0            # -5.0 before (late 2026-11-22: aim_on climbed, aim_off didn't fall); -7.0, then -10.0, just before that; -3.0, -2.0, then -1.0, earlier 2026-11-22 (at -1 firing spammed, on and off target alike); -aim (-7.0) before
     # Tracking (2026-11-22): an on-target press (as aim pays) also pays track
     # to each step before it that kept the crosshair on that same monster
@@ -646,6 +680,8 @@ class DiabloDoomEnv(gym.Env):
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._nstep, self._proj_step = 0, {}
         self._track_paid = -1             # the last step track credited (or passed over)
+        self._pellets_ok = False          # the engine reports shots by pellet (RewardConfig.aim_per_pellet)
+        self._press_foe = 0               # foe_dist before the last step: a shot event's press (aim_off_proj_fired)
         self._deaths, self._gun_line = 0, None
         self._type, self._drill = None, False
         self._wp_clear = False
@@ -874,6 +910,7 @@ class DiabloDoomEnv(gym.Env):
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._track_paid = -1
+        self._press_foe = 0
         self._deaths = 0
         self._nstep, self._proj_step = 0, {}  # steps so far; a projectile's fired gametic -> the step that fired it
         self._prev_hp = d.get("hp", 0)
@@ -1173,6 +1210,17 @@ class DiabloDoomEnv(gym.Env):
             if e.get("event") == "shot":
                 self._combat_stats[0] += 1
                 self._combat_stats[1] += bool(e.get("hit"))
+                if "pellets" in e:
+                    self._pellets_ok = True
+                if (rc.aim_per_pellet and rc.aim and int(e.get("pellets", 0)) > 0
+                        and prev.get("weapon") in AIMED):
+                    self._shot_aim(e, prev, step_i, add, back)
+                if (e.get("proj") and rc.aim and rc.aim_off_proj_fired and self._press_foe < 0
+                        and not ("aim_on" in prev and prev.get("weapon") in AIMED)):
+                    if step_i >= 1:
+                        back.append([1, "aim", rc.aim_off])   # the press's step
+                    else:
+                        add("aim", rc.aim_off)
                 if e.get("proj"):         # pulled by the step before (the press acts a tic late)
                     self._proj_stats[0] += 1
                     self._proj_step[int(e.get("gametic", -1))] = max(step_i - 1, 0)
@@ -1259,23 +1307,33 @@ class DiabloDoomEnv(gym.Env):
         # on and off target) was replaced by accuracy by gun on 2026-11-24.
         # if prev.get("foe_dist", -1) >= 0 and "aim_on" in prev and prev.get("weapon") in HITSCAN:
         # if "aim_on" in prev and prev.get("weapon") in HITSCAN:   (fists free, before 2026-11-24)
+        pellet = rc.aim_per_pellet and self._pellets_ok   # by pellet (_shot_aim), not by press
         if "aim_on" in prev and prev.get("weapon") in AIMED:
-            on = bool(prev["aim_on"])
-            if a in FIRES and rc.aim:
-                add("aim", rc.aim if on else rc.aim_off)    # -rc.aim before
-            # Track (RewardConfig.track): the steps that held this target.
-            if a in FIRES and on and rc.track:
-                n = min(int(prev.get("aim_streak", 0)), step_i - 1 - self._track_paid)
-                if rc.track_tics > 0:
-                    n = min(n, rc.track_tics)
-                back.extend([k, "track", rc.track] for k in range(1, n + 1))
+            if not pellet:
+                on = bool(prev["aim_on"])
+                # if a in FIRES and rc.aim:
+                #     add("aim", rc.aim if on else rc.aim_off)    # -rc.aim before   (before 2026-11-27)
+                if a in FIRES and rc.aim:
+                    if on:
+                        add("aim", rc.aim)
+                    elif not (rc.melee_ray_neutral and prev.get("weapon") in MELEE_GUNS and prev.get("aim_ray")):
+                        # add("aim", rc.aim_off)   (flat, before 2026-11-28)
+                        add("aim", rc.aim_off * self._aim_off_share(prev))
+                # Track (RewardConfig.track): the steps that held this target.
+                if a in FIRES and on and rc.track:
+                    n = min(int(prev.get("aim_streak", 0)), step_i - 1 - self._track_paid)
+                    if rc.track_tics > 0:
+                        n = min(n, rc.track_tics)
+                    back.extend([k, "track", rc.track] for k in range(1, n + 1))
         # A projectile gun (2026-11-24): a press with no monster in line of
         # sight costs aim_off -- the BFG and plasma fired at nothing for free
         # between projectiles, and the habit carried over to the guns that
         # paid. A projectile it spawns pays proj_miss as well.
-        elif a in FIRES and rc.aim and prev.get("foe_dist", 0) < 0:
+        # elif a in FIRES and rc.aim and prev.get("foe_dist", 0) < 0:   (every press, before 2026-11-29)
+        elif a in FIRES and rc.aim and not rc.aim_off_proj_fired and prev.get("foe_dist", 0) < 0:
             add("aim", rc.aim_off)
-        if a in FIRES:
+        self._press_foe = prev.get("foe_dist", 0)
+        if a in FIRES and not pellet:
             self._track_paid = step_i - 1     # steps up to the press's are spent
         # Turning (RewardConfig.turn), on its step; in combat, turning is free.
         if a in TURNS and not 0 <= age <= rc.turn_combat_tics:
@@ -1505,6 +1563,45 @@ class DiabloDoomEnv(gym.Env):
                 new = True
             self._used |= keys
         return new
+
+    def _aim_off_share(self, d: dict) -> float:
+        """The share of aim_off an off-target press costs (RewardConfig.aim_off_span)."""
+        rc = self.cfg.rewards
+        rel, dist = d.get("foe_rel"), d.get("foe_dist", -1)
+        if rc.aim_off_span <= 0 or rel is None or dist < 0 or abs(rel) > rc.aim_off_view:
+            return 1.0
+        return self._miss_share(dist * float(np.sin(np.radians(abs(rel)))))
+
+    def _miss_share(self, miss: float) -> float:
+        """A miss's share of aim_off by how far beside the monster it passed,
+        map units (-1: none in sight or off to the side: all of it)."""
+        rc = self.cfg.rewards
+        if rc.aim_off_span <= 0 or miss is None or miss < 0:
+            return 1.0
+        return min(1.0, max(rc.aim_off_near, miss / rc.aim_off_span))
+
+    def _shot_aim(self, e: dict, prev: dict, step_i: int, add, back: list) -> None:
+        """aim and track for one shot by its pellets (RewardConfig.aim_per_pellet),
+        credited to the press's step, the one before."""
+        rc = self.cfg.rewards
+        n = int(e["pellets"])
+        hits = min(int(e.get("hits", 0)), n)
+        if (not hits and rc.melee_ray_neutral and prev.get("weapon") in MELEE_GUNS
+                and prev.get("aim_ray")):
+            return                        # a monster ahead, out of a melee weapon's reach: neutral
+        v = rc.aim * hits / n + rc.aim_off * sum(self._miss_share(m) for m in e.get("miss", [])) / n
+        v += rc.aim_center if e.get("center") else -rc.aim_center * self._miss_share(e.get("center_miss", -1))
+        press = step_i - 1
+        if press < 0:
+            add("aim", v)
+            return
+        back.append([1, "aim", v])
+        if hits and rc.track:             # the steps before the press that held the target
+            k = min(int(prev.get("aim_streak", 0)), press - 1 - self._track_paid)
+            if rc.track_tics > 0:
+                k = min(k, rc.track_tics)
+            back.extend([1 + j, "track", rc.track] for j in range(1, k + 1))
+        self._track_paid = press - 1
 
     def _frame(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()

@@ -1126,6 +1126,8 @@ P_LineAttack
 {
     fixed_t	x2;
     fixed_t	y2;
+    angle_t	an = angle;		// -rlenv pellets (2026-11-28)
+    int		hits0 = rl_player_hits;
 	
     angle >>= ANGLETOFINESHIFT;
     shootthing = t1;
@@ -1140,6 +1142,9 @@ P_LineAttack
 		     x2, y2,
 		     PT_ADDLINES|PT_ADDTHINGS,
 		     PTR_ShootTraverse );
+    // -rlenv (2026-11-28): one of the player's pellets, for the shot event.
+    if (rl_pellet_rec && t1->player != NULL && damage > 0)
+	RL_Pellet(an, rl_player_hits != hits0);
 }
  
 
