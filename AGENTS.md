@@ -129,13 +129,28 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
     or through a sliver, or to the room's farthest cell within 4 steps, so it is
     never within touch (48 units) of the player where it is set. A
     `cornerpoint` event (`door` its sector or -1). Eval uses the route below.
-- **Routes** (2026-11-29, `RL_RouteTick`): a series of waypoints, only the
-  current one drawn.
+- **Routes** (2026-11-29, `RL_RouteTick`): a series of waypoints, the
+  current one drawn and (2026-11-30) one ahead of it -- the first point 96
+  or more units on from it, else the last, since route points can be a cell
+  apart and two skulls that close read as one: the current green as ever,
+  the one ahead a darker greenish yellow (the palette's dark olives and golden
+  yellows at 0.6 of the brightness; it has no mid-bright yellow-green) --
+  apart in the policy's grayscale too -- so one is on screen while the
+  current slides off to the side as it is reached. Only the current is touched; the state line carries
+  `waypoint_next` [x, y] while one is drawn.
   - `WAYPOINTS x y x y ...` sets one (up to 64 points; the VLM's, in
     production); `WAYPOINTS ROUTE [max]` builds one, eval's: `WAYPOINT CORNER`'s
     corners one after another along the whole walking path to the nearest
     unvisited room, each at most max (384) on from the last; `WAYPOINTS` alone
     clears it, and any single `WAYPOINT` command replaces it.
+  - Swing points (2026-11-30, `RL_RouteTurns` / `RL_RouteSwing`): a built
+    route that turns more than 30 degrees from the way it came (from the
+    player's facing for its first point) takes the turn in steps of at most
+    30 -- points 56-96 units apart, each a safe straight walk, from the corner
+    or a point backed up to 224 units along the way in, ending on the next
+    point, a path cell short of it, past a short jog, or for the last point
+    another cell of the target room -- so the policy, looking at its current
+    point, sees the next where it reaches it. Up to 128 points (64 before).
   - The current point is reached by touch, or within 48 units across with its
     floor within 24 of the player's (`waypoint_reached`), and the next is drawn
     at once.
@@ -144,10 +159,19 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
     still reachable; when it is not (a fall off a ledge), the nearest point
     reachable by walking distance takes over, an earlier one too (back to the
     start if that is the way up); none reachable, the route is dropped.
+  - The nearest next point (2026-11-30): at the same once-a-second check, a
+    built route whose room is no longer the nearest unvisited one (another more
+    than 64 units nearer by walking) is built again from where the player is
+    (`retarget`; Ultimate Doom E1M1's start route points at a room just behind
+    the player), and a later point nearer by walking than the current one takes
+    over (`skip`; the points between are not reached).
   - A built route is done once its room is visited, however the player got
     there (on its last point that counts as reaching it).
-  - `route` events: `why` set, next, switch, lost, done (none: nothing built),
-    with `i` / `n`; the state line carries `route` [index, count].
+  - `route` events: `why` set, next, switch, skip, retarget, lost, done (none:
+    nothing built),
+    with `i` / `n` and `swing` (the current point is a swing point); `set` lists
+    every point, `points` [[x, y, swing], ...]; the state line carries `route`
+    [index, count].
   - `WAYPOINT FRONTIER` (2026-11-25, `RL_FrontierPoint`, the mixed
     rollouts'): down the walking path to the nearest unvisited room, just past
     the first door on it, else 2 cells into the room, else the path's 12th

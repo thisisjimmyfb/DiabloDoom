@@ -27,6 +27,11 @@
 
 static boolean wp_on = false;
 static fixed_t wp_x, wp_y;
+// The route's next point (2026-11-30), drawn a darker greenish yellow beside
+// the current one (green), so one stays on screen while the current slides off to the side
+// as it is reached; never touched, only shown.
+static boolean wp_next_on = false;
+static fixed_t wp_nx, wp_ny;
 
 void D_WaypointSet(int x, int y)
 {
@@ -38,6 +43,28 @@ void D_WaypointSet(int x, int y)
 void D_WaypointClear(void)
 {
     wp_on = false;
+    wp_next_on = false;
+}
+
+void D_WaypointSetNext(int x, int y)
+{
+    wp_next_on = true;
+    wp_nx = x << FRACBITS;
+    wp_ny = y << FRACBITS;
+}
+
+void D_WaypointClearNext(void)
+{
+    wp_next_on = false;
+}
+
+boolean D_WaypointGetNext(int *x, int *y)
+{
+    if (!wp_next_on)
+        return false;
+    *x = wp_nx >> FRACBITS;
+    *y = wp_ny >> FRACBITS;
+    return true;
 }
 
 boolean D_WaypointGet(int *x, int *y)
@@ -79,30 +106,58 @@ static const char *const wp_frames[2] = { "M_SKULL1", "M_SKULL2" };
 
 // Green (2026-11-18; the art's own colours before): each colour
 // mapped to the entry of the palette's green ramp (112-127, the green
-// marine's) nearest its brightness.
-static byte wp_trans[256];
+// marine's) nearest its brightness. 2026-11-30: a route's next point too, a
+// darker greenish yellow -- the palette's dark olives and golden yellows at
+// 0.6 of the brightness -- so apart from the current's green in the policy's
+// grayscale as well. (Earlier that day the other way round: the current a
+// bright greenish yellow, the next green.)
+static byte wp_trans[256];          // the current point: green
+static byte wp_trans_next[256];     // the next: a darker greenish yellow
 static boolean wp_trans_ok = false;
+
+static byte WP_Nearest(const byte *pal, int lum, const int *ramp, int n)
+{
+    int k, best = ramp[0], bd = -1;
+    for (k = 0; k < n; k++)
+    {
+        int g = ramp[k], d = pal[g * 3] * 3 + pal[g * 3 + 1] * 6 + pal[g * 3 + 2] - lum;
+        if (d < 0)
+            d = -d;
+        if (bd < 0 || d < bd)
+        {
+            bd = d;
+            best = g;
+        }
+    }
+    return (byte) best;
+}
 
 static void WP_BuildTrans(void)
 {
+    // static const int yellow[9] = { 160, 161, 162, 163, 164, 165, 166, 167, 231 };
+    // static const int yellow[12] = { 160, 227, 228, 229, 230, 231, 112, 113, 114, 115, 116, 117 };
+    // static const int yellow[8] = { 160, 227, 228, 229, 230, 231, 112, 113 };
+    // The next point's darker greenish yellow (later 2026-11-30): the palette's dark
+    // olives (9-12, 157-159) and golden yellows (161, 162); it has no mid-bright
+    // yellow-green.
+    static const int yellow[9] = { 12, 11, 10, 9, 159, 158, 157, 162, 161 };
+    int green[16];
     byte *pal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_STATIC);
-    int i, g;
+    int i;
 
+    for (i = 0; i < 16; i++)
+        green[i] = 112 + i;
     for (i = 0; i < 256; i++)
     {
-        int lum = pal[i * 3] * 3 + pal[i * 3 + 1] * 6 + pal[i * 3 + 2], best = 112, bd = -1;
-        for (g = 112; g < 128; g++)
-        {
-            int d = pal[g * 3] * 3 + pal[g * 3 + 1] * 6 + pal[g * 3 + 2] - lum;
-            if (d < 0)
-                d = -d;
-            if (bd < 0 || d < bd)
-            {
-                bd = d;
-                best = g;
-            }
-        }
-        wp_trans[i] = (byte) best;
+        int lum = pal[i * 3] * 3 + pal[i * 3 + 1] * 6 + pal[i * 3 + 2];   // 0 .. 2550
+        // wp_trans[i] = WP_Nearest(pal, lum, green, 16);   (green, before 2026-11-30)
+        // wp_trans[i] = WP_Nearest(pal, 1275 + lum / 2, yellow, 12);
+        // wp_trans_next[i] = WP_Nearest(pal, lum / 2, green, 16);   (lost against dark floors)
+        // wp_trans[i] = WP_Nearest(pal, 1800 + lum * 3 / 10, yellow, 8);
+        // wp_trans_next[i] = WP_Nearest(pal, lum * 4 / 5, green, 16);
+        // Swapped (later 2026-11-30): the current green as before, the next a darker greenish yellow.
+        wp_trans[i] = WP_Nearest(pal, lum, green, 16);
+        wp_trans_next[i] = WP_Nearest(pal, lum * 3 / 5, yellow, 9);
     }
     W_ReleaseLumpName(DEH_String("PLAYPAL"));
     wp_trans_ok = true;
@@ -115,28 +170,23 @@ static patch_t *WP_Patch(void)
     return lump >= 0 ? W_CacheLumpNum(lump, PU_CACHE) : NULL;
 }
 
-void D_WaypointDraw(void)
+static void WP_DrawAt(fixed_t wx, fixed_t wy, const byte *trans)
 {
-    mobj_t *pmo = players[consoleplayer].mo;
     subsector_t *ss;
     patch_t *pat;
     fixed_t floor;
     int sx, sbot, stop, pw, ph, w, h, x0, x;
     double depth;
 
-    if (!wp_on || pmo == NULL || gamestate != GS_LEVEL || automapactive)
-        return;
-    if (!wp_trans_ok)
-        WP_BuildTrans();
     pat = WP_Patch();
     if (pat == NULL)
         return;
     pw = SHORT(pat->width);
     ph = SHORT(pat->height);
-    ss = R_PointInSubsector(wp_x, wp_y);
+    ss = R_PointInSubsector(wx, wy);
     floor = ss->sector->floorheight;
-    if (!T_ProjectPoint(wp_x, wp_y, floor, &sx, &sbot, &depth)
-        || !T_ProjectPoint(wp_x, wp_y, floor + ((ph * WP_SCALE) << FRACBITS), &sx, &stop, NULL))
+    if (!T_ProjectPoint(wx, wy, floor, &sx, &sbot, &depth)
+        || !T_ProjectPoint(wx, wy, floor + ((ph * WP_SCALE) << FRACBITS), &sx, &stop, NULL))
         return;
     h = sbot - stop;
     if (h > WP_MAX_H)
@@ -162,10 +212,24 @@ void D_WaypointDraw(void)
             for (; y < end; y++)
                 if (y >= viewwindowy && y < viewwindowy + viewheight)
                 {
-                    I_VideoBuffer[y * SCREENWIDTH + x] = wp_trans[src[(y - stop) * ph / h - col->topdelta]];
+                    I_VideoBuffer[y * SCREENWIDTH + x] = trans[src[(y - stop) * ph / h - col->topdelta]];
                     RL_DepthPixel(x, y, depth);     // 2026-11-24: in the depth input too, at its own distance
                 }
             col = (column_t *) ((byte *) col + col->length + 4);
         }
     }
+}
+
+void D_WaypointDraw(void)
+{
+    mobj_t *pmo = players[consoleplayer].mo;
+
+    if (pmo == NULL || gamestate != GS_LEVEL || automapactive)
+        return;
+    if (!wp_trans_ok)
+        WP_BuildTrans();
+    if (wp_next_on)
+        WP_DrawAt(wp_nx, wp_ny, wp_trans_next);     // under the current where they overlap
+    if (wp_on)
+        WP_DrawAt(wp_x, wp_y, wp_trans);
 }

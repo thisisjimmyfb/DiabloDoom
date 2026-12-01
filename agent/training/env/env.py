@@ -204,6 +204,10 @@ class RewardConfig:
     # actions ran backward, 2-8% forward). 1 turns it off.
     waypoint_facing_min: float = 0.25
     waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
+    # The same toward the route's next waypoint (2026-11-30, the engine's
+    # waypoint_next, the darker marker), so heading and looking so both are
+    # ahead pays; judged only while the next one stays the same over the step.
+    waypoint_next_approach: float = 0.015   # half of 0.03 from the start (2026-11-30, with the others)
     # Every term is in points, the one-off terms (immediate, below) too (late
     # 2026-11-21: the learner keeps rewards in points, one scale per group;
     # earlier that day the one-off values were standard deviations of
@@ -640,7 +644,12 @@ class EnvConfig:
     # drill_waypoint_min..drill_waypoint_max away, near the view's centre (path_ahead
     # was often off to the side or behind, after a bend); path_ahead for a step when
     # there is none in view.
-    drill_waypoint_place: str = "view"
+    # drill_waypoint_place: str = "view"   (2026-11-24 to 2026-11-29)
+    # "route" (2026-11-29): the engine's WAYPOINTS ROUTE, as eval's "corner": the turns of
+    # the walking path to the nearest unvisited room, doors included, one drawn at a
+    # time, back on course after a fall -- "view" never led through a closed door (one
+    # blocks the view), so nothing in the drills sent the policy to doors.
+    drill_waypoint_place: str = "route"
     drill_waypoint_min: float = 128.0
     drill_waypoint_max: float = 384.0
     # The door drill (2026-11-24 to 2026-11-29, removed): DOORSPOT door_min (96)..door_max
@@ -1097,7 +1106,7 @@ class DiabloDoomEnv(gym.Env):
             # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
             add("waypoint", rc.waypoint * self._wp_facing(prev, wp))
             self._wp, self._wp_tic, self._wp_clear = None, self._tics, True
-        if self._type is None and self.cfg.waypoint_place == "corner":
+        if self._route_mode():
             # The engine's route draws the next point (or switches) on its own: each new
             # one drawn is a waypoint set, reached when the engine says so (waypoint_reached).
             cur = tuple(d["waypoint"]) if d.get("waypoint") is not None else None
@@ -1126,16 +1135,10 @@ class DiabloDoomEnv(gym.Env):
         sec = rooms(d, self._best_sectors)
         goal = goal_dist(d)
         if wp is not None and "x" in prev and "x" in d:   # and not a DOORSPOT teleport, until 2026-11-29
-            closed = np.hypot(prev["x"] - wp[0], prev["y"] - wp[1]) - np.hypot(d["x"] - wp[0], d["y"] - wp[1])
-            if abs(closed) <= 64:         # a jump (teleport) is not walking
-                facing = 1.0
-                if prev.get("angle") is not None:
-                    ang = np.degrees(np.arctan2(wp[1] - prev["y"], wp[0] - prev["x"])) - prev["angle"]
-                    # facing = max(0.0, float(np.cos(np.radians(ang))))   (before 2026-11-24's signed approach)
-                    facing = float(np.cos(np.radians(ang)))
-                # add("waypoint_look_approach", rc.waypoint_look_approach * float(closed) * facing)
-                # Signed (2026-11-24): closing pays cos a (backing in costs), losing ground costs in full.
-                add("waypoint_look_approach", rc.waypoint_look_approach * float(closed) * (facing if closed > 0 else 1.0))
+            add("waypoint_look_approach", rc.waypoint_look_approach * self._wp_approach(prev, d, wp))
+            nx0, nx1 = prev.get("waypoint_next"), d.get("waypoint_next")
+            if rc.waypoint_next_approach and nx0 is not None and nx1 is not None and list(nx0) == list(nx1):
+                add("waypoint_next_approach", rc.waypoint_next_approach * self._wp_approach(prev, d, nx0))
         elif tics > 0 and rc.time and not self._wp_on:
             known = [g for g in (self._goal, goal) if g is not None]
             dist = sum(known) / len(known) if known else 0.0
@@ -1515,7 +1518,7 @@ class DiabloDoomEnv(gym.Env):
         age = self._tics - self._wp_tic
         # (the door drill's DOORSPOT, the next door when the waypoint behind the last was
         # reached or after door_every tics, 2026-11-24 to 2026-11-29)
-        if self._type is None and cfg.waypoint_place == "corner":
+        if self._route_mode():
             # A new route when none is active (the engine runs it; RL_RouteTick).
             if self._wp is not None or d.get("route") is not None or self._tics < self._route_retry:
                 return None
@@ -1561,6 +1564,29 @@ class DiabloDoomEnv(gym.Env):
         self._wp, self._wp_tic = (x, y), self._tics
         self._wp_stats[0] += 1
         return f"WAYPOINT {x} {y}"
+
+    def _route_mode(self) -> bool:
+        """This rollout's waypoints are an engine route (WAYPOINTS ROUTE, 2026-11-29):
+        untyped with waypoint_place "corner" (eval's), or the waypoint drill with
+        drill_waypoint_place "route"."""
+        return ((self._type is None and self.cfg.waypoint_place == "corner")
+                or (self._type == "waypoint" and self.cfg.drill_waypoint_place == "route"))
+
+    @staticmethod
+    def _wp_approach(prev: dict, d: dict, pt) -> float:
+        """Map units closed toward pt over the step, times cos a, a the angle from
+        the facing at the step's start to it (signed, 2026-11-24: backing in
+        costs); ground lost counts in full whatever the facing; a jump of more
+        than 64 (a teleport) is 0. waypoint_look_approach, waypoint_next_approach."""
+        closed = np.hypot(prev["x"] - pt[0], prev["y"] - pt[1]) - np.hypot(d["x"] - pt[0], d["y"] - pt[1])
+        if abs(closed) > 64:              # a jump (teleport) is not walking
+            return 0.0
+        facing = 1.0
+        if prev.get("angle") is not None:
+            ang = np.degrees(np.arctan2(pt[1] - prev["y"], pt[0] - prev["x"])) - prev["angle"]
+            # facing = max(0.0, float(np.cos(np.radians(ang))))   (before 2026-11-24's signed approach)
+            facing = float(np.cos(np.radians(ang)))
+        return float(closed) * (facing if closed > 0 else 1.0)
 
     def _wp_facing(self, prev: dict, wp) -> float:
         """RewardConfig.waypoint_facing_min: the waypoint reward's share,

@@ -88,17 +88,23 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     reach. A quick drop of 64+ units costs `fall` (-10 on landing).
   - *Waypoints* (`--waypoints`, on by default): the env stands in for the
     VLM, which sets the engine's `WAYPOINT` in production. The waypoint drill
-    puts them in view (`WAYPOINT VIEW`, 128-384 units away, endless); mixed
+    follows routes (`WAYPOINTS ROUTE`, as eval's below, 2026-11-29; in view,
+    `WAYPOINT VIEW`, before, `drill_waypoint_place` "view"); mixed
     rollouts down the walking path to the nearest unvisited room, just past
     the first door on it (`WAYPOINT FRONTIER`, 2026-11-25, endless). `eval.py`
     (2026-11-29, `--waypoint-mode corner`, the default; `random` the old
     neighbouring-sector point): a route (`WAYPOINTS ROUTE`) -- the turns of the
     walking path to the nearest unvisited room, at most 384 units apart, past a
-    closed door blocking it, only the current one drawn. The engine draws the
+    closed door blocking it, the current one drawn green and one ahead a
+    darker greenish yellow (the first point 96 or more units on) (2026-11-30, the state's `waypoint_next`); where the way turns
+    more than 30 degrees from the way it came, swing points (2026-11-30) take the
+    turn in steps of at most 30, so the next point is on screen where the last is
+    reached. The engine draws the
     next on reaching one (touch, or within 48 units at the same floor height),
     switches to the nearest point still reachable by walking distance when the
-    player falls off course, and ends the route once its room is visited; a new
-    one follows, for every group. Reaching one pays `waypoint`; the log counts `waypoints` [set, reached] (the
+    player falls off course, skips ahead to a later point nearer by walking,
+    builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
+    one follows, for every group. Reaching one pays `waypoint`, and each unit closed toward the next one drawn `waypoint_next_approach` (0.015, 2026-11-30); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither).
   - *Movement.* Reversing momentum costs `momentum_flip` (-2, chained): a
@@ -233,8 +239,10 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     with fists or the chainsaw at full damage; its monsters stand still 70-140
     units out, facing the player (`melee_drill_still`, 2026-11-27), so
     closing in is the player's.
-  - `waypoint`, the waypoint drill: every map, endless waypoints in view,
-    frequent practice items, half uniques.
+  - `waypoint`, the waypoint drill: every map, endless waypoints -- since
+    2026-11-29 engine routes along the walking path to the next room, doors
+    included, as eval's (in view before, which never led through a closed door)
+    -- and frequent practice items, half uniques.
   - `maze` (rotating maps, monsters hidden, no waypoints) and `mixed`
     (rotating maps, monsters and waypoints).
   - Removed: `combat` (2026-11-24) and `door` (2026-11-29: the policy opened

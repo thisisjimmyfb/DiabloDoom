@@ -1451,27 +1451,44 @@ static int RL_CornerRoom(mobj_t *mo, const int *chain, int len, int pick)
 // along the whole path to the nearest unvisited room, each at most max from
 // the last; WAYPOINTS x y x y ... sets one (production, the VLM's).
 // ---------------------------------------------------------------------
-#define RL_ROUTE_MAX 64
+#define RL_ROUTE_MAX 128            // 64 until 2026-11-30 (swing points)
 #define RL_ROUTE_REACH 48
 #define RL_ROUTE_CHECK 35
+#define RL_ROUTE_NEXT_MIN 96        // the green next point at least this far from the current
 static int rl_route_x[RL_ROUTE_MAX], rl_route_y[RL_ROUTE_MAX], rl_route_cell[RL_ROUTE_MAX];
 static int rl_route_n, rl_route_i;
+static byte rl_route_swing[RL_ROUTE_MAX];   // a point RL_RouteSwing added to keep the next in view
 static int rl_route_target = -1;    // WAYPOINTS ROUTE's room (sector): visited, the route is done
 static int rl_route_check;          // gametic of the next reachability check
+static int rl_route_max = 384;      // WAYPOINTS ROUTE's max, for a retarget
 static fixed_t rl_route_z;          // the player's z at the last check
 static int *rl_gfwd;                // RL_RouteFlow's distances from the player, -1 unreachable
 static int rl_gfwd_n;
 
+// A route event; "set" lists every point too, [x, y, swing] (2026-11-30).
 static void RL_RouteEvent(const char *why)
 {
-    RL_Emit("{\"event\":\"route\",\"why\":\"%s\",\"i\":%d,\"n\":%d,\"gametic\":%d}",
-            why, rl_route_i, rl_route_n, gametic);
+    char pts[RL_ROUTE_MAX * 20 + 16];
+    int len = 0, k;
+    pts[0] = '\0';
+    if (!strcmp(why, "set"))
+    {
+        len = snprintf(pts, sizeof pts, ",\"points\":[");
+        for (k = 0; k < rl_route_n && len < (int) sizeof pts - 24; k++)
+            len += snprintf(pts + len, sizeof pts - len, "%s[%d,%d,%d]", k ? "," : "",
+                            rl_route_x[k], rl_route_y[k], rl_route_swing[k]);
+        snprintf(pts + len, sizeof pts - len, "]");
+    }
+    RL_Emit("{\"event\":\"route\",\"why\":\"%s\",\"i\":%d,\"n\":%d,\"swing\":%d%s,\"gametic\":%d}",
+            why, rl_route_i, rl_route_n,
+            rl_route_i < rl_route_n ? rl_route_swing[rl_route_i] : 0, pts, gametic);
 }
 
 void RL_RouteClear(void)
 {
     rl_route_n = rl_route_i = 0;
     rl_route_target = -1;
+    D_WaypointClearNext();
 }
 
 // The route's [index, count] for the state line; false with none.
@@ -1515,6 +1532,25 @@ static int RL_CellAt(int x, int y)
 static void RL_RouteShow(const char *why)
 {
     D_WaypointSet(rl_route_x[rl_route_i], rl_route_y[rl_route_i]);
+    // The next point drawn too (2026-11-30), green beside the current's yellow:
+    // the first RL_ROUTE_NEXT_MIN or more from the current (else the last), so
+    // the two are apart on screen -- route points can be a cell (32) apart.
+    // if (rl_route_i + 1 < rl_route_n)
+    //     D_WaypointSetNext(rl_route_x[rl_route_i + 1], rl_route_y[rl_route_i + 1]);
+    if (rl_route_i + 1 < rl_route_n)
+    {
+        int j = rl_route_i + 1;
+        while (j < rl_route_n - 1)
+        {
+            double ex = rl_route_x[j] - rl_route_x[rl_route_i], ey = rl_route_y[j] - rl_route_y[rl_route_i];
+            if (sqrt(ex * ex + ey * ey) >= RL_ROUTE_NEXT_MIN)
+                break;
+            j++;
+        }
+        D_WaypointSetNext(rl_route_x[j], rl_route_y[j]);
+    }
+    else
+        D_WaypointClearNext();
     rl_route_check = gametic + RL_ROUTE_CHECK;
     if (players[consoleplayer].mo != NULL)
         rl_route_z = players[consoleplayer].mo->z;
@@ -1522,8 +1558,9 @@ static void RL_RouteShow(const char *why)
 }
 
 // Set a route of n points (map units); the first drawn. The path grid is
-// built first, for the points' cells.
-void RL_RouteSet(const int *xs, const int *ys, int n)
+// built first, for the points' cells. swing[] marks RL_RouteSwing's points
+// (NULL none).
+static void RL_RouteSetSwing(const int *xs, const int *ys, const byte *swing, int n)
 {
     mobj_t *mo = players[consoleplayer].mo;
     double best;
@@ -1539,10 +1576,244 @@ void RL_RouteSet(const int *xs, const int *ys, int n)
         rl_route_x[k] = xs[k];
         rl_route_y[k] = ys[k];
         rl_route_cell[k] = RL_CellAt(xs[k], ys[k]);
+        rl_route_swing[k] = swing != NULL ? swing[k] : 0;
     }
     rl_route_n = n;
     rl_route_i = 0;
     RL_RouteShow("set");
+}
+
+void RL_RouteSet(const int *xs, const int *ys, int n)
+{
+    RL_RouteSetSwing(xs, ys, NULL, n);
+}
+
+// Swing points (2026-11-30): the player follows a route looking at its
+// current point, so it reaches each one facing the way it came; the next
+// must then be within RL_ROUTE_TURN degrees of that, or it is off screen (the
+// view is 90 degrees wide) and the policy has to guess which way to turn. A
+// sharper turn is walked in steps: from the point, a swing point RL_ROUTE_TURN
+// degrees on toward the next, RL_SWING_CHORD (else RL_SWING_CHORD2, else
+// RL_SWING_MIN) units out, and so on, up to RL_SWING_DEPTH of them, each
+// walkable from the last (RL_ReachSafe, so never along a rim or onto a lift the
+// path avoids), the next point walkable from the last and RL_SWING_MIN or more
+// from it, so none is reached the tic it shows.
+#define RL_ROUTE_TURN 30
+#define RL_SWING_CHORD 96
+#define RL_SWING_CHORD2 64
+#define RL_SWING_DEPTH 6
+#define RL_SWING_MIN (RL_ROUTE_REACH + 8)   // no point this near the last: reached the tic it shows
+
+static double RL_AngleWrap(double a)
+{
+    while (a > M_PI)
+        a -= 2 * M_PI;
+    while (a < -M_PI)
+        a += 2 * M_PI;
+    return a;
+}
+
+// From (x, y), floor z, facing h (radians), toward targets tx/ty[0 .. nt-1]
+// (the next point, then path cells short of it along the way there, any of
+// them a way back onto the route): swing points into sx/sy from *n on until a
+// target is within RL_ROUTE_TURN of the facing, RL_SWING_MIN or more away
+// and walkable in a straight line; *hit that target. The swing turns toward
+// the first. False (and *n as it was) when no such steps fit.
+static boolean RL_RouteSwing(mobj_t *mo, const int *chain, int len, fixed_t x, fixed_t y, fixed_t z,
+                             double h, const fixed_t *tx, const fixed_t *ty, int nt, int *hit,
+                             int depth, int *sx, int *sy, int *n)
+{
+    static const int chords[3] = { RL_SWING_CHORD, RL_SWING_CHORD2, RL_SWING_MIN };
+    double a = RL_AngleWrap(atan2((double) (ty[0] - y), (double) (tx[0] - x)) - h);
+    double turn = RL_ROUTE_TURN * M_PI / 180;
+    int k, t;
+    for (t = 0; t < nt; t++)
+    {
+        double ex = (tx[t] - x) / (double) FRACUNIT, ey = (ty[t] - y) / (double) FRACUNIT;
+        if (fabs(RL_AngleWrap(atan2(ey, ex) - h)) <= turn && sqrt(ex * ex + ey * ey) >= RL_SWING_MIN
+            && RL_ReachSafe(mo, x, y, z, tx[t], ty[t], chain, len))
+        {
+            *hit = t;
+            return true;
+        }
+    }
+    if (depth <= 0 || *n >= RL_ROUTE_MAX - 2)
+        return false;
+    h += a > 0 ? turn : -turn;
+    for (k = 0; k < 3; k++)
+    {
+        fixed_t px = x + (fixed_t) (cos(h) * chords[k] * FRACUNIT);
+        fixed_t py = y + (fixed_t) (sin(h) * chords[k] * FRACUNIT);
+        fixed_t pz;
+        if (!RL_Stand(mo, px, py, &pz) || !RL_ReachSafe(mo, x, y, z, px, py, chain, len))
+            continue;
+        sx[*n] = px >> FRACBITS;
+        sy[*n] = py >> FRACBITS;
+        (*n)++;
+        if (RL_RouteSwing(mo, chain, len, px, py, pz, h, tx, ty, nt, hit, depth - 1, sx, sy, n))
+            return true;
+        (*n)--;
+    }
+    return false;
+}
+
+// The corners xs/ys (n; ci[] each one's index in chain[]) with swing points
+// where the route turns more than RL_ROUTE_TURN: from the player's facing to
+// the first, and at each corner from the way the route came to the next --
+// swinging on from the corner, else from a point 32 to 224 units back along
+// the way in (that point in the corner's place: cutting it, for a corner with
+// no room past it). A swing ends on the next point, a path cell short of it,
+// past a jog, or for the last point another cell of the target room (each a
+// point too). A corner none fits stays as it was. The new count; sw[] marks
+// swing points. (2026-11-30: next points off screen where the last is reached,
+// probe of routes from 256 random spots on 32 maps: 28% as corners alone,
+// 5.7% with swings.)
+#define RL_SWING_TARGETS 64
+
+// The targets for a swing toward the corner at chain[hi] (cx, cy): the
+// corner; then, a jog (the leg to it from the last corner, chain[lo], shorter
+// than RL_SWING_JOG), the path cells past it on the leg to the corner after,
+// chain[hi2] (-1 none), farthest first, cutting the jog; then the cells before it back to the last
+// corner's (chain[lo + 1 ..]), farthest first. tj[] each one's chain index.
+// The last point (hi the path's last cell, the target room's first): first
+// after it, the room's other cells within RL_SWING_ROOM cells of that one, 2
+// cells off first, then 3, 4 and 1 -- the route is done in any of them --
+// their tj past the end (the point they replace dropped).
+#define RL_SWING_JOG 128
+#define RL_SWING_ROOM 4
+
+static int RL_SwingTargets(const int *chain, int len, int lo, int hi, int hi2, fixed_t cx, fixed_t cy,
+                           fixed_t *tx, fixed_t *ty, int *tj)
+{
+    static const int rings[RL_SWING_ROOM] = { 2, 3, 4, 1 };
+    int nt = 0, j;
+    tx[nt] = cx;
+    ty[nt] = cy;
+    tj[nt++] = hi;
+    if (hi == len - 1 && rl_gdist[chain[hi]] == 0)
+    {
+        int r, gx = chain[hi] % rl_gw, gy = chain[hi] / rl_gw, dx, dy;
+        for (r = 0; r < RL_SWING_ROOM; r++)
+            for (dy = -rings[r]; dy <= rings[r]; dy++)
+                for (dx = -rings[r]; dx <= rings[r]; dx++)
+                {
+                    int x2 = gx + dx, y2 = gy + dy, c;
+                    if ((abs(dx) != rings[r] && abs(dy) != rings[r]) || x2 < 0 || y2 < 0
+                        || x2 >= rl_gw || y2 >= rl_gh || nt >= RL_SWING_TARGETS / 2)
+                        continue;
+                    c = y2 * rl_gw + x2;
+                    if (rl_gsec[c] != rl_gsec[chain[hi]])
+                        continue;
+                    tx[nt] = RL_CellX(c);
+                    ty[nt] = RL_CellY(c);
+                    tj[nt++] = len;
+                }
+    }
+    if (hi2 > hi)
+    {
+        double ex = (RL_CellX(chain[lo]) - cx) / (double) FRACUNIT, ey = (RL_CellY(chain[lo]) - cy) / (double) FRACUNIT;
+        if (sqrt(ex * ex + ey * ey) < RL_SWING_JOG)
+            for (j = hi2 - 1; j > hi && nt < RL_SWING_TARGETS / 2; j--)
+            {
+                tx[nt] = RL_CellX(chain[j]);
+                ty[nt] = RL_CellY(chain[j]);
+                tj[nt++] = j;
+            }
+    }
+    for (j = hi - 1; j > lo && nt < RL_SWING_TARGETS; j--)
+    {
+        tx[nt] = RL_CellX(chain[j]);
+        ty[nt] = RL_CellY(chain[j]);
+        tj[nt++] = j;
+    }
+    return nt;
+}
+
+static int RL_RouteTurns(mobj_t *mo, const int *chain, int len, int *xs, int *ys, const int *ci,
+                         int n, byte *sw)
+{
+    static const int backs[7] = { 0, 32, 48, RL_SWING_CHORD2, RL_SWING_CHORD, 160, 224 };
+    int ox[RL_ROUTE_MAX], oy[RL_ROUTE_MAX], m = 0, k, b, nt, hit, m2;
+    fixed_t tx[RL_SWING_TARGETS], ty[RL_SWING_TARGETS];
+    int tj[RL_SWING_TARGETS];
+    fixed_t px = mo->x, py = mo->y, pz = mo->floorz, z;
+    double h = mo->angle * (2 * M_PI / 4294967296.0);
+
+    memcpy(ox, xs, n * sizeof(int));
+    memcpy(oy, ys, n * sizeof(int));
+#define RL_SWING_TAKE(from, to) do { int j_; \
+        for (j_ = (from); j_ < (to); j_++) sw[j_] = 1; \
+        if (hit > 0 && (to) < RL_ROUTE_MAX) { \
+            xs[(to)] = tx[hit] >> FRACBITS; ys[(to)] = ty[hit] >> FRACBITS; sw[(to)] = 1; (to)++; } \
+        } while (0)
+    // The player's facing to the first point.
+    nt = RL_SwingTargets(chain, len, 0, ci[0], -1, ox[0] << FRACBITS, oy[0] << FRACBITS, tx, ty, tj);
+    m2 = 0;
+    k = 0;
+    if (RL_RouteSwing(mo, chain, len, px, py, pz, h, tx, ty, nt, &hit, RL_SWING_DEPTH, xs, ys, &m2) && m2 > 0)
+    {
+        RL_SWING_TAKE(0, m2);
+        m = m2;
+        if (tj[hit] > ci[0])
+            k = 1;                  // the room's own point, swung to: the first dropped
+        px = xs[m - 1] << FRACBITS;
+        py = ys[m - 1] << FRACBITS;
+        if (RL_Stand(mo, px, py, &z))
+            pz = z;
+    }
+    for (; k < n && m < RL_ROUTE_MAX; k++)
+    {
+        fixed_t cx = ox[k] << FRACBITS, cy = oy[k] << FRACBITS, cz;
+        double ex = (cx - px) / (double) FRACUNIT, ey = (cy - py) / (double) FRACUNIT;
+        double leg = sqrt(ex * ex + ey * ey), hin = atan2(ey, ex), a;
+        boolean done = false;
+        if (k == n - 1 || !RL_Stand(mo, cx, cy, &cz))
+            goto keep;
+        a = RL_AngleWrap(atan2((double) ((oy[k + 1] << FRACBITS) - cy), (double) ((ox[k + 1] << FRACBITS) - cx)) - hin);
+        if (fabs(a) <= RL_ROUTE_TURN * M_PI / 180)
+            goto keep;
+        nt = RL_SwingTargets(chain, len, ci[k], ci[k + 1], k + 2 < n ? ci[k + 2] : -1,
+                             ox[k + 1] << FRACBITS, oy[k + 1] << FRACBITS, tx, ty, tj);
+        for (b = 0; b < 7 && !done; b++)
+        {
+            // From the corner, or backed off along the way in (never within
+            // RL_SWING_CHORD2 of the last point, so it is not reached at once).
+            fixed_t ax = cx - (fixed_t) (cos(hin) * backs[b] * FRACUNIT);
+            fixed_t ay = cy - (fixed_t) (sin(hin) * backs[b] * FRACUNIT), az;
+            m2 = m + 1;
+            if (m2 >= RL_ROUTE_MAX - 1 || (b > 0 && leg - backs[b] < RL_SWING_MIN))
+                break;
+            if (!RL_Stand(mo, ax, ay, &az))
+                continue;
+            xs[m] = ax >> FRACBITS;
+            ys[m] = ay >> FRACBITS;
+            if (RL_RouteSwing(mo, chain, len, ax, ay, az, hin, tx, ty, nt, &hit, RL_SWING_DEPTH, xs, ys, &m2))
+            {
+                RL_SWING_TAKE(m + 1, m2);
+                sw[m] = b > 0;
+                m = m2;
+                px = xs[m - 1] << FRACBITS;
+                py = ys[m - 1] << FRACBITS;
+                pz = RL_Stand(mo, px, py, &z) ? z : az;
+                done = true;
+                if (tj[hit] > ci[k + 1])
+                    k++;            // past the jog (its corner cut), or a room cell for the last
+            }
+        }
+        if (done)
+            continue;
+keep:
+        xs[m] = ox[k];
+        ys[m] = oy[k];
+        sw[m] = 0;
+        m++;
+        px = cx;
+        py = cy;
+        if (RL_Stand(mo, px, py, &z))
+            pz = z;
+    }
+#undef RL_SWING_TAKE
+    return m;
 }
 
 // WAYPOINTS ROUTE [max]: the corners along the path to the nearest unvisited
@@ -1555,9 +1826,12 @@ int RL_RouteBuild(int max_dist)
     mobj_t *mo = players[consoleplayer].mo;
     static int chain[RL_CORNER_CHAIN], crossed[RL_CORNER_CHAIN];
     int xs[RL_ROUTE_MAX], ys[RL_ROUTE_MAX], len, from = 0, n = 0, pick = 0, door;
+    byte sw[RL_ROUTE_MAX];
+    int ci[RL_ROUTE_MAX];
     fixed_t ox, oy, oz;
 
     RL_RouteClear();
+    rl_route_max = max_dist;
     if (mo == NULL || gamestate != GS_LEVEL)
         return 0;
     len = RL_CornerChain(mo, chain, crossed);
@@ -1574,6 +1848,7 @@ int RL_RouteBuild(int max_dist)
         pick = far > from ? far : RL_CornerStep(chain, crossed, len, from, &door);
         xs[n] = RL_CellX(chain[pick]) >> FRACBITS;
         ys[n] = RL_CellY(chain[pick]) >> FRACBITS;
+        ci[n] = pick;
         n++;
         ox = RL_CellX(chain[pick]);
         oy = RL_CellY(chain[pick]);
@@ -1587,10 +1862,12 @@ int RL_RouteBuild(int max_dist)
         int c = RL_CornerRoom(mo, chain, len, len - 1);
         if (n == 0)
             n = 1;
+        ci[n - 1] = len - 1;
         xs[n - 1] = RL_CellX(c) >> FRACBITS;
         ys[n - 1] = RL_CellY(c) >> FRACBITS;
     }
-    RL_RouteSet(xs, ys, n);
+    n = RL_RouteTurns(mo, chain, len, xs, ys, ci, n, sw);
+    RL_RouteSetSwing(xs, ys, sw, n);
     rl_route_target = rl_gsec[chain[len - 1]];   // done when the room is visited, however the player got there
     return rl_route_n;
 }
@@ -1683,17 +1960,52 @@ static void RL_RouteFlow(mobj_t *mo)
 }
 
 // The current point still reachable? Else the nearest reachable one by
-// walking distance ("switch"), or the route dropped ("lost").
+// walking distance ("switch"), or the route dropped ("lost"). 2026-11-30, the
+// nearest next point rather than touching each in turn: a built route whose
+// room is no longer the nearest unvisited one -- another RL_ROUTE_RETARGET
+// nearer by walking (the player went the other way: Ultimate Doom E1M1's start
+// has a room just behind the player) -- is built again from here
+// ("retarget"); a later point nearer by walking than the current one is past
+// it, and takes over ("skip", the points between unreached).
+#define RL_ROUTE_RETARGET 64
 static void RL_RouteCheck(mobj_t *mo)
 {
-    double best;
-    int k, pick = -1;
-    RL_PathStart(mo, &best);            // the grid and the doors the player can pass, current
+    double best = -1;
+    int k, pick = -1, start;
+    start = RL_PathStart(mo, &best);    // the grid and the doors the player can pass, current
     if (rl_gsec == NULL)
         return;
     RL_RouteFlow(mo);
+    if (rl_route_target >= 0 && start >= 0 && best >= 0)
+    {
+        int c, n = rl_gw * rl_gh, cur = -1;
+        for (c = 0; c < n; c++)
+            if (rl_gsec[c] == rl_route_target && rl_gfwd[c] >= 0 && (cur < 0 || rl_gfwd[c] < cur))
+                cur = rl_gfwd[c];
+        if (cur < 0 || best + RL_ROUTE_RETARGET < cur)
+        {
+            RL_RouteEvent("retarget");
+            D_WaypointClear();
+            if (RL_RouteBuild(rl_route_max) == 0)
+                RL_RouteEvent("none");
+            return;
+        }
+    }
     if (rl_route_cell[rl_route_i] >= 0 && rl_gfwd[rl_route_cell[rl_route_i]] >= 0)
+    {
+        int now = rl_gfwd[rl_route_cell[rl_route_i]];
+        for (k = rl_route_n - 1; k > rl_route_i; k--)
+        {
+            int c = rl_route_cell[k];
+            if (c >= 0 && rl_gfwd[c] >= 0 && rl_gfwd[c] < now)
+            {
+                rl_route_i = k;
+                RL_RouteShow("skip");
+                break;
+            }
+        }
         return;
+    }
     for (k = 0; k < rl_route_n; k++)
     {
         int c = rl_route_cell[k];
@@ -2401,6 +2713,8 @@ void RL_EmitState(const char *why, int tics)
             int wx, wy;
             if (D_WaypointGet(&wx, &wy))
                 RL_PUT(",\"waypoint\":[%d,%d]", wx, wy);   // WAYPOINT set, not yet reached
+            if (D_WaypointGetNext(&wx, &wy))
+                RL_PUT(",\"waypoint_next\":[%d,%d]", wx, wy);   // a route's next point, drawn (2026-11-30)
             if (RL_RouteGet(&wx, &wy))
                 RL_PUT(",\"route\":[%d,%d]", wx, wy);      // WAYPOINTS: [current index, count]
         }

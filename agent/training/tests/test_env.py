@@ -1197,8 +1197,10 @@ def test_route_off_course():
             return d, evs
         d, ev = e.engine.command(f"WAYPOINTS 9000 9000 {x} {y + 96}")
         assert d["waypoint"] == [9000, 9000] and d["route"] == [0, 2]
+        assert d["waypoint_next"] == [x, y + 96], "the next point drawn too (2026-11-30)"
         d, why = tics(40)
         assert why == ["switch"] and d["waypoint"] == [x, y + 96] and d["route"] == [1, 2]
+        assert "waypoint_next" not in d, "the last point has no next"
         e.engine.command("WAYPOINTS 9000 9000 -9000 -9000")
         d, why = tics(40)
         assert why == ["lost"] and "waypoint" not in d and "route" not in d
@@ -1306,6 +1308,153 @@ def test_waypoint_signed_approach():
     s = ACTIONS.index("PRESS S")
     got = [e.step(s)[4]["terms"].get("waypoint_look_approach", 0.0) for _ in range(3)]
     assert got == pytest.approx([-10 * k, -10 * k, 0.0], abs=1e-9)
+
+
+def test_drill_route():
+    """The waypoint drill's waypoints are a route too (drill_waypoint_place
+    "route", 2026-11-29): WAYPOINTS ROUTE, and the point it draws counts as set;
+    "view" keeps WAYPOINT VIEW. Engine faked."""
+    for place, want in (("route", "WAYPOINTS ROUTE"), ("view", "WAYPOINT VIEW")):
+        e = make_env(max_tics=100000, waypoints=True, drill_waypoint_place=place)
+        sent = []
+
+        def command(line):
+            sent.append(line)
+            st = {"waypoint": [100, 0], "route": [0, 3]} if line.startswith("WAYPOINTS ROUTE") else {}
+            return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), []
+        e.engine.command = command
+        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+        e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [200, 0]}
+        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+        e._best_sectors = e._start_sectors = 0
+        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+        e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
+        e._type, e._wp_on, e._wp_count, e._wp_gap = "waypoint", True, 0, 0
+        e._stack.reset(e._frame())
+        info = e.step(ACTIONS.index("PRESS"))[4]
+        assert sent[0].startswith(want), (place, sent[0])
+        if place == "route":
+            assert info["waypoints"][0] == 1 and e._wp == (100, 0)
+
+
+@pytest.mark.game
+def test_route_retarget_skip():
+    """The nearest next point (2026-11-30): a built route whose room stops
+    being the nearest unvisited one is built again from where the player is
+    ("retarget": Ultimate Doom E1M1's start route points at a room just behind
+    the player, and walking on makes the rooms ahead nearer); a later point
+    nearer by walking than the current one takes over ("skip")."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = make_env(engine=EngineConfig(warp="1 1", iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
+    try:
+        e.reset(options={"seed": 1})
+        x, y = e.state["x"], e.state["y"]
+        d, ev = e.engine.command("WAYPOINTS ROUTE 384")
+        first = d["waypoint"]
+        whys = []
+        for _ in range(60):
+            d, ev = e.engine.command("PRESS W")
+            whys += [v["why"] for v in ev if v.get("event") == "route"]
+        assert "retarget" in whys and d.get("waypoint") != first, whys
+        # A set route: point 0 far off, point 1 near: point 1 takes over within a second.
+        e.engine.command(f"WAYPOINTS {x - 432} {y + 400} {d['x']} {d['y'] - 96}")
+        whys = []
+        for _ in range(40):
+            d, ev = e.engine.command("PRESS")
+            whys += [v["why"] for v in ev if v.get("event") == "route"]
+        assert "skip" in whys and d["route"][0] == 1, (whys, d.get("route"))
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_route_swing():
+    """Swing points (2026-11-30): a built route lists its points on "set"
+    ([x, y, swing]); wherever the next point is a swing point it lies within
+    the turn limit of the way the route came into the current one (the
+    player's facing for the first), so it is on screen where the last is
+    reached. Routes from wandered-to spots on Ultimate Doom E1M1-E1M4; some
+    turn sharply enough to get swing points."""
+    import math
+    import random
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    limit = 30 + 2          # RL_ROUTE_TURN, plus whole-unit rounding of the points
+    rng = random.Random(3)
+    swings = 0
+    for warp in ("1 1", "1 2", "1 3", "1 4"):
+        e = make_env(engine=EngineConfig(warp=warp, iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
+        try:
+            e.reset(options={"seed": 1})
+            for _ in range(6):
+                keys = rng.choice(["W", "WL", "WR", "L", "R"])
+                for _ in range(rng.randint(20, 100)):
+                    d, _ = e.engine.command("PRESS " + keys)
+                for _ in range(40):
+                    e.engine.command("PRESS")       # at rest: the route is built before the tic moves the player
+                d, ev = e.engine.command("WAYPOINTS ROUTE 384")
+                sets = [v for v in ev if v.get("event") == "route" and v.get("why") == "set"]
+                if not sets:
+                    continue
+                pts = sets[0]["points"]
+                assert len(pts) == sets[0]["n"] and d["waypoint"] == pts[0][:2]
+                px, py, h = d["x"], d["y"], math.radians(d["angle"])
+                for x, y, sw in pts:
+                    a = math.atan2(y - py, x - px)
+                    if sw:
+                        swings += 1
+                        turn = abs((a - h + math.pi) % (2 * math.pi) - math.pi)
+                        assert math.degrees(turn) <= limit, (warp, pts, (px, py), math.degrees(turn))
+                    h, px, py = a, x, y
+        finally:
+            e.close()
+    assert swings > 0
+
+
+def test_waypoint_next_approach():
+    """waypoint_next_approach (2026-11-30): the route's next waypoint (the
+    state's waypoint_next) pays as the current one does, closed * cos a;
+    nothing on a step where the next one changed or there is none. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
+                 waypoint_min=0.0, waypoint_place="path")
+    script = iter([
+        {"x": 10, "y": 0, "angle": 0, "waypoint_next": [0, 100]},     # next due left: 100 -> ~100.5, a little lost
+        {"x": 10, "y": 10, "angle": 90, "waypoint_next": [0, 100]},   # closing (judged by the step's start facing, 0)
+        {"x": 10, "y": 20, "angle": 90, "waypoint_next": [50, 100]},  # a new next: nothing
+        {"x": 10, "y": 30, "angle": 90},                              # none: nothing
+    ])
+
+    last = {}
+
+    def command(line):                    # only the policy's PRESS steps the script
+        if "PRESS" in line:
+            last.clear()
+            last.update(next(script))
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "path_ahead": [100, 0], "waypoint": [100, 0]},
+                    **last), []
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [100, 0], "waypoint_next": [0, 100]}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
+    e._wp_on = True
+    e._stack.reset(e._frame())
+    k = RewardConfig().waypoint_next_approach
+    got = [e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint_next_approach", 0.0) for _ in range(4)]
+    # Step 2 closes in but faced 0 at its start, the next point ~96 degrees off: cos < 0, a small cost.
+    cos2 = np.cos(np.arctan2(100, -10))
+    want = [k * (100 - np.hypot(10, 100)), k * (np.hypot(10, 100) - np.hypot(10, 90)) * cos2, 0.0, 0.0]
+    assert got == pytest.approx(want, abs=1e-9)
 
 
 def test_waypoints():

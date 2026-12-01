@@ -14,6 +14,10 @@
 void D_WaypointSet(int x, int y);       // map units
 void D_WaypointClear(void);
 boolean D_WaypointGet(int *x, int *y);  // false when none is set
+// The route's next point (2026-11-30): drawn a darker greenish yellow, the current green; never touched.
+void D_WaypointSetNext(int x, int y);
+void D_WaypointClearNext(void);
+boolean D_WaypointGetNext(int *x, int *y);
 
 // Every tic: clears the waypoint once the player is within reach, with a
 // "waypoint_reached" event.

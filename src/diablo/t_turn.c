@@ -2496,13 +2496,13 @@ static void cmd_dispatch_one(const char *cmd)
     }
     else if (!strcmp(cmd, "WAYPOINT") || !strncmp(cmd, "WAYPOINT ", 9))
     {
-        RL_RouteClear();             // a single waypoint replaces a route (2026-11-29)
         // WAYPOINT <x> <y> (2026-11-18): one point in map units, drawn
         // until the player reaches it (d_waypoint.c); WAYPOINT clears it.
         // WAYPOINT RANDOM <seed> [min] (training): a random point of the
         // player's current sector, min (default 0) or more away.
         int x, y;
         unsigned seed;
+        RL_RouteClear();             // a single waypoint replaces a route (2026-11-29)
         T_EchoUnderRlenv(cmd);
         // WAYPOINT VIEW <seed> [min] [max] (2026-11-24, the waypoint drill):
         // a random point the player can walk to and see, near the view's centre.
