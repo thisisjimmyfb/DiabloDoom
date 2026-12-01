@@ -353,16 +353,16 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   current sector (within 40° of the facing, 64-256 units, in sight, a floor
   within 24 units of the player's; never with a full backpack), removed after
   10 s.
-- **CONSULT** (the training stand-in's hand-off) removes every practice
-  monster, in sight or not, and never a map monster; every CONSULT shows
-  `CMD CONSULT` as the status message, so a watcher sees the policy asked
-  for the hand-off.
+- **CONSULT** (the hand-off; the harness's since 2026-11-30, when the policy's
+  CONSULT key was removed) removes every practice monster, in sight or not,
+  and never a map monster; every CONSULT shows `CMD CONSULT` as the status
+  message, so a watcher sees the hand-off.
 - **Loot border:** a magic or better pickup draws a thin border around the
   status-bar face (the avatar) in its tier's item colour for 3.5 s, fading
   over the last half second -- blue magic, yellow rare, green set, gold
   unique -- in normal play too (`ST_DrawLootBorder`, `st_loottics`; colours
-  from `src/diablo/d_colors.c`). A unique's is the env's CONSULT trigger,
-  since the border survives the policy's small grayscale frame.
+  from `src/diablo/d_colors.c`). A unique's was the env's CONSULT trigger
+  until 2026-11-30, since the border survives the policy's small grayscale frame.
 
 ### Policy drive mode (`-rldrive`)
 

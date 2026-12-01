@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from env import ACTIONS, CONSULT
+from env import ACTIONS
 from rollout import eval_delta_lines, sample_group_options
 from model import WARMUP_ACTIONS
 
@@ -24,8 +24,7 @@ def test_group_starts_shared():
 
 
 def test_warmup_moves_only():
-    """Warm-up actions never consult or fire."""
-    assert CONSULT not in WARMUP_ACTIONS
+    """Warm-up actions never fire."""
     assert not any(ACTIONS[a].endswith("CTRL") for a in WARMUP_ACTIONS)
     # assert len(WARMUP_ACTIONS) == len(ACTIONS) - 1 - 27   (a count; the USE combos, 2026-11-29, changed it)
     opts = sample_group_options(np.random.default_rng(0), 20, 1, [], warmup_max=40)
@@ -91,8 +90,7 @@ def test_reward_back():
 
 
 def test_keys_to_actions():
-    """The per-key head (2026-11-28): opposite keys cancel, CONSULT overrides
-    the rest, USE goes with the PRESS keys in one batch line (2026-11-29) and
+    """The per-key head (2026-11-28): opposite keys cancel, USE goes with the PRESS keys in one batch line (2026-11-29) and
     still fires, turns and uses as the env scores it, and the keys survive packing for the batch;
     at temperature 0 a key is on when its chance is over half."""
     import torch
@@ -105,7 +103,8 @@ def test_keys_to_actions():
     assert act() == "PRESS" and act("W") == "PRESS W" and act("W", "S") == "PRESS"
     assert act("S", "A", "R", "CTRL") == "PRESS SAR CTRL" and act("A", "D", "L") == "PRESS L"
     # assert act("W", "USE", "CTRL") == "USE" and act("USE", "CONSULT") == "CONSULT"   (USE alone, before 2026-11-29)
-    assert act("USE") == "USE" and act("USE", "CONSULT") == "CONSULT"
+    # assert act("USE") == "USE" and act("USE", "CONSULT") == "CONSULT"   (CONSULT removed 2026-11-30)
+    assert act("USE") == "USE"
     assert act("W", "L", "USE", "CTRL") == "PRESS WL CTRL;USE" and act("W", "S", "USE") == "USE"
     from env.env import FIRES, ORBITS, TURNS, USES
     i = ACTIONS.index

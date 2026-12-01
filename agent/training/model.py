@@ -18,14 +18,15 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from env import ACTIONS, CONSULT, KEYS  # noqa: E402
+from env import ACTIONS, KEYS  # noqa: E402
 from env.env import N_MOVE, USE, USE_PRESS  # noqa: E402
 
 # Warm-up uses movement only (no CONSULT, no fire: 2026-11-18), each action held for
 # WARMUP_HOLD tics (decisions are per tic: single random tics would
 # barely move the player).
 # WARMUP_ACTIONS = [i for i in range(len(ACTIONS)) if i != CONSULT and not ACTIONS[i].endswith("CTRL")]   (before USE combined, 2026-11-29)
-WARMUP_ACTIONS = [i for i in range(CONSULT) if not ACTIONS[i].endswith("CTRL")]
+# WARMUP_ACTIONS = [i for i in range(CONSULT) if not ACTIONS[i].endswith("CTRL")]   (CONSULT removed 2026-11-30)
+WARMUP_ACTIONS = [i for i in range(USE + 1) if not ACTIONS[i].endswith("CTRL")]
 WARMUP_HOLD = 15
 N_PRIV = 2  # privileged critic inputs: HP/100, exit path distance (SPEC.md §6)
 N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, env.GUN_NAMES
@@ -148,7 +149,7 @@ def unpack_keys(bits: torch.Tensor) -> torch.Tensor:
 
 def keys_to_actions(keys: torch.Tensor) -> torch.Tensor:
     """[N, N_KEYS] 0/1 -> ACTIONS indices (env.KEYS: opposite keys cancel;
-    CONSULT overrides the rest; USE goes with the PRESS keys, 2026-11-29: it
+    USE goes with the PRESS keys, 2026-11-29: it
     overrode them before)."""
     k = keys.bool()
 
@@ -157,18 +158,18 @@ def keys_to_actions(keys: torch.Tensor) -> torch.Tensor:
     press = 18 * axis("W", "S") + 6 * axis("A", "D") + 2 * axis("L", "R") + k[:, _K["CTRL"]].long()
     # out = torch.where(k[:, _K["USE"]], torch.full_like(press, USE), press)   (USE alone, before 2026-11-29)
     use = torch.where(press == 0, torch.full_like(press, USE), press + (USE_PRESS - 1))
-    out = torch.where(k[:, _K["USE"]], use, press)
-    return torch.where(k[:, _K["CONSULT"]], torch.full_like(press, CONSULT), out)
+    return torch.where(k[:, _K["USE"]], use, press)
+    # return torch.where(k[:, _K["CONSULT"]], torch.full_like(press, CONSULT), out)   (CONSULT won, until 2026-11-30)
 
 
 def head_prior() -> torch.Tensor:
     """The per-key head's starting biases: CTRL on FIRE_PRIOR of the time
-    (2026-11-19; as the CTRL actions' share before), USE and CONSULT about
+    (2026-11-19; as the CTRL actions' share before), USE (and CONSULT until 2026-11-30) about
     as rare as one action of the old softmax (1 in len(ACTIONS)), the move
     keys even."""
     b = torch.zeros(N_KEYS)
     b[_K["CTRL"]] = float(np.log(FIRE_PRIOR / (1 - FIRE_PRIOR)))
-    b[_K["USE"]] = b[_K["CONSULT"]] = float(-np.log(len(ACTIONS) - 1))
+    b[_K["USE"]] = float(-np.log(len(ACTIONS) - 1))
     return b
 
 
@@ -534,7 +535,7 @@ def add_env_args(p) -> None:
                         "--mix sets the training groups since 2026-11-20")
     p.add_argument("--spawn-tics", type=int, default=0,   # 350 before 2026-11-18: the policy fights now
                    help="mean game tics between practice monsters spawned on screen while exploring "
-                        "(-rlspawn: frozen practice monsters, no longer a CONSULT trigger since 2026-11-18; "
+                        "(-rlspawn: frozen practice monsters; "
                         "0: none, the default)")
     p.add_argument("--item-tics", type=int, default=420,
                    help="mean game tics between practice items (random Diablo loot: weapons, armor...) "

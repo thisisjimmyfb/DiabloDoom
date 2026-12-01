@@ -44,7 +44,7 @@ def pick_keys(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
 def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
     """ACTIONS indices from keys picked at a temperature (pick_keys). Before
     2026-11-28 (one softmax over ACTIONS) it sampled key by key with the
-    chain rule: move / USE / CONSULT, forward, strafe given it, turn, fire."""
+    chain rule: move / USE / CONSULT (removed 2026-11-30), forward, strafe given it, turn, fire."""
     return keys_to_actions(pick_keys(logits, temperature))
 
 
@@ -139,7 +139,6 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
         r["combat"] = list(r["end_info"].get("combat", [0, 0, 0, 0, 0]))   # [on, shots, hits, kills, damage]
         r["drill"] = bool(r["end_info"].get("drill"))     # the combat drill: the action mask
         r["type"] = r["end_info"].get("type")              # env.TYPES, None untyped
-        r["consult_stats"] = list(r["end_info"].get("consult_stats", [0, 0, 0, 0]))
         r["fire_stats"] = list(r["end_info"].get("fire_stats", [0, 0, 0, 0]))   # [steps seen, fire; unseen, fire]
         # r["aim_stats"] = ...   [steps on target, fire; off, fire] (until 2026-11-24)
         r["gun"] = r["end_info"].get("gun")      # weapontype_t at the end: the rollout's gun (2026-11-24)

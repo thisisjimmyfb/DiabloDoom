@@ -30,14 +30,13 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
     """time_penalty: reward per game second (negative pays, e.g. 1/3
     costs a point every 3 s), with portal_goal n > 0 ending a rollout
     once it reaches n new sectors, and key_goal ending it on a new key."""
-    from env import DiabloDoomEnv, EngineConfig, EnvConfig, RewardConfig, standin_consult
+    from env import DiabloDoomEnv, EngineConfig, EnvConfig, RewardConfig
     # Stage 1 (SPEC.md §7.2): no map monsters and (2026-11-17) no turn-based
     # combat at all, not even from passive damage: --eval (vanilla's -nomonsters,
     # renamed 2026-11-17), the
     # -rlnocombat of the spec. Stage 2: map monsters on. In both,
-    # -rlspawn put practice monsters on screen (a sighting to CONSULT
-    # about; off by default since 2026-11-18, --spawn-tics 0), and the
-    # stand-in answers CONSULT.
+    # -rlspawn put practice monsters on screen (off by default since
+    # 2026-11-18, --spawn-tics 0).
     # Since 2026-11-18 every game has its map monsters (no --eval): the env
     # hides them in the groups that don't fight (EnvConfig.combat; stage
     # 2: all fight), since --eval is for the whole game and a save made
@@ -68,7 +67,6 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
         width=obs_size[0], height=obs_size[1], depth=obs_depth,
         max_tics=max_tics,
         start_slots=list(slots),
-        consult_handler=standin_consult,
         portal_goal=portal_goal,
         key_goal=key_goal,
         waypoints=waypoints,            # the env stands in for the VLM's WAYPOINT (EnvConfig)

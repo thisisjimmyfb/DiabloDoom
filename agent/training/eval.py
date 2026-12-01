@@ -24,10 +24,9 @@ window and sound, and publishes a decision whenever it is ready for input,
 without waiting). At each decision the frame is turned into the same 4-frame
 stack the policy was trained on (its --obs-size, from the checkpoint), the policy picks an action, and
 the matching driver command is sent. The drive stops when the level's exit
-is reached, the player dies, combat starts (CONSULT is the hand-off to
-Muse's VLM, which isn't attached here), or after --max-decisions; Ctrl-C
-stops it too. A CONSULT while exploring is sent: it shows "CONSULT" as
-the status message and removes every practice monster, in sight or not (--on-consult skip, the default, drives on). Then a
+is reached, the player dies, combat starts (turn-based only), or after
+--max-decisions; Ctrl-C stops it too. (The policy has no CONSULT since
+2026-11-30: the harness, not the policy, calls the VLM.) Then a
 summary is printed (drive_summary): the level, why it stopped, decisions
 and game time, sectors gained, exit, death, health, keys, distance, and
 the policy's action use; with --no-lockstep the game is left running for
@@ -55,7 +54,7 @@ import torch
 from model import (Policy, add_env_args, avatar_args, check_slots, checkpoint_obs_depth, checkpoint_obs_size, default_groups, env_label,
                    load_policy_weights, load_weights, get_privileged_info, resolve_iwads, resolve_maps, run_env)
 from hub import add_hub_args, hub_fetch_checkpoint
-from env import ACTIONS, CONSULT, KEYS, Engine, EngineConfig, EngineError, RewardConfig, cleanup_stale  # noqa: E402
+from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError, cleanup_stale  # noqa: E402
 from env.env import USES, action_fires, held_keys  # noqa: E402
 from env.env import EXPLORE, EnvConfig  # noqa: E402
 from env.obs import FrameStack, Preprocessor  # noqa: E402
@@ -63,7 +62,7 @@ from env.vector import GroupVecEnv  # noqa: E402
 from rollout import pick_actions, run_rollouts, sample_group_options  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-MAX_DROPPED = 20      # policy steps in combat without CONSULT before giving up (EnvConfig.max_combat_steps)
+MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_combat_steps)
 
 
 def parse_args():
@@ -100,9 +99,7 @@ def parse_args():
     w.add_argument("--on-death", choices=["respawn", "stop"], default="respawn",
                    help="when the player dies: respawn and play on with a new gun (default; "
                         "2026-11-18), or stop driving")
-    w.add_argument("--on-consult", choices=["skip", "stop"], default="skip",
-                   help="CONSULT while exploring: keep driving (default), or stop driving; either way "
-                        "it is sent, so the game shows \"CONSULT\" as the status message")
+    # --on-consult ignore / skip / stop: removed with the CONSULT key, 2026-11-30.
     w.add_argument("--lockstep", action=argparse.BooleanOptionalAction, default=True,
                    help="run the game as training does (2026-11-20): -rlenv, one decision a tic, each key "
                         "held for that tic, the 4 frames 4 tics in a row, paced to 35 tics a second, no "
@@ -141,8 +138,8 @@ def load_policy(path: Path, device: torch.device) -> Policy:
     weights = load_weights(str(path))
     n = weights["policy_head.weight"].shape[0]
     if n != len(KEYS):
-        why = (" (one softmax over the actions: from before the per-key head, 2026-11-28)" if n == CONSULT + 1
-               else "")
+        why = (" (one softmax over the actions: from before the per-key head, 2026-11-28)" if n > 20
+               else " (CONSULT was a 9th key until 2026-11-30)" if n == 9 else "")
         raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
                          f"{len(KEYS)} ({', '.join(KEYS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
@@ -261,12 +258,10 @@ def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: 
         f"strafe {share(lambda a: 'A' in keys(a) or 'D' in keys(a)):.0%}  "
         f"turn L {share(lambda a: 'L' in keys(a)):.0%}  turn R {share(lambda a: 'R' in keys(a)):.0%}  "
         f"fire {share(action_fires):.0%}  "
-        f"idle {share(lambda a: a == 'PRESS'):.0%}  USE {int(sum(counts[i] for i in USES))}  "
-        f"CONSULT {int(counts[CONSULT])}",
+        f"idle {share(lambda a: a == 'PRESS'):.0%}  USE {int(sum(counts[i] for i in USES))}",
         "[eval]   top actions: " + ", ".join(f"{a} {c / counts.sum():.0%}" for c, a in top),
-    ] + ([f"[eval]   practice: monsters seen {practice['seen']}, consulted on {practice['seen_consulted']}; "
-          f"items picked {practice['picked']}/{practice['spawned']}, uniques {practice['uniques']}, "
-          f"consulted on {practice['unique_consulted']}"] if practice else [])
+    ] + ([f"[eval]   practice: monsters seen {practice['seen']}; "
+          f"items picked {practice['picked']}/{practice['spawned']}, uniques {practice['uniques']}"] if practice else [])
 
 
 def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
@@ -300,11 +295,9 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
     n, dropped, why = 0, 0, "max decisions"
     start_sectors = d.get("sectors", 0)
     first, counts, tics, dist = d, np.zeros(len(ACTIONS), dtype=np.int64), 0, 0.0
-    # Practice spawns: sightings (monstervis coming on), items, uniques, and
-    # whether a CONSULT came while the sighting lasted or within the
-    # unique's window (unique_grace_tics, 3 s), as the training triggers count them.
-    practice = dict(seen=0, seen_consulted=0, spawned=0, picked=0, uniques=0, unique_consulted=0)
-    seeing, seen_done, unique_tic, unique_done = False, False, None, False
+    # Practice spawns: sightings (monstervis coming on), items, uniques.
+    practice = dict(seen=0, spawned=0, picked=0, uniques=0)
+    seeing = False
     # Waypoints (--waypoints), on the training env's schedule (EnvConfig):
     # --waypoint-mode corner (2026-11-29, the default): a route (WAYPOINTS ROUTE),
     # run by the engine (RL_RouteTick: the next point on reaching one, back on
@@ -336,25 +329,12 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
             with torch.no_grad():
                 logits, _ = policy(torch.as_tensor(obs[None], device=device),
                                    torch.as_tensor([get_privileged_info({"state": d})], device=device))
-                logits = logits[0]
-                a = int(pick_actions(logits[None], args.temperature)[0])
-            if a == CONSULT:
-                if seeing and not seen_done:
-                    practice["seen_consulted"] += 1
-                    seen_done = True
-                if unique_tic is not None and tics - unique_tic <= RewardConfig().unique_grace_tics and not unique_done:
-                    practice["unique_consulted"] += 1
-                    unique_done = True
-            if a == CONSULT and (args.on_consult == "stop" or d.get("mode") != EXPLORE):
-                engine.send(ACTIONS[a])            # shows "CONSULT" on screen
-                counts[a] += 1
-                why = "CONSULT (hand-off to Muse; no VLM attached)"
-                break
+                a = int(pick_actions(logits, args.temperature)[0])
             if d.get("mode") != EXPLORE:
-                # Combat: in training every action but CONSULT is dropped here.
+                # Combat (turn-based only): in training every action is dropped here.
                 dropped += 1
                 if dropped >= MAX_DROPPED:
-                    why = "combat started (the policy didn't CONSULT)"
+                    why = "combat started"
                     break
                 continue
             dropped = 0
@@ -410,11 +390,9 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
                     practice["picked"] += 1
                 if ev.get("event") == "pickup" and ev.get("tier") == 4:
                     practice["uniques"] += 1
-                    unique_tic, unique_done = tics, False
             vis = bool(d.get("monstervis"))
             if vis and not seeing:
                 practice["seen"] += 1
-                seen_done = False
             seeing = vis
             if None not in (prev.get("x"), prev.get("y"), d.get("x"), d.get("y")):
                 moved = float(np.hypot(d["x"] - prev["x"], d["y"] - prev["y"]))

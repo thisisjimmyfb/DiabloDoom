@@ -10,7 +10,7 @@ Wrap DiabloDoom as a Gymnasium environment that runs headless, many instances at
 |---|---|
 | Moving, turning, strafing, firing, using doors and switches | Gear: equip, unequip, salvage (LLM/VLM plus item cascade) |
 | Choosing the keys held every game tic (W/S, A/D, turn, fire, USE) | Reading logs, state JSON or map coordinates |
-| Deciding when to CONSULT the LLM/VLM | |
+| | Deciding when to hand off to the LLM/VLM (the harness, on a struggle meter; the policy's CONSULT until 2026-11-30) |
 
 Standing rules:
 - **Discrete commands only**, no scalar input (no `GOTO x y`).
@@ -47,7 +47,7 @@ The replay system (`d_replay.c`) records 15-second MP4 video, not inputs. There 
 - **One game per process.** Doom keeps all game state in globals, so `AsyncVectorEnv` scales by adding processes.
 - **Two pipes plus shared memory per instance:** a command pipe in, a state pipe out (one JSON line per event), and the frame (and depth) in shared memory.
 - **Event-driven steps.** The engine answers only when a decision is due: every tic in EXPLORE, so one `env.step()` is one tic; only a multi-tic driver command (the farm's WALK, GOTO, ...) or a frozen PLANNING step differs.
-- **CONSULT is the only route to the LLM/VLM.** The game cannot hand off by itself; CONSULT is an environment signal that drives Muse VM to make a decision. The policy must choose CONSULT itself; nothing sends it automatically. Control returns to the policy back in EXPLORE.
+- **The harness hands off to the LLM/VLM** (2026-11-30), on a struggle meter (stalled progress), sending the engine's `CONSULT`; control returns to the policy back in EXPLORE. (Until then the policy chose CONSULT itself, as a key; it was removed at a fresh start.)
 - **In-process library** (`libdiablodoom.so` + pybind11) if profiling shows the pipe round trip dominates.
 
 ## 4. Engine changes
@@ -88,10 +88,9 @@ Discrete, 109 actions, one decision every game tic: each action is the keys held
 |---|---|---|
 | 0–53 | `PRESS <keys>` | Every combination of one key or none from each pair: W/S run forward/back, A/D strafe, L/R turn, each without and with `CTRL`, the fire key (index 18·forward + 6·strafe + 2·turn + fire; 0 is `PRESS` alone). `G_BuildTiccmd` adds the keys to the ticcmd, so the player moves exactly as with those keys held (run speed, strafe-running, about 7° a tic turning). |
 | 54 | `USE` | Doors and switches, including exits. |
-| 55 | `CONSULT` | Environment signal, not a driver command: it drives Muse VM to make a decision. In training the env forwards every CONSULT to the game as the `-rlenv` `CONSULT` driver command, false ones included, and a stand-in (§5.4) does the rest. Overrides every other key. |
-| 56–108 | `PRESS <keys>;USE` | (2026-11-29) Each PRESS action but `PRESS` itself with USE in the same tic, a driver batch. Before, USE overrode the other keys, throwing away the step's movement and shot, and its share crept to about 20% of drill steps. |
+| 55–107 | `PRESS <keys>;USE` | (2026-11-29) Each PRESS action but `PRESS` itself with USE in the same tic, a driver batch. (Index 55 was `CONSULT`, overriding every other key, until 2026-11-30; these were 56–108.) Before, USE overrode the other keys, throwing away the step's movement and shot, and its share crept to about 20% of drill steps. |
 
-Everything else stays with the LLM/VLM or the harness: the engine's multi-tic movement (`WALK`, `TURNL`/`TURNR`, `GOTO`, `COLLECT`, ...), the turn-based combat commands, gear, read-outs and session control. No per-state action masks (they would leak engine state). In turn-based combat (only with `-turnbased`) every action except CONSULT is dropped and costs a step until the policy consults.
+Everything else stays with the LLM/VLM or the harness: the engine's multi-tic movement (`WALK`, `TURNL`/`TURNR`, `GOTO`, `COLLECT`, ...), the turn-based combat commands, gear, read-outs and session control. No per-state action masks (they would leak engine state). In turn-based combat (only with `-turnbased`) every action is dropped and costs a step, until the combat cap ends the rollout.
 
 ### 5.3 Rewards
 
@@ -135,15 +134,9 @@ Waypoints (`--waypoints`, on by default): the env stands in for the VLM. The way
 | `turn` | 0, off (2026-11-27: the drills' monsters never attack, so the combat exemption never applied and following a target cost every tic; replays showed the policy firing as the target crossed the crosshair instead of following it) | | Was −0.1 per tic a turn key was held, outside combat. |
 | `turn_waste` | 0, off | | Turning that gets undone over the last 8 tics. One-off. |
 
-#### CONSULT
+#### CONSULT (removed 2026-11-30)
 
-Triggers, while exploring: a **unique item picked up** (the `pickup` event's `tier` 4; the engine draws a gold border around the avatar for 3.5 s, the cue the policy can see), and turn-based **combat** (only with `-turnbased`; the world is frozen until CONSULT).
-
-| Term | Value | Purpose | Rule |
-|---|---|---|---|
-| `consult` (hit) | +30 | Hand off to the VLM when a trigger shows. | The first CONSULT on a live trigger. One-off. |
-| `consult` (miss) | −15 over the window | Hand off promptly. | A trigger left unanswered through its grace (105 tics from a unique's pickup, 5 steps in combat), charged step by step while it waits. One-off. |
-| `consult` (false) | −15 | Don't hand off without a trigger. | A CONSULT with no live, unanswered trigger. One-off. |
+The policy no longer hands off. Until 2026-11-30 a CONSULT key paid on triggers (a unique picked up, cued by the gold avatar border; turn-based combat): +30 for the first CONSULT on a live trigger, −15 spread over a trigger's grace when left unanswered, −15 for a CONSULT with no trigger. The three were zeroed and the key masked that day, then removed at a fresh start: the harness calls the VLM on stalled progress instead.
 
 #### Combat
 
@@ -200,12 +193,12 @@ The return is the plain sum over the rollout. GRPO compares rollouts within a gr
 ### 5.4 Episodes, rollouts and resets
 
 - **Rollout:** up to `max_tics` game tics from one start state, a decision every tic. Ends early on death (outside the drills), exit or a goal. Produces one score R_i.
-- **Unconsulted-combat cap:** the world is frozen in PLANNING, so steps there spend no tics. After M policy steps in PLANNING without CONSULT, the rollout ends.
+- **Combat cap:** the world is frozen in PLANNING, so steps there spend no tics. After M policy steps in PLANNING the rollout ends.
 - **Reset:** `LOAD n`, then `SEED s` to set `prndindex` (§4). With a 256-entry table a seed is one of 256 start offsets; variety comes mostly from start states and action sampling.
 - **Frontier starts:** after each batch, per (IWAD, map), the highest-return rollout that ended alive, in EXPLORE, at 80% of max HP or more (`hp_max`) with no monster in its sector after the player (`hunted`), not trapped on a damaging floor (`hurt_trapped`, 2026-11-25: no non-damaging cell within 24 path-grid steps; a portal goal ended rollouts the tic they stepped into a nukage pit and the next batch started there), short of the exit and with progress (a new sector or key) saves the game where it stopped to slot 5 with its visited sectors (`VISITED`, replayed by `VISIT` after each load). The save is copied into slot 5 of every instance on that map and slots 4 and 5 swap, so the progress is the next batch's start, the same for every member of a group. A batch without progress keeps the start and grows that map's rollout limit (`TicBudget`: ×`--tics-growth` 1.5 up to `--max-tics-cap` 2100); `--frontier-patience` (5) such batches at the full budget clear it. An exit clears the map's frontier. The saves and tic budgets are never written to disk: a new run starts every map from its beginning. `--no-frontier` turns it off.
 - **Group reset:** all G instances in a group load the same slot and seed.
 - **IWAD:** each instance runs one IWAD for its whole life. Save slots belong to one IWAD.
-- **Training stand-ins:** the env sends every policy CONSULT to the game as the `CONSULT` driver command, which shows the status message and removes every practice monster; the stand-in (`standin_consult`) then closes a turn-based round with `END`, or salvages the backpack until it has room. Practice loot (`--item-tics`, default 420) gives the policy items to walk to and pick up.
+- **Training stand-ins:** (no CONSULT stand-in since 2026-11-30: `standin_consult` closed a turn-based round with `END` or salvaged a full backpack.) Practice loot (`--item-tics`, default 420) gives the policy items to walk to and pick up.
 - **`info`:** tics per step, mode, group id, `reward_now` (the one-off part), `reward_back` (one-off credit for earlier steps). Mode is for logging and rewards only; it never masks actions.
 
 ## 6. Policy architecture
@@ -218,7 +211,7 @@ screen + depth (128×80, 4 stacked)
                                      └▶ gun head: 9 logits, the ready gun  [auxiliary, training only]
 ```
 
-- **Per-key action head** (2026-11-28; one softmax over every key combination before): one logit per key (`env.KEYS`: W, S, A, D, L, R, CTRL, USE, CONSULT), each sampled on or off; a step's log-probability and entropy are the sums over its keys, the KL to `--ref` the sum of the keys' KLs. `model.keys_to_actions` maps the keys to the `ACTIONS` index the env sends (opposite keys cancel, as held keys do; CONSULT overrides the rest; USE goes with the other keys, 2026-11-29), so the env, its rewards and the logs keep one action index a step (`FIRES`, `TURNS`, `ORBITS`, `USES` count the combined actions too). Why: under the softmax "fire" was 27 separate logits, one per movement combination, so when to fire had to be learned again for every way of moving; a key's logit now carries it whatever the others do. Starting biases (`model.head_prior`): CTRL on `FIRE_PRIOR` (10%) of the time, USE and CONSULT 1 in 55, the move keys even. A checkpoint from before it resumes with the policy head (and its Adam moments) fresh, the trunk kept; `eval.py` refuses one.
+- **Per-key action head** (2026-11-28; one softmax over every key combination before): one logit per key (`env.KEYS`: W, S, A, D, L, R, CTRL, USE; CONSULT too until 2026-11-30), each sampled on or off; a step's log-probability and entropy are the sums over its keys, the KL to `--ref` the sum of the keys' KLs. `model.keys_to_actions` maps the keys to the `ACTIONS` index the env sends (opposite keys cancel, as held keys do; USE goes with the other keys, 2026-11-29), so the env, its rewards and the logs keep one action index a step (`FIRES`, `TURNS`, `ORBITS`, `USES` count the combined actions too). Why: under the softmax "fire" was 27 separate logits, one per movement combination, so when to fire had to be learned again for every way of moving; a key's logit now carries it whatever the others do. Starting biases (`model.head_prior`): CTRL on `FIRE_PRIOR` (10%) of the time, USE about 1 in 108, the move keys even. A checkpoint from before it resumes with the policy head (and its Adam moments) fresh, the trunk kept; `eval.py` refuses one.
 - **Auxiliary gun head** (2026-11-28; `--aux-gun-coef`, 0.1): a linear layer on the 512 features naming the ready gun (9 classes, weapontype_t), trained by cross-entropy against the state line's `weapon`. Its gradient reaches the trunk, so the features encode which gun is up and the action head can act differently per gun; it is never a policy input (the gun is already on screen: its sprite and the status-bar panel), so the no-oracle rule stands. It has its own Adam parameter group; a checkpoint from before it resumes with the head and its moments fresh.
 - **Actions are sampled**, not greedy, which is what makes a GRPO group's rollouts differ. eval.py's `--temperature T` samples each key at sigmoid(logit / T): 1 is the trained policy, toward 0 each key is on when its chance is over half. Training always samples at 1.
 - **Value head** (one linear layer on detached features, plus HP and exit distance as privileged inputs) trains from day one. GRPO ignores it; Phase 6 PPO needs it.
@@ -238,7 +231,7 @@ screen + depth (128×80, 4 stacked)
   ```
 
 - **Process advantage** (`--advantage process`): each step's reward r_t is split in two:
-  - the **one-off** part n_t: the terms that judge only the action taken on that step (`RewardConfig.immediate`: `consult`, `turn_waste`, `aim`, `proj`, `track`, `use_miss`). The env reports it per step as `info["reward_now"]` (plus `info["reward_back"]` for earlier steps: `proj`, `track` and pellet `aim` land after the press), and the rollout keeps it as `rew_now`.
+  - the **one-off** part n_t: the terms that judge only the action taken on that step (`RewardConfig.immediate`: `turn_waste`, `aim`, `proj`, `track`, `use_miss`). The env reports it per step as `info["reward_now"]` (plus `info["reward_back"]` for earlier steps: `proj`, `track` and pellet `aim` land after the press), and the rollout keeps it as `rew_now`.
   - the **chained** part c_t = r_t − n_t: everything else, which comes from a run of decisions, so earlier steps share its credit.
 
   The rule: a term is one-off when the step's own action fully decides it and no earlier decision set it up; chained when getting there took earlier steps. A new term must be put in one stream or the other: the env counts it as chained unless it is added to `RewardConfig.immediate`.
@@ -297,13 +290,13 @@ The execution environment can stop at any moment.
 
 ## 8. LLM/VLM handoff and items
 
-- **CONSULT** is the only way decisions reach the VLM (the game cannot hand off on its own); it covers gear and, with `-turnbased`, combat.
+- **CONSULT** (the harness's, since 2026-11-30) is the only way decisions reach the VLM (the game cannot hand off on its own); it covers gear and, with `-turnbased`, combat.
 - **Items:** `ITEM` events are queued, not episode-ending. Queued items go to the VLM at the next CONSULT.
 - **Cascade:** rules first (below level, wrong damage type for the equipped gun, backpack full), then a small item model, then the VLM. `PROMPT.md`'s rule of matching the gun's AD/AP type to the gear is a ready-made tier-1 rule.
 - **Strategy input:** the VLM's build choice (glass cannon, tank, AD, AP) becomes a stat-weight vector for the item model and the VLM's prompt.
 - **Training data:** farm logs (driver commands, `[INSPECT]` lines, loot events) parsed into `(item, character state, VLM decision)` rows for the item model.
 - **Labels by branching:** `SAVE` before an item decision, `LOAD` and play out each choice with the runner driving, and compare outcomes.
-- **During training,** stand-ins answer CONSULTs. The VLM answers only in eval and real runs.
+- **During training** nothing consults; the VLM answers only in eval and real runs.
 
 ## 9. Phases and acceptance
 
@@ -338,7 +331,7 @@ The execution environment can stop at any moment.
 | GRPO groups collapse | Identical rollouts give zero gradient | Entropy floor; skip zero-std groups; log the collapsed share |
 | Pixels-only loops | The policy revisits rooms or spins | GRU memory (planned), waypoints, the look reward |
 | HUD churn | Every HUD change shifts the policy's input, world-space overlays included | Eval gate per build |
-| CONSULT reward farming | Large rewards get exploited | Grace window, first consult per trigger, stand-in clears the trigger, a cost without a trigger |
+| CONSULT reward farming | Large rewards get exploited | Removed with the CONSULT key (2026-11-30); before: grace window, first consult per trigger, stand-in clears the trigger, a cost without a trigger |
 | CPU-bound on one box | Single-threaded instances want a thread each | Size the instance count from profiling; keep repo, pipes and `/dev/shm` on the Linux filesystem under WSL2 |
 
 ## 12. Decisions and open questions
@@ -348,7 +341,7 @@ Decided:
 - G = 8; every IWAD under `wad/` (Freedoom Phase 1 and The Ultimate Doom).
 - The policy fights in real time; turn-based combat stays available with `-turnbased`.
 - Drills (aim, proj, melee, waypoint) beside mixed rollouts, one shared reward function.
-- CONSULT is an environment signal that drives Muse VM; the policy must choose it itself. The item trigger is a unique picked up, cued by the gold avatar border.
+- CONSULT is an environment signal that drives Muse VM; the harness sends it on a struggle meter (2026-11-30; the policy chose it itself before, its item trigger a unique picked up, cued by the gold avatar border).
 - The status bar stays in the policy's view; the depth buffer is its one extra input.
 - Policy weaknesses are fixed through rewards and drills, never by changing game rules.
 - Phase 6 uses PPO on logged sessions, no live search. The critic gets HP and exit path distance.

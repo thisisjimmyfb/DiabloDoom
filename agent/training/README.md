@@ -19,11 +19,10 @@ The env finds the game at `build/src/chocolate-doom` and the IWAD at
 
 ```python
 import gymnasium as gym
-from env import EnvConfig, EngineConfig, standin_consult  # registers DiabloDoom-v0
+from env import EnvConfig, EngineConfig  # registers DiabloDoom-v0
 
 game = gym.make("DiabloDoom-v0", config=EnvConfig(
     engine=EngineConfig(warp="1 1", skill=2),
-    consult_handler=standin_consult,
 ))
 obs, info = game.reset(options={"slot": 5, "seed": 17, "group": 0})
 obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward for one tic
@@ -35,37 +34,30 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   each output pixel's area, log-coded near-bright (`env.obs.depth_code`).
   Needs an engine with `-shm` version 2; a checkpoint records it
   (`obs_depth`), and a resumed run keeps its own.
-- **Actions:** `Discrete(109)`, one decision every game tic, see
+- **Actions:** `Discrete(108)` (109 with CONSULT, until 2026-11-30), one decision every game tic, see
   `env.ACTIONS`: `PRESS <keys>`, the keys held for the next tic, in every
   combination of one key or none from each pair (W/S run forward/back, A/D
   strafe, L/R turn about 7° a tic; `PRESS` alone holds nothing), each without
-  and with `CTRL`, the fire key; then `USE` and `CONSULT`; then (2026-11-29)
+  and with `CTRL`, the fire key; then `USE`; then (2026-11-29)
   each `PRESS` action with `;USE`, held keys and USE in the same tic. The
   policy picks keys, not actions (the per-key head, 2026-11-28): an on/off for
-  each of `env.KEYS` (W, S, A, D, L, R, CTRL, USE, CONSULT), and
+  each of `env.KEYS` (W, S, A, D, L, R, CTRL, USE), and
   `model.keys_to_actions` maps them to the action sent: W+S, A+D and L+R
-  cancel as held keys do, CONSULT wins over everything, USE goes with the
+  cancel as held keys do, USE goes with the
   other keys (until 2026-11-29 it overrode them, throwing away the step's
   movement and shot, and its share crept to about 20% of drill steps). So a
   lesson about one key, such as when to fire, holds whatever the others do.
   The engine's multi-tic commands (`WALK`, `GOTO`, the 45° `TURNL`/`TURNR`,
-  ...) stay for the farm driver; training never shows the automap. In combat,
-  every action except `CONSULT` is dropped: no command is sent, no game time
-  passes, and the step is penalized until the policy consults.
-- **CONSULT** calls `EnvConfig.consult_handler(game, state, kinds)`.
-  `null_consult` does nothing; `standin_consult` (training stand-in) clears
-  what was consulted about: the `CONSULT` driver command removes every
-  practice monster (never a map monster: the policy fights them), then `END`
-  closes a turn-based round; on a unique pickup a full backpack is salvaged
-  until it has room. The triggers: a unique picked up, and turn-based combat
-  (only with `-turnbased`). On a unique the engine draws a gold border around
-  the avatar (status-bar face) for 3.5 s, and the trigger lasts 3 s
-  (`unique_grace_tics`, 105) inside it: CONSULT then pays `consult_hit` (30),
-  letting it pass costs `trigger_miss` (-15), charged step by step over the
-  window; a CONSULT with nothing to consult about costs `consult_false` (-15).
-  Practice items roll a unique a quarter of the time so it comes up. A farm
-  handler would signal Muse VM instead. Handlers send driver commands through
-  `game.consult_command(line)` (`game` being the `DiabloDoomEnv` instance).
+  ...) stay for the farm driver; training never shows the automap. In turn-based
+  combat (`-turnbased` only) every action is dropped: no command is sent, no
+  game time passes, and `max_combat_steps` truncates the rollout.
+- **No CONSULT** (removed 2026-11-30, at a fresh start): the policy no longer
+  decides when to hand off. It was a 9th key and action, answered by a
+  `consult_handler` (`standin_consult` in training), with rewards on its
+  triggers (a unique picked up, turn-based combat); the rewards were zeroed and
+  the key masked earlier that day, then removed. The hand-off to the VLM is the
+  harness's, on a struggle meter (stalled progress). The engine's `CONSULT`
+  driver command stays for the farm.
 - **Rewards:** `RewardConfig` (SPEC.md §5.3).
   - *Goals.* `exit` (100, the top reward, ends the rollout), `key` (25, each
     key colour the first time it is held; a new key also ends a training
@@ -258,7 +250,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
 - **Advantage:** group-normalized return (`--advantage outcome`) or the
   process variant (`process`): per-step rewards in points, less the group's
   mean step reward, summed from each step on, except the one-off terms
-  (`RewardConfig.immediate`: consult, turn_waste, aim, proj, track,
+  (`RewardConfig.immediate`: turn_waste, aim, proj, track,
   use_miss), which count on their own step only, since they judge just that
   action. Each group's chained stream is discounted per tic (2026-11-28,
   `--chain-horizon` 3 s: a reward 3 s after a step credits it e^-3, 5%; 0 for
@@ -293,9 +285,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `--combat` (0.5) of the untyped groups and hides them in the rest,
   `--stage 2` fights them in all. `eval.py --iwad` has them too
   (`--no-monsters`: none). Practice monsters (`--spawn-tics`) are off by
-  default. The train line's `consult a/b` is the CONSULT rate with a unique
-  trigger pending / with none (`consult_trig` / `consult_idle` in
-  metrics.jsonl). Practice items (`--item-tics`, default 420; 0 turns them
+  default. Practice items (`--item-tics`, default 420; 0 turns them
   off): one random Diablo loot item at a time on the straight line to an
   on-screen portal of the current sector, 64-256 units away, removed after
   10 s. While it lies, each unit walked toward it pays `item_approach`
@@ -432,9 +422,8 @@ more decisive, 0 presses each key whose chance is over half.
 The drive stops at the exit, after `--max-decisions`, or on Ctrl-C. On death
 it respawns (`RESPAWN`) with a new random gun and plays on (`--on-death stop`
 stops instead), and the summary counts the deaths. The game window then
-stays open for you; `--quit-at-end` closes it. A CONSULT while exploring is
-sent: the game shows `CMD CONSULT` as the status message and removes every
-practice monster; the drive goes on (`--on-consult stop` stops it there).
+stays open for you; `--quit-at-end` closes it. (`--on-consult` went with the
+CONSULT key, 2026-11-30.)
 Each decision prints the action, the mode, the position and the sectors
 gained, and the end of the drive prints its stats:
 
@@ -444,7 +433,7 @@ gained, and the end of the drive prints its stats:
 [eval]   decisions 400, game time 23.3 s (815 tics)
 [eval]   sectors gained +5 (12.9 a minute), exit no, died no
 [eval]   health 100 -> 100, keys none, distance 3054 units (131 a second)
-[eval]   forward 36%  back 26%  strafe 72%  turn L 31%  turn R 39%  fire 4%  idle 2%  USE 0  CONSULT 1
+[eval]   forward 36%  back 26%  strafe 72%  turn L 31%  turn R 39%  fire 4%  idle 2%  USE 0
 [eval]   top actions: PRESS DR 8%, PRESS WA 7%, PRESS AR 6%, PRESS WAR 5%, PRESS WAL 5%
 ```
 
@@ -488,7 +477,7 @@ this directory works the same. One file per module, plus shared fixtures
 - `test_learn.py`: advantages (chain decay too), value targets, the update
   and the auxiliary gun head.
 - `test_eval.py`: `eval.py` refuses a checkpoint with the wrong outputs;
-  game: `--iwad` drives a headless game, prints its stats and sends CONSULT;
+  game: `--iwad` drives a headless game and prints its stats;
   the training-style eval prints a line per map and an overall one.
 - `test_train.py` (game): resume, an interrupted run's eval, map rotation,
   two IWADs, replay capture, overlap, frontier starts and the health stop.

@@ -10,13 +10,14 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from env import ACTIONS, DiabloDoomEnv, Engine, EngineConfig, EnvConfig, RewardConfig, standin_consult
+from env import ACTIONS, DiabloDoomEnv, Engine, EngineConfig, EnvConfig, RewardConfig
 
 RANDOM_STEPS = 10000      # random agent: decisions across resets
 DETERM_STEPS = 1500       # determinism: decisions per run
 VECTOR_K = 8              # throughput: instances
 VECTOR_STEPS = 1000       # throughput: steps per instance
-MOVES = [i for i, a in enumerate(ACTIONS) if a != "CONSULT"]   # every action but CONSULT
+# MOVES = [i for i, a in enumerate(ACTIONS) if a != "CONSULT"]   (every action but CONSULT, until 2026-11-30)
+MOVES = list(range(len(ACTIONS)))
 
 
 def make_env(**kw) -> DiabloDoomEnv:
@@ -25,7 +26,7 @@ def make_env(**kw) -> DiabloDoomEnv:
 
 @pytest.fixture
 def env():
-    e = make_env(consult_handler=standin_consult)
+    e = make_env()
     yield e
     e.close()
 
@@ -64,7 +65,7 @@ def test_random_agent(env):
 def test_determinism():
     """Same slot, seed and actions twice -> identical states and observations."""
     def run():
-        e = make_env(consult_handler=standin_consult)
+        e = make_env()
         try:
             rng = np.random.default_rng(123)
             e.reset(options={"seed": 42})
@@ -90,7 +91,7 @@ def test_determinism():
 def test_vector_throughput():
     """VECTOR_K instances in AsyncVectorEnv step without error; prints steps/s."""
     envs = gym.vector.AsyncVectorEnv(
-        [lambda: make_env(consult_handler=standin_consult) for _ in range(VECTOR_K)])
+        [lambda: make_env() for _ in range(VECTOR_K)])
     try:
         envs.reset(seed=0)
         rng = np.random.default_rng(0)
@@ -171,8 +172,7 @@ def test_hits_and_death():
     HP; a blast's pellets once) costs hit_unavoidable for a hitscan hit and
     hit_avoidable for any other kind, healing pays nothing, and a death
     ends the rollout with the death penalty. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=-0.05, hit_avoidable=-0.2, death=-100.0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=-0.05, hit_avoidable=-0.2, death=-100.0,
                         loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000)
     hurt = lambda tic, kind: {"event": "hurt", "amount": 10, "monster": True, "kind": kind, "gametic": tic}
@@ -187,7 +187,6 @@ def test_hits_and_death():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     rewards, ends = [], []
     for _ in range(4):
@@ -203,8 +202,7 @@ def test_fast_tics():
     """E1M1: running (PRESS W) passes 4 units/tic within a few tics and
     then every tic counts (fast_tics, -rlfast added by the env), each
     paying `fast`; running into a wall has none."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0.005, fast_speed=4, fast_path=False, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
     try:
@@ -264,8 +262,7 @@ def test_turn_waste():
     net turn costs turn_waste per 45 degrees of 2 x min(|turn|, |net|) --
     a steady turn either way, holding still, a turn after the window has
     passed and a teleport cost nothing. Engine faked: one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=-45.0, turn_waste_window=8, momentum_flip=0,
                         fall=0, wall_look=0)     # -45 per 45 degrees: reward = -wasted degrees
     e = make_env(rewards=only, max_tics=100000)
@@ -279,7 +276,6 @@ def test_turn_waste():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     got = [round(e.step(ACTIONS.index("PRESS"))[1], 6) for _ in angles]
     want = [0, 0, -14, 0, -40, 0, 0] + [0] * 8 + [0]
@@ -294,8 +290,7 @@ def test_momentum_flip():
     90 degrees from the last such velocity within momentum_flip_window tics,
     costs momentum_flip in any direction; slow wobble, gradual turns, a reversal
     after the window and a teleport don't. Engine faked: one tic per step."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=-1.0, momentum_flip_window=5, momentum_flip_speed=4.0,
                         fall=0, wall_look=0, wall_look_dist=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -313,46 +308,10 @@ def test_momentum_flip():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     got = [e.step(ACTIONS.index("PRESS"))[1] for _ in pos]
     want = [0, 0, 0, 0, -1.0, 0, 0, 0, 0, 0, 0, -1.0] + [0] * 6 + [0, 0, 0]
     assert got == want, got
-
-
-def test_unique_trigger():
-    """Picking up a unique (pickup event, tier 4) is a CONSULT trigger for
-    unique_grace_tics: CONSULT within it pays consult_hit; left alone it
-    costs trigger_miss once; any other tier is no trigger (CONSULT then
-    is a false consult). Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=5.0, trigger_miss=-8.0,
-                        consult_false=-1.5, unique_grace_tics=3, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
-                        loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0)
-
-    def run(events_per_step, actions):
-        e = make_env(rewards=only, max_tics=100000)
-        steps = iter(events_per_step)
-        e.engine.command = lambda line: ({"mode": "EXPLORE", "hp": 100, "tics": 1}, next(steps))
-        e.consult_handler = lambda env, state, kinds: state
-        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-        e.state = {"mode": "EXPLORE", "hp": 100}
-        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-        e._best_sectors = e._start_sectors = 0
-        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
-        e._stack.reset(e._frame())
-        return [round(e.step(a)[1], 6) for a in actions]
-
-    unique = [{"event": "pickup", "kind": "loot", "tier": 4}]
-    magic = [{"event": "pickup", "kind": "loot", "tier": 1}]
-    walk, consult = ACTIONS.index("PRESS W"), ACTIONS.index("CONSULT")
-    # Consulted in time: +5, and nothing afterwards.
-    assert run([unique, [], []], [walk, consult, walk]) == [0.0, 5.0, 0.0]
-    # Left alone: -8 spread over the grace (3 tics), then nothing more.
-    assert run([unique, [], [], [], [], []], [walk] * 6) == [0.0, -2.666667, -2.666667, -2.666667, 0.0, 0.0]
-    # A magic item is no trigger: CONSULT is a false consult.
-    assert run([magic, []], [walk, consult]) == [0.0, -1.5]
 
 
 def _fake_explore(rewards, states):
@@ -360,14 +319,12 @@ def _fake_explore(rewards, states):
     e = make_env(rewards=rewards, max_tics=100000)
     it = iter(states)
     e.engine.command = lambda line: next(it)
-    e.consult_handler = lambda env, state, kinds: state
     e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
     e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "gametic": 0}
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._items_spawned = e._items_picked = 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     return e
 
@@ -376,8 +333,7 @@ def test_item_approach():
     """While a practice item lies, each unit closed toward it pays
     item_approach and each unit away costs it; nothing once it is picked
     up or its 10 s are up. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, item_approach=0.01)
 
@@ -399,8 +355,7 @@ def test_range():
     weapon's band (RANGE_BANDS) pays range, each unit away costs it;
     inside the band, with no monster, or on a jump (another monster)
     nothing. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0.01)
 
     def at(foe, weapon=4):                       # the rocket launcher: 192..768
@@ -419,8 +374,7 @@ def test_turn():
     paid when the rollout ended before); CTRL alone isn't a turn, nor a turn in combat (a monster began
     an attack within turn_combat_tics before the step, attack_age). Engine
     faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, orbit=0, turn=-1.0)
 
     def at(age=-1):
@@ -438,8 +392,7 @@ def test_view():
     """Each hit pays view x its share of the monster's max HP x the monsters
     in the view cone then (the damage event's inview), on the hit's step
     like damage, kept after a death. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=2.0)
 
@@ -460,8 +413,7 @@ def test_door_pays_once():
     through a door pays the sector reward once, for the room behind it,
     and stepping into the door doesn't reach the portal goal. Engine
     faked: no game needed."""
-    only = RewardConfig(sector=15.0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=15.0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, portal_goal=1)
     states = iter([(5, 0), (6, 1), (7, 1)])      # (sectors, door_sectors): room, door, next room
@@ -475,7 +427,6 @@ def test_door_pays_once():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 5
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     w = ACTIONS.index("PRESS W")
     got = [(round(r, 6), term) for _, r, term, _, _ in (e.step(w) for _ in range(3))]
@@ -488,8 +439,7 @@ def test_fast_forward():
     diagonal, nothing strafing or backing up; off, every fast tic pays.
     Engine faked: one tic per step, one fast tic each."""
     def run(dx, dy, angle, forward=True):
-        only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                            consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+        only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                             fast=1.0, fast_forward=forward, look=0, turn_waste=0, momentum_flip=0,
                             fall=0, wall_look=0)
         e = make_env(rewards=only, max_tics=100000)
@@ -500,7 +450,6 @@ def test_fast_forward():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-        e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
         e._stack.reset(e._frame())
         return e.step(ACTIONS.index("PRESS W"))[1]
 
@@ -517,8 +466,7 @@ def test_fall():
     once, on landing, whatever its height; a lift lowering 4 or 8 a tic
     (the blazing one), stairs down,
     going up and a teleport never do. Engine faked: one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=-1.0, wall_look=0)
 
     def run(zs, xs=None):
@@ -532,7 +480,6 @@ def test_fall():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-        e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
         e._stack.reset(e._frame())
         return [round(e.step(ACTIONS.index("PRESS W"))[1], 6) for _ in zs[1:]]
 
@@ -556,8 +503,7 @@ def test_wall_look_rule():
     """wall_look charges each tic the wall ahead is nearer than
     wall_look_dist, unless a usable wall is in reach (wall_use) or there is
     no wall ahead. Engine faked: one tic per step, no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0,
                         wall_look=-1.0, wall_look_dist=48.0)
     e = make_env(rewards=only, max_tics=100000)
@@ -570,7 +516,6 @@ def test_wall_look_rule():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(6)]
     assert got == [-1.0, -1.0, 0.0, 0.0, 0.0, -1.0], got
@@ -581,8 +526,7 @@ def test_wall_dist():
     """E1M1: the state line's wall_dist is the distance to the wall straight
     ahead: running into one brings it under 48 (charged), facing back into
     the room puts it beyond (or -1, nothing within 128)."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0,
                         wall_look=-1.0, wall_look_dist=48.0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
@@ -608,8 +552,7 @@ def test_look_reward():
     max(0, cos(portal_rel)) -- portal_rel, the angle to the nearest
     portal of the current sector into an unvisited sector -- so full
     credit facing it and nothing facing away."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0, look=1.0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
     try:
@@ -660,8 +603,7 @@ def test_key_goal():
     """With key_goal a new key colour ends the rollout (terminated, end
     "key", the key reward paid); one held from the start never does, and
     without key_goal a key only pays. Engine faked: no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=25.0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=25.0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     for goal in (True, False):
         e = make_env(rewards=only, max_tics=100000, key_goal=goal)
@@ -673,7 +615,6 @@ def test_key_goal():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 1, None, 0, None, 0
-        e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
         e._stack.reset(e._frame())
         _, r, term, _, info = e.step(0)
         assert (r, term, info["end"], info["key"]) == (0.0, False, None, False)
@@ -689,8 +630,7 @@ def test_pickup_rewards():
     """Pickup events: loot and armor pay `loot` per item, health pays
     `health` per HP healed, keys and other things pay nothing here (keys
     pay through the state's key mask). Engine faked: no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=5.0, health=0.2)
     e = make_env(rewards=only, max_tics=100000)
     st = {"mode": "EXPLORE", "hp": 50, "tics": 5}
@@ -703,7 +643,6 @@ def test_pickup_rewards():
     e._prev_hp, e._tics, e._combat_steps = 50, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     rewards = [round(e.step(0)[1], 6) for _ in range(5)]
     assert rewards == [5.0, 5.0, 10.0, 0.0, 0.2], rewards
@@ -763,61 +702,15 @@ def test_mechanism_reward_once():
         e.close()
 
 
-class _FakeGame:
-    """Stands in for DiabloDoomEnv in a CONSULT handler: answers each
-    driver command with the next scripted state, and records them."""
-
-    def __init__(self, replies):
-        self.replies, self.sent = list(replies), []
-
-    def consult_command(self, line):
-        self.sent.append(line)
-        return self.replies.pop(0), []
-
-
-def test_standin_consult():
-    """The training stand-in clears what was consulted about (env.step
-    has sent the CONSULT): END then CONSULT for combat, nothing more for
-    a sighting, salvage for a full backpack, nothing for a false consult."""
-    explore = {"mode": "EXPLORE", "bp_count": 0}
-    plan = {"mode": "PLANNING"}
-
-    g = _FakeGame([explore])
-    assert standin_consult(g, plan, ["combat"])["mode"] == "EXPLORE"
-    assert g.sent == ["END"]
-    g = _FakeGame([plan, explore])
-    assert standin_consult(g, plan, ["combat"])["mode"] == "EXPLORE"
-    assert g.sent == ["END", "CONSULT"]
-
-    g = _FakeGame([])
-    standin_consult(g, dict(explore, monstervis=True), ["monster"])
-    assert g.sent == []
-
-    # Still full after the first salvage, room after the second: then
-    # salvage_extra more...
-    full = {"mode": "EXPLORE", "backpack_full": True}
-    replies = [dict(full, bp_count=4)] + [dict(explore, bp_count=n) for n in (3, 2, 1, 0)]
-    g = _FakeGame(replies)
-    s = standin_consult(g, dict(full, bp_count=5), ["backpack"], salvage_extra=2)
-    assert g.sent == ["SALVAGE 0"] * 4 and s["bp_count"] == 1
-    # ...but never past an empty backpack.
-    g = _FakeGame(replies)
-    s = standin_consult(g, dict(full, bp_count=5), ["backpack"], salvage_extra=10)
-    assert g.sent == ["SALVAGE 0"] * 5 and s["bp_count"] == 0
-
-    g = _FakeGame([])
-    assert standin_consult(g, explore, []) is explore and g.sent == []
-
-
 @pytest.mark.game
 def test_spawn_consult():
     """-rlspawn (no map monsters): a practice monster appears on screen
-    without starting combat; CONSULT removes it (no longer a trigger
-    since 2026-11-18: the policy fights). Spawns follow SEED: the same
-    seed and actions give the same run."""
+    without starting combat; the engine's CONSULT command removes it (the
+    policy has no CONSULT action since 2026-11-30; the harness sends it).
+    Spawns follow SEED: the same seed and actions give the same run."""
     def run():
         e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval", "-rlspawn", "60"]),
-                     consult_handler=standin_consult, max_tics=100000)
+                     max_tics=100000)
         try:
             rng = np.random.default_rng(7)
             _, info = e.reset(options={"seed": 3})
@@ -826,8 +719,8 @@ def test_spawn_consult():
                 s = info["state"]
                 assert s["mode"] == "EXPLORE", "a practice monster never starts combat"
                 if s["monstervis"]:
-                    _, r, _, _, info = e.step(ACTIONS.index("CONSULT"))
-                    return trace, s, r, info["state"]
+                    d, _ = e.engine.command("CONSULT")
+                    return trace, s, 0.0, d
                 _, _, _, _, info = e.step(ACTIONS.index(str(rng.choice(["PRESS", "PRESS", "PRESS L", "PRESS R"]))))
                 trace.append((info["state"]["x"], info["state"]["y"], info["state"]["monstervis"]))
             pytest.fail("no practice monster in 600 steps")
@@ -845,7 +738,7 @@ def test_practice_items():
     counts in info["items"] as [spawned, picked up]."""
     import math
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval", "-rlitems", "30"]),
-                 consult_handler=standin_consult, max_tics=100000)
+                 max_tics=100000)
     target = None
     command = e.engine.command
 
@@ -909,7 +802,7 @@ def test_path_guidance():
     way path_rel points (opening doors on the way) reaches new rooms.
     Engine-side: the grid, the doors, the straight-walkable aim."""
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]),
-                 consult_handler=standin_consult, max_tics=100000)
+                 max_tics=100000)
     try:
         e.reset(options={"seed": 0})
         s = e.state
@@ -940,11 +833,10 @@ def test_time_distance_penalty():
     portal_dist, and with every other reward off each step costs time *
     its tics * (1 + d / far_scale), d the mean of its start and end
     distances to the nearest portal of the current sector."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, consult_hit=0,
-                        trigger_miss=0, consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
+    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         time=1.0, far_scale=256.0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only,
-                 max_tics=100000, consult_handler=standin_consult)
+                 max_tics=100000)
     try:
         from env.env import goal_dist
         _, info = e.reset(options={"seed": 0})
@@ -975,11 +867,10 @@ def test_portal_goal():
     is the sector's reward minus time * tics. Its end state saved with its visited
     list (VISITED) and reinstalled restores that visited count after the
     load (VISIT), so the next rollout's goal is a sector beyond it."""
-    only = RewardConfig(sector=15.0, exit=0, mechanism=0, consult_hit=0,
-                        trigger_miss=0, consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
+    only = RewardConfig(sector=15.0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         time=0.01, far_scale=1e12, range=0, turn=0)   # time and sector only
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only,
-                                max_tics=100000, portal_goal=1, consult_handler=standin_consult))
+                                max_tics=100000, portal_goal=1))
     try:
         _, info = e.reset(options={"seed": 0})
         start = info["state"]["sectors"]
@@ -1010,7 +901,7 @@ def test_portal_goal():
 def test_map_tics():
     """MAP <tics> keeps the automap up that many game tics (plain MAP: 18)."""
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", extra_args=["--eval"]),
-                                max_tics=100000, consult_handler=standin_consult))
+                                max_tics=100000))
     try:
         e.reset(options={"seed": 0})
 
@@ -1034,8 +925,7 @@ def test_fast_path():
     start), not the facing: running along it pays in full, running
     forward but across it (a circle's side) pays nothing, at 45 degrees
     about 70%; no way known, the facing as before. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=1.0, look=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0)
 
@@ -1049,7 +939,6 @@ def test_fast_path():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
         e._stack.reset(e._frame())
         return round(e.step(ACTIONS.index("PRESS W"))[1], 3)
 
@@ -1065,8 +954,7 @@ def test_frontier_waypoints():
     door or in the room is reached by touch only (not within waypoint_reach);
     one on the way (far) keeps waypoint_reach; the point just reached again is
     dropped, and a touch with no waypoint set neither counts nor pays."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=96.0)
@@ -1091,7 +979,6 @@ def test_frontier_waypoints():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._type, e._wp_on, e._wp_count, e._wp_gap = "mixed", True, 0, 0
     e._stack.reset(e._frame())
     p = ACTIONS.index("PRESS")
@@ -1136,8 +1023,7 @@ def test_corner_waypoints():
     a waypoint set, reached and paid only on the engine's waypoint_reached (no
     env distance reach); a request that builds nothing waits a second. Engine
     faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_place="corner")
@@ -1163,7 +1049,6 @@ def test_corner_waypoints():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._type, e._wp_on, e._wp_count, e._wp_gap = None, True, 0, 0
     e._stack.reset(e._frame())
     p = ACTIONS.index("PRESS")
@@ -1214,8 +1099,7 @@ def test_use_miss():
     """use_miss (2026-11-24): a USE with no use event and no switch or closed
     door in reach (wall_use) at the step's start costs use_miss; one in reach,
     or one that sets something going, costs nothing. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=-1.0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1234,7 +1118,6 @@ def test_use_miss():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     u = ACTIONS.index("USE")
     got = [e.step(u)[4]["terms"].get("use_miss", 0.0) for _ in range(3)]
@@ -1245,8 +1128,7 @@ def test_mechanism_skips_doors():
     """mechanism leaves the door sectors out (2026-11-24; the door reward paid
     them until 2026-11-29, since nothing): opening a door pays no mechanism, a
     switch's line still pays once. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=5.0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=5.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1267,7 +1149,6 @@ def test_mechanism_skips_doors():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._stack.reset(e._frame())
     u = ACTIONS.index("USE")
     got = [e.step(u)[4]["terms"] for _ in range(4)]
@@ -1280,8 +1161,7 @@ def test_waypoint_signed_approach():
     """waypoint_look_approach (2026-11-24): closing pays closed * cos a, so
     backing in costs and strafing in pays nothing; losing ground costs in
     full whichever way the player faces. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
@@ -1301,7 +1181,6 @@ def test_waypoint_signed_approach():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._wp_on = True
     e._stack.reset(e._frame())
     k = RewardConfig().waypoint_look_approach
@@ -1328,7 +1207,6 @@ def test_drill_route():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
         e._type, e._wp_on, e._wp_count, e._wp_gap = "waypoint", True, 0, 0
         e._stack.reset(e._frame())
         info = e.step(ACTIONS.index("PRESS"))[4]
@@ -1446,7 +1324,6 @@ def test_waypoint_next_approach():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
     e._wp_on = True
     e._stack.reset(e._frame())
     k = RewardConfig().waypoint_next_approach
@@ -1463,8 +1340,7 @@ def test_waypoints():
     2026-11-20), the distance closed facing it pays waypoint_look_approach
     (look pays nothing), fast points at it; reaching it pays waypoint and clears it, and the next comes
     waypoint_gap tics later. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, far_scale=100.0, fast=1.0, look=1.0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint_facing_min=1.0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0, waypoint_gap=2, waypoint_min=0.0,
@@ -1491,7 +1367,6 @@ def test_waypoints():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._wp_on = True
     e._stack.reset(e._frame())
     w = ACTIONS.index("PRESS W")
@@ -1519,8 +1394,7 @@ def test_waypoints_sector():
     """waypoint_place "sector": the env sends WAYPOINT RANDOM <seed> <min>
     with the action and takes the point the engine picked from the state
     line; none picked (no point far enough), none set. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_gap=1)
     sent, picks = [], iter([None, [50, 60]])
@@ -1541,7 +1415,6 @@ def test_waypoints_sector():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("monster", "unique", "combat")}
     e._wp_on = True
     e._stack.reset(e._frame())
     w = ACTIONS.index("PRESS W")
@@ -1561,8 +1434,7 @@ def test_waypoint_reach():
     type, 2026-11-20): waypoint pays, and the next action clears the
     engine's marker (WAYPOINT); with the waypoint drill's endless waypoints
     (no limit, no gap) the next one goes out in the same line. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         waypoint=2.0, waypoint_look_approach=0, range=0, turn=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True)
@@ -1582,7 +1454,6 @@ def test_waypoint_reach():
     e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
     e._wp_on, e._wp_count, e._wp_gap = True, 0, 0      # the waypoint drill's
     e._stack.reset(e._frame())
     paid = [e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint", 0.0) for _ in range(4)]
@@ -1609,8 +1480,7 @@ def test_waypoint_count_and_goal():
     been; a goal ending the rollout early (here the portal) pays
     waypoint for each not reached. Engine faked: each waypoint is reached
     on the step after it is set."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         waypoint=2.0, waypoint_look_approach=0, waypoint_facing_min=1.0)
 
@@ -1636,7 +1506,6 @@ def test_waypoint_count_and_goal():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
         e._wp_on = True
         e._stack.reset(e._frame())
         paid, info, term = 0.0, None, False
@@ -1661,8 +1530,7 @@ def test_combat_rewards():
     hit's step, kept whatever comes after (a death included; at the
     rollout's end before, nothing after a death); info["combat"] counts
     them. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         damage=10.0, kill=4.0)
 
@@ -1689,7 +1557,6 @@ def test_combat_rewards():
         e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._trig = {k: e._new_trigger() for k in ("unique", "combat")}
         e._combat_on = True
         e._stack.reset(e._frame())
         fire = ACTIONS.index("PRESS CTRL")
@@ -1716,7 +1583,8 @@ def test_fire_prior():
     torch.manual_seed(0)
     p = torch.sigmoid(Policy().policy_head.bias).expand(200000, -1)
     fired = torch.isin(keys_to_actions(torch.bernoulli(p)), torch.tensor(sorted(FIRES)))
-    assert float(fired.float().mean()) == pytest.approx(FIRE_PRIOR * float((1 - p[0, -2]) * (1 - p[0, -1])), abs=3e-3)
+    # assert ... == pytest.approx(FIRE_PRIOR * float((1 - p[0, -2]) * (1 - p[0, -1])), abs=3e-3)   (USE, CONSULT last; CONSULT overrode fire, until 2026-11-30)
+    assert float(fired.float().mean()) == pytest.approx(FIRE_PRIOR, abs=3e-3)
 
 
 @pytest.mark.game
@@ -1750,8 +1618,7 @@ def test_aim():
     a projectile gun pays aim_off for a press with no monster in sight, and
     fists (0) are judged by aim_on like a hitscan gun.
     One-off (2026-11-22). Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0,
                         aim_off_proj_fired=False)   # by press (test_aim_off_proj_fired: by shot)
@@ -1785,8 +1652,7 @@ def test_aim_off_proj_fired():
     monster in sight only for a press that fires (its shot event, a tic
     late, credited back to the press's step); a press that fires nothing,
     or a shot with a monster in sight, is free. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0)
     shot = {"event": "shot", "hit": False, "proj": True, "gametic": 0}
@@ -1807,8 +1673,7 @@ def test_track():
     """track (2026-11-22): an on-target press pays track back to each step
     that held the target (the engine's aim_streak), at most track_tics, each
     step once; an off-target press pays none but spends its steps."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=0, proj_miss=0,
                         track=0.5, track_tics=6)
@@ -1848,8 +1713,7 @@ def test_proj():
     info["reward_back"]; a proj_end with no known shot pays on its own step.
     One that hurt its shooter costs proj_self instead (2026-11-23).
     Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, consult_hit=0, trigger_miss=0,
-                        consult_false=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=2.0, proj_miss=-1.0, proj_self=-5.0)
 

@@ -513,11 +513,6 @@ def train_metrics(recs: list[dict], n_groups: int, collapsed: int) -> dict:
          "combat_death_rate": float(np.mean([r["death"] for r in recs if r.get("combat", [0])[0]] or [0.0])),
          "collapsed_share": collapsed / max(n_groups, 1),
          "action_share": (acts / max(acts.sum(), 1)).round(3).tolist()}
-    cs = np.sum([r.get("consult_stats", [0, 0, 0, 0]) for r in recs], axis=0)
-    if cs[0]:
-        m["consult_trig"] = float(cs[1] / cs[0])    # P(CONSULT | a unique trigger pending)
-    if cs[2]:
-        m["consult_idle"] = float(cs[3] / cs[2])    # P(CONSULT | none pending): should fall toward 0
     fs = np.sum([r.get("fire_stats", [0, 0, 0, 0]) for r in recs], axis=0)
     if fs[0]:
         m["fire_seen"] = float(fs[1] / fs[0])      # P(fire | a monster on screen)
@@ -560,7 +555,6 @@ def print_train(it: int, m: dict, upd: dict, extra: str = "") -> None:
     print(f"[it {it:5d}] ret {m['return']:7.2f} sectors {m['sectors']:5.2f} exit {m['exit_rate']:.2f}"
           + (f" front {m['frontier_share']:.2f}" if "frontier_share" in m else "")
           + (f" wp {m['waypoints_reached'] / m['waypoints_set']:.2f}" if m.get("waypoints_set") else "")
-          + (f" consult {m.get('consult_trig', 0):.3f}/{m['consult_idle']:.3f}" if "consult_idle" in m else "")
           + (f" items {m['items_picked'] / m['items_spawned']:.2f}" if m.get("items_spawned") else "")
           + (f" kills {m['kills']}" if m.get("shots") else "")
           # + (f" hit {m['hits'] / m['shots']:.2f}" ...) before 2026-11-22: projectiles too

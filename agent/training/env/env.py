@@ -4,14 +4,13 @@ The policy sees the rendered view only: per frame grayscale and
 (2026-11-22, EnvConfig.depth) the engine's depth buffer, 2 x height x
 width, over the last frame_stack decisions (8 x 80 x 128; 4 x 80 x 128
 grayscale before). Engine state from the STATE line drives rewards,
-episode ends and CONSULT routing, and is exposed in `info["state"]` for
+and episode ends, and is exposed in `info["state"]` for
 logging and the critic, never in the observation.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional
 
 import collections
 from pathlib import Path
@@ -29,7 +28,7 @@ from .obs import FrameStack, Preprocessor
 # L/R turn (about 7 degrees a tic), every combination of one key from
 # each pair or none: 27, "PRESS" alone (nothing held) first; each with
 # and without CTRL, the fire key (2026-11-18): 54, index 18*forward +
-# 6*strafe + 2*turn + fire. Then USE and CONSULT. The engine's multi-tic commands (WALK, GOTO, the 45-degree
+# 6*strafe + 2*turn + fire. Then USE (CONSULT after it until 2026-11-30). The engine's multi-tic commands (WALK, GOTO, the 45-degree
 # TURNL/TURNR, ...) stay for the farm driver; the policy doesn't send them.
 # No MAP (removed 2026-11-14): the env's forced glances show the map.
 # ACTIONS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
@@ -40,11 +39,11 @@ _PRESS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
           for c in ("", "CTRL")]
 # USE with keys held (2026-11-29): each PRESS action but "PRESS" itself (that is
 # USE) with USE in the same tic, a driver batch: index USE_PRESS - 1 + the PRESS index.
-ACTIONS = _PRESS + ["USE", "CONSULT"] + [f"{a};USE" for a in _PRESS[1:]]
-N_MOVE = 54                       # the PRESS actions, before USE and CONSULT
-CONSULT = ACTIONS.index("CONSULT")
+# ACTIONS = _PRESS + ["USE", "CONSULT"] + [f"{a};USE" for a in _PRESS[1:]]   (CONSULT removed 2026-11-30: the harness calls the VLM)
+ACTIONS = _PRESS + ["USE"] + [f"{a};USE" for a in _PRESS[1:]]
+N_MOVE = 54                       # the PRESS actions, before USE
 USE = ACTIONS.index("USE")
-USE_PRESS = CONSULT + 1           # the first PRESS ...;USE action
+USE_PRESS = USE + 1               # the first PRESS ...;USE action
 
 
 def held_keys(a: str) -> set:
@@ -70,10 +69,10 @@ ORBITS = frozenset(i for i, a in enumerate(ACTIONS)
                    if {"A", "R"} <= held_keys(a) or {"D", "L"} <= held_keys(a))
 # Per-key policy output (2026-11-28; one softmax over ACTIONS before): the
 # policy turns each key on or off, and model.keys_to_actions maps the keys
-# to an ACTIONS index: W+S, A+D and L+R cancel (as held keys do), CONSULT
-# wins over everything; USE goes with the other keys (2026-11-29; alone,
-# overriding them, before).
-KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE", "CONSULT")
+# to an ACTIONS index: W+S, A+D and L+R cancel (as held keys do); USE goes
+# with the other keys (2026-11-29; alone, overriding them, before).
+# KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE", "CONSULT")   (CONSULT won over everything; removed 2026-11-30)
+KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE")
 # Rollout types (2026-11-20; reset's options["type"]): what the world holds,
 # never how it is scored -- every type has the same reward function.
 #   combat:   the combat drill: map monsters hidden, DRILL ON (one awake
@@ -212,20 +211,9 @@ class RewardConfig:
     # 2026-11-21: the learner keeps rewards in points, one scale per group;
     # earlier that day the one-off values were standard deviations of
     # advantage, converted at about 30 points a std).
-    consult_hit: float = 30.0         # first CONSULT on an explore trigger (1 std earlier 2026-11-21; 5 points before)
-    # Charged tic by tic while a trigger waits unanswered, trigger_miss
-    # over the whole grace window (2026-11-17: once at its end before),
-    # so each frame the policy didn't CONSULT on gets its share.
-    trigger_miss: float = -15.0       # (-0.5 std earlier 2026-11-21; -2.5 points before; -8, then -12, before 2026-11-18)
-    # A unique picked up (2026-11-17; the engine's pickup event, tier 4)
-    # is a trigger for unique_grace_tics game tics (3 s, as a monster;
-    # the engine's gold border around the avatar, the cue, lasts 3.5 s,
-    # so the cue is on screen whenever CONSULT pays). It replaced
-    # the full-backpack trigger, whose only cue was a few pixels of
-    # message text.
-    unique_grace_tics: int = 105
-    grace_decisions: int = 5          # combat (frozen, no tics pass): steps to CONSULT
-    consult_false: float = -15.0      # CONSULT with no live, unanswered trigger (-0.5 std earlier 2026-11-21; -2.5 points before; -1.5 before 2026-11-17, -0.3 then -0.5 before 2026-11-18)
+    # No CONSULT rewards (consult_hit, trigger_miss, consult_false and their
+    # unique / combat triggers, removed 2026-11-30, the user's call): the
+    # hand-off to the VLM is the harness's, on a struggle meter, not the policy's.
     # Time and distance, one penalty: every game tic costs
     #   time * (1 + d / far_scale)
     # where d is the distance (map units) to the nearest portal of the
@@ -474,14 +462,8 @@ class RewardConfig:
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track")   (before use_miss, 2026-11-24)
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss")   (before door, 2026-11-24)
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss", "door")   (door removed 2026-11-29)
-    immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss")    # move_flip (momentum_flip since) until 2026-11-24 (chained since: momentum); no track before 2026-11-22; blind_fire until 2026-11-22 (deleted)
-
-
-# A CONSULT handler answers a CONSULT: it may drive the engine with any
-# driver commands and returns the decision it ends on. `kinds` names the
-# live triggers ("unique", "combat"; no "monster" since 2026-11-18, the policy fights; empty for a false
-# consult). On the farm this signals Muse VM; in training a stand-in.
-ConsultHandler = Callable[["DiabloDoomEnv", dict, list], dict]
+    # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss")   (consult removed 2026-11-30)
+    immediate: tuple = ("turn_waste", "aim", "proj", "track", "use_miss")    # move_flip (momentum_flip since) until 2026-11-24 (chained since: momentum); no track before 2026-11-22; blind_fire until 2026-11-22 (deleted)
 
 
 def rooms(state: dict, default: int = 0) -> int:
@@ -523,43 +505,6 @@ def way_rel(state: dict) -> float | None:
     return None
 
 
-def null_consult(env: "DiabloDoomEnv", state: dict, kinds: list) -> dict:
-    """Does nothing; the policy keeps control."""
-    return state
-
-
-def standin_consult(env: "DiabloDoomEnv", state: dict, kinds: list,
-                    max_rounds: int = 10, salvage_extra: int = 10) -> dict:
-    """Training stand-in for Muse's VLM (SPEC.md §5.4): it clears what the
-    policy consulted about, cheaply, so the policy learns *when* to hand
-    off, not how to fight. env.step has already sent the CONSULT driver
-    command (every CONSULT: it removes every practice monster; map monsters
-    never since 2026-11-18, the policy fights them).
-      - combat (turn-based, -turnbased only): in combat, END then closes the round (back
-        to explore once no combatant is visible), up to max_rounds;
-      - a unique picked up (or, on the farm, a full backpack): when the
-        backpack is full, salvage the oldest items until it has room, plus
-        salvage_extra more; otherwise nothing (the VLM would look the
-        item over).
-    A false consult (no live trigger) does nothing."""
-    s = state
-    if ("backpack" in kinds or ("unique" in kinds and s.get("backpack_full"))) and s.get("mode") == EXPLORE:
-        extra = salvage_extra
-        while s.get("bp_count", 0) > 0 and (s.get("backpack_full") or extra > 0):
-            if not s.get("backpack_full"):
-                extra -= 1
-            s, _ = env.consult_command("SALVAGE 0")
-    if "combat" in kinds:
-        # env.step already sent the policy's CONSULT.
-        rounds = 0
-        while s["mode"] in COMBAT_MODES and not s.get("dead") and rounds < max_rounds:
-            s, _ = env.consult_command("END")
-            if s["mode"] in COMBAT_MODES:
-                s, _ = env.consult_command("CONSULT")
-            rounds += 1
-    return s
-
-
 @dataclass
 class EnvConfig:
     engine: EngineConfig = field(default_factory=EngineConfig)
@@ -589,7 +534,6 @@ class EnvConfig:
     # No forced map glances (removed 2026-11-16): with 4 frames of memory
     # the policy can't use a map it saw a moment ago. The engine's
     # FORCEMAP / -rlforcemap stay, off unless sent.
-    consult_handler: Optional[ConsultHandler] = None
     # Waypoints (2026-11-18): the env stands in for the VLM, which sets
     # the engine's WAYPOINT in production. waypoint_place "sector": the
     # engine picks a random standable point of a sector next to the
@@ -710,7 +654,6 @@ class DiabloDoomEnv(gym.Env):
             setattr(cfg, k, v)
         self.cfg = cfg
         self.render_mode = render_mode
-        self.consult_handler = cfg.consult_handler or null_consult
         if cfg.rewards.fast and cfg.rewards.fast_speed > 0 and "-rlfast" not in cfg.engine.extra_args:
             cfg.engine.extra_args = [*cfg.engine.extra_args, "-rlfast", str(cfg.rewards.fast_speed)]
         DiabloDoomEnv._instances += 1
@@ -750,18 +693,9 @@ class DiabloDoomEnv(gym.Env):
         # the last turn_waste_window turns (degrees), for RewardConfig.turn_waste
         self._turn_hist = collections.deque(maxlen=self.cfg.rewards.turn_waste_window)
         self._flip_v = None   # the last fast velocity (vx, vy, rollout tic), for RewardConfig.momentum_flip
-        self._item, self._consult_stats = None, [0, 0, 0, 0]  # set per rollout in reset
+        self._item = None                 # set per rollout in reset
         self._fall_top, self._fall_peak = None, 0.0           # a fall in progress: its start z, fastest tic
         self.state: dict = {}
-
-    # -- engine access for CONSULT handlers ------------------------
-    def consult_command(self, line: str) -> tuple[dict, list]:
-        """Driver command sent by a CONSULT handler; its tics count
-        against the rollout budget and its events are scored."""
-        d, others = self.engine.command(line)
-        self._handler_tics += max(d.get("tics", 0), 0)
-        self._handler_events.extend(others)
-        return d, others
 
     # -- start states (frontier starts, SPEC.md §5.4) ----------------
     def save_state(self, slot: int) -> bytes | None:
@@ -928,7 +862,7 @@ class DiabloDoomEnv(gym.Env):
         warm_item = 0      # a practice item the warm-up spawned and left lying (it lives 10 s)
         self._item = None  # the practice item lying now: (x, y, gametic spawned)
         for wa in opts.get("warmup") or []:
-            if d.get("mode") != EXPLORE or d.get("dead") or int(wa) == CONSULT:
+            if d.get("mode") != EXPLORE or d.get("dead"):
                 break
             d, wevents = self.engine.command(ACTIONS[int(wa)])
             self._new_mechanisms(wevents)
@@ -949,7 +883,6 @@ class DiabloDoomEnv(gym.Env):
         self._goal = goal_dist(d)
         self._keys = d.get("keys", 0)     # keys held at the start (or from the warm-up) never pay
         self._items_spawned, self._items_picked = warm_item, 0   # -rlitems practice items this rollout
-        self._consult_stats = [0, 0, 0, 0]   # explore steps with a unique trigger pending, CONSULTs on them; without, CONSULTs
         # Fire presses (2026-11-21, a diagnostic): steps with a monster on
         # screen at the step's start (the engine's monstervis), fire presses on
         # them; steps without, fire presses on them.
@@ -965,8 +898,6 @@ class DiabloDoomEnv(gym.Env):
         self._turn_hist = collections.deque(maxlen=self.cfg.rewards.turn_waste_window)
         self._flip_v = None
         self._fall_top, self._fall_peak = None, 0.0
-        self._trig = {k: self._new_trigger() for k in ("unique", "combat")}
-        self._update_triggers(d)
         # Waypoints (EnvConfig.waypoints): this group's on or off, from
         # its seed; the first one goes out with the first action.
         if self._type is None:
@@ -1008,37 +939,11 @@ class DiabloDoomEnv(gym.Env):
         back: list = []                   # [steps back, term, value]: one-off rewards for an earlier step
         prev = self.state
         in_combat = prev.get("mode") in COMBAT_MODES
-        self._handler_tics = 0
-        self._handler_events: list = []
         events: list = []
 
-        if not in_combat:                 # the metric: CONSULT with and without a trigger pending
-            pending = any(self._trig[k]["active"] and not self._trig[k]["consulted"]
-                          for k in ("unique",))
-            self._consult_stats[0 if pending else 2] += 1
-            self._consult_stats[1 if pending else 3] += a == CONSULT
-        if a == CONSULT:
-            kinds = [k for k, t in self._trig.items() if t["active"] and not t["consulted"]]
-            if not kinds:
-                add("consult", rc.consult_false)
-            for k in kinds:
-                if k == "unique":
-                    add("consult", rc.consult_hit)
-                self._trig[k]["consulted"] = True
-            # Every CONSULT reaches the game (status message; under
-            # it also removes every practice monster), then the
-            # handler does the rest.
-            d, _ = self.consult_command("CONSULT")
-            d = self.consult_handler(self, d, kinds)
-            if d.get("mode") in COMBAT_MODES and not self._trig["combat"]["consulted"]:
-                # The handler took the fight on (or left it unfinished):
-                # this combat is consulted, no per-step penalty for it.
-                self._trig["combat"] = dict(self._new_trigger(), active=True, consulted=True)
-            events = self._handler_events
-            tics = self._handler_tics
-            sent = True
-        elif in_combat:
-            # Combat: everything but CONSULT is dropped (SPEC.md §5.2).
+        if in_combat:
+            # Combat (turn-based, -turnbased only): every action is dropped
+            # until max_combat_steps truncates (CONSULT handed it off until 2026-11-30).
             d, tics, sent = prev, 0, False
         else:
             line = ACTIONS[a]
@@ -1120,7 +1025,7 @@ class DiabloDoomEnv(gym.Env):
             elif cur is None and self._wp is not None:
                 self._wp, self._wp_tic = None, self._tics     # the route lost or done
 
-        # Steps in combat (capped: the world is frozen until CONSULT).
+        # Steps in combat (capped: the world is frozen, every action dropped).
         if d.get("mode") in COMBAT_MODES:
             self._combat_steps += 1
         else:
@@ -1194,9 +1099,6 @@ class DiabloDoomEnv(gym.Env):
         if sec > self._best_sectors:
             add("sector", rc.sector * (sec - self._best_sectors))
             self._best_sectors = sec
-
-        # Triggers: start/age/end, and the grace-window miss penalty.
-        add("consult", self._update_triggers(d, tics, events))
 
         # Mechanisms: a USE that sets a door, lift, floor, switch...
         # going pays once per mechanism per rollout (SPEC.md §5.3), so
@@ -1401,7 +1303,6 @@ class DiabloDoomEnv(gym.Env):
         info["portal"] = portal
         info["key"] = got_key             # the key goal reached (EnvConfig.key_goal)
         info["items"] = [getattr(self, "_items_spawned", 0), getattr(self, "_items_picked", 0)]
-        info["consult_stats"] = list(self._consult_stats)
         info["fire_stats"] = list(self._fire_stats)
         # info["aim_stats"] = list(self._aim_stats)   (until 2026-11-24)
         info["gun"] = d.get("weapon")      # the ready weapon (weapontype_t): a rollout's one gun, GIVEGUN's
@@ -1692,40 +1593,3 @@ class DiabloDoomEnv(gym.Env):
         return {"tics": tics, "rollout_tics": self._tics, "mode": d.get("mode"),
                 "group": self._group, "slot": self._slot, "seed": self._seed, "state": state}
 
-    @staticmethod
-    def _new_trigger() -> dict:
-        return {"active": False, "consulted": False, "age": 0, "penalized": False}
-
-    def _update_triggers(self, d: dict, tics: int = 0, events: list | None = None) -> float:
-        """Start, age and end the CONSULT triggers; the miss penalty while
-        one waits unanswered, spread over its grace: unique_grace_tics game
-        tics for a unique picked up, grace_decisions steps in combat
-        (frozen: no tics pass there). Combat is live while it lasts; a
-        unique from its pickup event, until consulted or its grace runs
-        out. (No monster sighting trigger since 2026-11-18: the policy
-        fights.)"""
-        rc = self.cfg.rewards
-        u = self._trig["unique"]
-        live = {
-            "unique": (any(e.get("event") == "pickup" and e.get("tier") == 4 for e in events or [])
-                       or (u["active"] and not u["consulted"] and not u["penalized"])),
-            "combat": d.get("mode") in COMBAT_MODES,
-        }
-        penalty = 0.0
-        for k, on in live.items():
-            t = self._trig[k]
-            step = 0
-            if on and not t["active"]:
-                self._trig[k] = t = {"active": True, "consulted": False, "age": 0, "penalized": False}
-            elif on:
-                step = 1 if k == "combat" else tics
-                t["age"] += step
-            else:
-                t["active"] = False
-            grace = rc.grace_decisions if k == "combat" else rc.unique_grace_tics
-            if t["active"] and not t["consulted"] and not t["penalized"]:
-                # This step's share of the window (trigger_miss in all).
-                waited = min(t["age"], grace) - min(t["age"] - step, grace)
-                penalty += rc.trigger_miss * waited / max(grace, 1)
-                t["penalized"] = t["age"] >= grace
-        return penalty

@@ -59,31 +59,6 @@ def test_drive_and_quit(checkpoint):
 
 
 @pytest.mark.game
-def test_consult(tmp_path):
-    """A CONSULT while exploring is sent (the game only shows "CONSULT" as
-    the status message) and the drive goes on; --on-consult stop sends it
-    and stops. The checkpoint always picks CONSULT."""
-    from env import KEYS
-    policy = Policy()
-    with torch.no_grad():
-        policy.policy_head.weight.zero_()
-        policy.policy_head.bias.fill_(-50.0)
-        policy.policy_head.bias[KEYS.index("CONSULT")] = 50.0
-    path = tmp_path / "consult.pt"
-    torch.save({"policy": policy.state_dict(), "iteration": 0, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True}, path)
-
-    p = play("--checkpoint", str(path), "--headless", "--max-decisions", "3", "--quit-at-end")
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    steps = [l for l in p.stdout.splitlines() if re.match(r"\[watch +\d+\]", l)]
-    assert len(steps) == 3 and all(" CONSULT " in l and "EXPLORE" in l for l in steps), steps
-    assert "stopped after 3 decisions: max decisions" in p.stdout
-
-    p = play("--checkpoint", str(path), "--headless", "--on-consult", "stop", "--quit-at-end")
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert "stopped after 0 decisions: CONSULT" in p.stdout, p.stdout[-2000:]
-
-
-@pytest.mark.game
 def test_eval_rollouts(checkpoint):
     """eval.py, the training-style eval: every IWAD/map pair plays
     --group-size rollouts with training's rules, --groups pairs at a time,
