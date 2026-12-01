@@ -121,6 +121,13 @@ FIRE_PRIOR = 0.1
 N_KEYS = len(KEYS)
 MAX_ENT = N_KEYS * float(np.log(2))   # every key a coin flip (ln len(ACTIONS) before 2026-11-28)
 _K = {k: i for i, k in enumerate(KEYS)}
+# Keys masked off (2026-11-30): their logit pinned to MASK_LOGIT in Policy.forward,
+# so they are never pressed (sigmoid ~1e-13) and every user of the logits -- sampling,
+# the learner's log-probabilities, entropy, KL, eval -- sees the same distribution; no
+# gradient reaches them. CONSULT was, until it left KEYS at the fresh start (2026-11-30).
+# MASKED_KEYS = ("CONSULT",)
+MASKED_KEYS: tuple = ()
+MASK_LOGIT = -30.0
 
 
 def key_dist(logits: torch.Tensor) -> torch.distributions.Bernoulli:
@@ -210,6 +217,10 @@ class Policy(nn.Module):
     def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
         h = self.trunk(obs.float() / 255.0)
         logits = self.policy_head(h)
+        if MASKED_KEYS and logits.shape[-1] == N_KEYS:
+            mask = torch.zeros(N_KEYS, dtype=torch.bool, device=logits.device)
+            mask[[_K[k] for k in MASKED_KEYS]] = True
+            logits = logits.masked_fill(mask, MASK_LOGIT)
         value = self.value_head(torch.cat([h.detach(), priv], dim=1)).squeeze(1)
         if aux:
             return logits, value, self.gun_head(h)

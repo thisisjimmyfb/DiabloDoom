@@ -459,3 +459,33 @@ def test_proj_pairs():
     assert ("/w/DOOM.WAD", "1 2") not in pairs
     assert len(pairs) == len(PROJ_MAPS["DOOM"]) - 1 + len(PROJ_MAPS["FREEDOOM1"])
     assert proj_pairs([None]) == []
+
+
+def test_masked_keys(monkeypatch):
+    """model.MASKED_KEYS (2026-11-30): a masked key's logit is pinned at
+    MASK_LOGIT whatever the head says, so it is never sampled, adds nothing
+    to log-probabilities or entropy, and gets no gradient. (None masked since
+    CONSULT left KEYS; USE stands in.)"""
+    import torch
+    import model
+    monkeypatch.setattr(model, "MASKED_KEYS", ("USE",))
+    from model import MASK_LOGIT, MASKED_KEYS, N_KEYS, N_PRIV, Policy, key_entropy, key_logp
+    from rollout import pick_keys
+    from env import KEYS
+    policy = Policy()
+    with torch.no_grad():
+        for k in MASKED_KEYS:
+            policy.policy_head.bias[KEYS.index(k)] = 50.0      # the head wants it
+    w, h = policy.obs_size
+    obs = torch.zeros((4, 4 * (2 if policy.obs_depth else 1), h, w), dtype=torch.uint8)
+    logits, _ = policy(obs, torch.zeros((4, N_PRIV)))
+    idx = [KEYS.index(k) for k in MASKED_KEYS]
+    assert torch.all(logits[:, idx] == MASK_LOGIT)
+    assert not pick_keys(logits.repeat(256, 1))[:, idx].any()
+    keys = torch.zeros((4, N_KEYS))
+    free = [i for i in range(N_KEYS) if i not in idx]
+    lp_all, lp_free = key_logp(logits, keys), torch.distributions.Bernoulli(logits=logits[:, free]).log_prob(keys[:, free]).sum(-1)
+    assert torch.allclose(lp_all, lp_free, atol=1e-6)
+    assert torch.allclose(key_entropy(logits), torch.distributions.Bernoulli(logits=logits[:, free]).entropy().sum(-1), atol=1e-5)
+    key_logp(logits, keys).sum().backward()
+    assert torch.all(policy.policy_head.bias.grad[idx] == 0)
