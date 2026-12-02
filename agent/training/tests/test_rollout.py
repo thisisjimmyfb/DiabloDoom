@@ -61,7 +61,7 @@ def test_eval_delta():
 def test_reward_back():
     """info["reward_back"] (2026-11-22): a one-off reward for an earlier step
     (a projectile's result, for the step that pulled the trigger) is added to
-    that step's rew, rew_now and step_terms and to the term totals; the
+    that step's rew, rew_immediate and step_terms and to the term totals; the
     rollout still ends where the env says. Fake vector env, no game."""
     import torch
     from model import DEFAULT_OBS_SIZE, Policy
@@ -85,7 +85,7 @@ def test_reward_back():
 
     (r,) = run_rollouts(Vec(), Policy(), torch.device("cpu"), [{}])
     assert r["len"] == 4 and r["rew"] == [7.0, 1.0, 1.0, 1.0], r["rew"]
-    assert r["rew_now"] == [6.0, 0.0, 0.0, 0.0] and r["step_terms"][0] == {"proj": 6.0}
+    assert r["rew_immediate"] == [6.0, 0.0, 0.0, 0.0] and r["step_terms"][0] == {"proj": 6.0}
     assert r["terms"] == {"proj": 6.0} and r["ret"] == 10.0
 
 

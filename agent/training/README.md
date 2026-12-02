@@ -293,8 +293,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `mix_health`; the checkpoint keeps the state for a resumed run. A warning
   when more drills stay in need than there are auto groups: more data won't
   fix drills that pull against each other.
-- **Advantage:** group-normalized return (`--advantage outcome`) or the
-  process variant (`process`): per-step rewards in points, less the group's
+- **Advantage:** per-step rewards in points, less the group's
   mean step reward, summed from each step on, except the one-off terms
   (`RewardConfig.immediate`: turn_waste, aim, proj, track,
   use_miss), which count on their own step only, since they judge just that

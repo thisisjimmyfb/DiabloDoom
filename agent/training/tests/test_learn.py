@@ -22,30 +22,13 @@ def groups(rng, make_rollout):
     return gs
 
 
-def test_outcome_advantages(groups):
-    """SPEC.md §7.1: A_i = (R_i - mean) / (std + eps) within each group;
-    a zero-variance group is dropped and counted."""
-    advs, collapsed = group_advantages(groups, "outcome")
-    assert collapsed == 1 and len(advs) == sum(len(g) for g in groups)
-    i = 0
-    for g in groups:
-        rets = np.array([r["ret"] for r in g])
-        for r in g:
-            if g is groups[1]:
-                assert advs[i] is None
-            else:
-                assert advs[i].shape == (r["len"],)
-                assert np.allclose(advs[i], (r["ret"] - rets.mean()) / (rets.std() + 1e-8))
-            i += 1
-
-
 def test_process_advantages(groups):
     """Per-step rewards in points less the group's mean step reward, summed
     from each step on, then divided by one scale per group, the sums' std
     over the group (2026-11-21), reported in `scales`, and times
     CHAIN_POINTS (2026-11-24)."""
     scales = []
-    advs, collapsed = group_advantages(groups, "process", scales=scales)
+    advs, collapsed = group_advantages(groups, scales=scales)
     assert collapsed == 0, "differing per-step rewards never collapse"
     i = 0
     for g, sc in zip(groups, scales):
@@ -63,10 +46,10 @@ def test_process_chain_decay():
     before it fades by chain_gamma per tic, e^-3 at the horizon."""
     g = chain_gamma_tic(3.0)
     n = 120
-    a = {"rew": [0.0] * n, "rew_now": None, "len": n, "tics": [1] * n}
+    a = {"rew": [0.0] * n, "rew_immediate": None, "len": n, "tics": [1] * n}
     a["rew"][110] = 1.0
-    b = {"rew": [0.0] * n, "rew_now": None, "len": n, "tics": [1] * n}
-    (adv_a, adv_b), _ = group_advantages([[a, b]], "process", chain_gamma=g)
+    b = {"rew": [0.0] * n, "rew_immediate": None, "len": n, "tics": [1] * n}
+    (adv_a, adv_b), _ = group_advantages([[a, b]], chain_gamma=g)
     d = adv_a - adv_b                      # the group mean cancels: only the reward's credit
     assert d[110] == pytest.approx(d[110 - 35] / g ** 35, rel=1e-4)
     assert d[110 - 105] / d[110] == pytest.approx(np.exp(-3), rel=1e-3)
@@ -74,18 +57,18 @@ def test_process_chain_decay():
 
 
 def test_process_one_off_rewards():
-    """A one-off reward (rew_now) counts on its own step only, in points,
+    """A one-off reward (rew_immediate) counts on its own step only, in points,
     unscaled (2026-11-24; under the group's one scale before): the same
     in any group; it never reaches earlier steps, and the value targets
     leave it out."""
     rew = [0.0, 0.0, 5.0, 0.0, -1.0]
-    a = {"rew": rew, "rew_now": [0.0, 0.0, 5.0, 0.0, 0.0], "len": 5, "tics": [1] * 5}
-    b = {"rew": [0.0, 0.0, 0.0, 0.0, -1.0], "rew_now": [0.0] * 5, "len": 5, "tics": [1] * 5}
+    a = {"rew": rew, "rew_immediate": [0.0, 0.0, 5.0, 0.0, 0.0], "len": 5, "tics": [1] * 5}
+    b = {"rew": [0.0, 0.0, 0.0, 0.0, -1.0], "rew_immediate": [0.0] * 5, "len": 5, "tics": [1] * 5}
     scales = []
-    (adv_a, adv_b), collapsed = group_advantages([[a, b]], "process", scales=scales)
+    (adv_a, adv_b), collapsed = group_advantages([[a, b]], scales=scales)
     assert collapsed == 0
     assert np.allclose(adv_a - adv_b, [0, 0, 5.0, 0, 0], atol=1e-5), adv_a - adv_b
-    assert np.allclose(value_targets(np.array(rew) - a["rew_now"], a["tics"], 1.0), [-1] * 5)
+    assert np.allclose(value_targets(np.array(rew) - a["rew_immediate"], a["tics"], 1.0), [-1] * 5)
 
 
 def test_value_targets():
@@ -101,10 +84,10 @@ def test_policy_update(rng, make_rollout):
     changes the weights."""
     G = 4
     back = [make_rollout(int(n)) for n in rng.integers(5, 30, 3 * G)]
-    for r in back[2 * G:]:                            # third group collapses
-        r["ret"] = 0.5
+    for r in back[2 * G:]:                            # third group collapses: every step the same
+        r["rew"], r["ret"] = [0.5] * r["len"], 0.5 * r["len"]
     gs = [back[:G], back[G:2 * G], back[2 * G:]]
-    advs, collapsed = group_advantages(gs, "outcome")
+    advs, collapsed = group_advantages(gs)
     batch = build_batch(back, advs, 0.999)
     w, h = DEFAULT_OBS_SIZE
     assert collapsed == 1 and batch["obs"].shape == (sum(r["len"] for r in back[:2 * G]), 8, h, w)
@@ -124,7 +107,7 @@ def test_policy_update(rng, make_rollout):
 
 def _health_batch(rng, make_rollout):
     gs = [[make_rollout(int(n)) for n in rng.integers(20, 40, 4)]]
-    advs, _ = group_advantages(gs, "outcome")
+    advs, _ = group_advantages(gs)
     return build_batch(gs[0], advs, 0.999)
 
 
@@ -247,8 +230,8 @@ def test_reward_conflict(rng, make_rollout):
     gs = [[make_rollout(int(n)) for n in rng.integers(5, 40, 8)]]
     for r in gs[0]:
         r["step_terms"] = [{"a": v, "b": -v, "c": 2 * v} for v in r["rew"]]
-    advs, _ = group_advantages(gs, "process")
-    tadv = term_advantages(gs, "process", advs, ())
+    advs, _ = group_advantages(gs)
+    tadv = term_advantages(gs, advs, ())
     batch = {**build_batch(gs[0], advs, 0.999), "term_adv": tadv}
     args = types.SimpleNamespace(**HEALTH_ARGS, conflict_samples=4096, micro_batch=0,
                                  conflict_window=2, stop_conflict=-0.1)
@@ -260,7 +243,7 @@ def test_reward_conflict(rng, make_rollout):
     # time and waypoint_time split one per-tic cost: checked as one term.
     for r in gs[0]:
         r["step_terms"] = [{"time": -1.0} if i % 2 else {"waypoint_time": -1.0} for i in range(len(r["rew"]))]
-    merged = term_advantages(gs, "process", advs, ())
+    merged = term_advantages(gs, advs, ())
     assert set(merged) == {"time"}
 
 
@@ -329,7 +312,7 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
         r["obs"] = [np.full_like(f, 200 if k % 2 else 10) for f in r["obs"]]
         r["gun_t"] = [3 if k % 2 else 1] * r["len"]
     rolls[0]["gun_t"][:10] = [-1] * 10
-    advs, _ = group_advantages([rolls], "outcome")
+    advs, _ = group_advantages([rolls])
     batch = build_batch(rolls, advs, 0.999)
     args = types.SimpleNamespace(epochs=4, minibatch=32, clip=0.2, ent_coef=0.01, vf_coef=0.5, beta=0.0,
                                  max_grad_norm=0.5, aux_gun_coef=1.0)

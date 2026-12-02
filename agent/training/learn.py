@@ -1,10 +1,6 @@
 """The update step of the trainer (SPEC.md §7.1, §7.4), used by train.py:
-group-normalized advantages
-
-    A_i = (R_i - mean(R_group)) / (std(R_group) + eps)
-
-(or, with --advantage process, normalized per-step rewards summed from
-each step onward, plus the step's own one-off rewards), tic-discounted
+group-normalized process advantages (per-step rewards summed from each
+step onward, plus the step's own one-off rewards), tic-discounted
 value targets, the clipped-ratio update,
 the training metrics and line, and the learner's setup (policy, optimizer
 and reference policy, resumed from the newest checkpoint)."""
@@ -41,60 +37,40 @@ from env.env import GUN_NAMES  # noqa: E402  (model.py put env on sys.path)
 CHAIN_POINTS = 30.0
 
 
-def group_advantages(groups: list[list[dict]], mode: str,
-                     eps: float = 1e-8, scales: list | None = None,
+def group_advantages(groups: list[list[dict]], scales: list | None = None,
                      chain_points: float = CHAIN_POINTS,
                      chain_gamma: float = 1.0) -> tuple[list[np.ndarray | None], int]:
     """Per-rollout advantage arrays (one value per decision), in the order
     of the flattened groups; None for rollouts in collapsed (zero-variance)
-    groups. Groups may differ in size. Returns (advs, collapsed); process
-    mode appends each kept group's chained scale (points) to `scales` if given.
+    groups. Groups may differ in size. Returns (advs, collapsed); appends
+    each kept group's chained scale (points) to `scales` if given.
     chain_gamma: the chained stream's per-tic discount (1: none; chain_gamma_tic)."""
     advs: list[np.ndarray | None] = []
     collapsed = 0
-    if mode == "outcome":
-        for members in groups:
-            rets = np.array([m["ret"] for m in members], dtype=np.float64)
-            std = rets.std()
-            if std < 1e-6:
-                collapsed += 1
-                advs += [None] * len(members)
-                continue
-            advs += [np.full(m["len"], (rets[j] - rets.mean()) / (std + eps), dtype=np.float32)
-                     for j, m in enumerate(members)]
-    else:  # process: rewards in points, one baseline and one scale per group
-        # Two streams (2026-11-17): chained rewards (rew - rew_now) are
-        # summed from each step onward, less the group's mean chained step
-        # reward (the baseline); one-off rewards (rew_now, the env's
-        # RewardConfig.immediate terms) count on their own step only, no
-        # mean shift (most steps have none). Both stay in points, so every
-        # term weighs by its points (2026-11-21). The chained stream is then
-        # divided by its std over the group and times chain_points (2026-11-24),
-        # which balances groups of different lengths and swings against each
-        # other; the one-off stream stays in points, the same in every group
-        # (both were divided by the std of their sum, 2026-11-21 to 2026-11-24).
-        # (Before: per-step rewards divided by their std over the group, the
-        # summed chained stream scaled to unit std on its own (2026-11-18),
-        # and the one-off stream added in std units.)
-        for members in groups:
-            allr = np.concatenate([np.array(m["rew"], dtype=np.float64) for m in members])
-            if allr.std() < 1e-6:
-                collapsed += 1
-                advs += [None] * len(members)
-                continue
-            now = [_rew_now(m) for m in members]
-            chain = [np.array(m["rew"], dtype=np.float64) - n for m, n in zip(members, now)]
-            mean = np.concatenate(chain).mean()
-            # raw = [np.cumsum((c - mean)[::-1])[::-1] + n for c, n in zip(chain, now)]
-            # scale = np.concatenate(raw).std()   ... advs: x / (scale + eps)   (until 2026-11-24)
-            # togo = [np.cumsum((c - mean)[::-1])[::-1] for c in chain]   (no decay, before 2026-11-28)
-            togo = [_discounted_togo(c - mean, m.get("tics"), chain_gamma) for c, m in zip(chain, members)]
-            scale = np.concatenate(togo).std()
-            if scales is not None:
-                scales.append(float(scale))
-            k = chain_points / scale if scale > 1e-6 else 0.0     # no chained spread: one-offs alone
-            for t, n in zip(togo, now):
-                advs.append((t * k + n).astype(np.float32))
+    # Rewards in points, one baseline and one scale per group. Two streams:
+    # chained rewards, less the group's mean chained step reward
+    # (the baseline), are summed from each step onward with a per-tic decay
+    # (chain_gamma); one-off rewards (rew_immediate, the env's RewardConfig.immediate
+    # terms) count on their own step only, no mean shift (most steps have none). The chained stream is divided by
+    # its std over the group and times chain_points, which balances groups
+    # of different lengths and swings against each other; the one-off
+    # stream stays in points, the same in every group.
+    for members in groups:
+        allr = np.concatenate([np.array(m["rew"], dtype=np.float64) for m in members])
+        if allr.std() < 1e-6:
+            collapsed += 1
+            advs += [None] * len(members)
+            continue
+        ret_oneoff = [_rollout_return_oneoff(m) for m in members]
+        chain = [np.array(m["rew"], dtype=np.float64) - n for m, n in zip(members, ret_oneoff)]
+        mean = np.concatenate(chain).mean()
+        ret_chained = [_rollout_return_chained(c - mean, m.get("tics"), chain_gamma) for c, m in zip(chain, members)]
+        scale = np.concatenate(ret_chained).std()
+        if scales is not None:
+            scales.append(float(scale))
+        k = chain_points / scale if scale > 1e-6 else 0.0     # no chained spread: one-offs alone
+        for t, n in zip(ret_chained, ret_oneoff):
+            advs.append((t * k + n).astype(np.float32))
     return advs, collapsed
 
 
@@ -105,23 +81,23 @@ def chain_gamma_tic(horizon_s: float) -> float:
     return float(np.exp(-3.0 / (horizon_s * 35.0))) if horizon_s > 0 else 1.0
 
 
-def _discounted_togo(x: np.ndarray, tics, gamma: float) -> np.ndarray:
+def _rollout_return_chained(x: np.ndarray, tics, gamma: float) -> np.ndarray:
     """Reward-to-go of x, each later step discounted by gamma per tic of the
     steps between (tics: game tics per step; 1 each when missing)."""
     if gamma >= 1.0:
         return np.cumsum(x[::-1])[::-1]
-    d = gamma ** (np.ones(len(x)) if tics is None else np.asarray(tics, dtype=np.float64))
+    decay = gamma ** (np.ones(len(x)) if tics is None else np.asarray(tics, dtype=np.float64))
     out = np.empty(len(x))
     g = 0.0
     for t in range(len(x) - 1, -1, -1):
-        g = x[t] + d[t] * g
+        g = x[t] + decay[t] * g
         out[t] = g
     return out
 
 
-def _rew_now(r: dict) -> np.ndarray:
+def _rollout_return_oneoff(r: dict) -> np.ndarray:
     """A rollout's per-step one-off rewards (zeros if it has none)."""
-    n = r.get("rew_now")
+    n = r.get("rew_immediate")
     return np.zeros(len(r["rew"])) if n is None else np.array(n, dtype=np.float64)
 
 
@@ -138,7 +114,7 @@ CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable")),
 # CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable"))}   (before 2026-11-23)
 
 
-def term_advantages(groups: list[list[dict]], mode: str, advs: list[np.ndarray | None],
+def term_advantages(groups: list[list[dict]], advs: list[np.ndarray | None],
                     immediate: tuple, chain_gamma: float = 1.0) -> dict[str, np.ndarray]:
     """The gradient conflict check (2026-11-19): per reward term, the
     advantages group_advantages gives with only that term's rewards
@@ -155,9 +131,9 @@ def term_advantages(groups: list[list[dict]], mode: str, advs: list[np.ndarray |
             for m in g:
                 rew = [sum(v for t, v in st.items() if CONFLICT_MERGE.get(t, t) == name)
                        for st in m["step_terms"]]
-                tg[-1].append({"rew": rew, "rew_now": rew if name in immediate else None,
-                               "ret": float(sum(rew)), "len": len(rew), "tics": m.get("tics")})
-        ta, _ = group_advantages(tg, mode, chain_gamma=chain_gamma)
+                tg[-1].append({"rew": rew, "rew_immediate": rew if name in immediate else None,
+                               "len": len(rew), "tics": m.get("tics")})
+        ta, _ = group_advantages(tg, chain_gamma=chain_gamma)
         out[name] = np.concatenate([np.zeros(len(m["step_terms"]), np.float32) if t is None else t
                                     for m, t, a in zip(recs, ta, advs) if a is not None])
     return out
@@ -247,7 +223,7 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
             "logp": np.concatenate([np.asarray(r["logp"], dtype=np.float32) for r, _ in keep]),
             "adv": np.concatenate([a for _, a in keep]).astype(np.float32),
             # chained rewards only: one-off ones are credited on their own step
-            "ret": np.concatenate([value_targets(np.array(r["rew"]) - _rew_now(r), r["tics"], gamma_tic)
+            "ret": np.concatenate([value_targets(np.array(r["rew"]) - _rollout_return_oneoff(r), r["tics"], gamma_tic)
                                    for r, _ in keep])}
 
 
@@ -584,7 +560,6 @@ def _share(text: str) -> float:
 def add_learn_args(p) -> None:
     """Optimizer and checkpoint arguments shared with train.py."""
     p.add_argument("--iterations", type=int, default=1000)
-    p.add_argument("--advantage", choices=["outcome", "process"], default="process")
     p.add_argument("--lr", type=float, default=2.5e-4)
     # p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--epochs", type=int, default=3)   # 2026-11-27: at 4 the clip fraction reached 0.4 and accuracy oscillated (4 before)

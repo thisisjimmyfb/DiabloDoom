@@ -227,14 +227,8 @@ screen + depth (128×80, 4 stacked)
 - **Groups:** G = 8 rollouts from the same slot and seed; `--groups` (8) per batch, split over the rollout types by `--mix`.
 - **Automatic mix** (`--mix ...,auto=N`, 2026-12-01, `automix.py`): N more drill groups whose type changes every update by each drill's key metric against its own decaying best (counted as at least a floor: 1 hit or shot a rollout, 10% reach) (aim, melee: hits a rollout; proj: the worst projectile gun's shots a rollout; waypoint: reach share; id: the share of right scene actions), over `--auto-mix-window` (20) updates; every drill keeps its `--mix` groups. Need is (1 − health)² past a `--auto-mix-deadzone` (0.25); every `--auto-mix-every` (10) updates the auto groups are shared by need (at most `--auto-mix-cap`, 2, to a drill), else evenly, and paid out each update by accumulated credit. Groups keep their type and map unless they must change. Logged as `mix` / `mix_health`; kept in the checkpoint; a warning when need outruns the auto groups.
 - **IWADs:** training runs on every IWAD at once: Freedoom Phase 1 and The Ultimate Doom. Groups go map by map with every IWAD on each map. With more pairs than groups the groups rotate every `--rotate-every` (10) batches; each map keeps its frontier save and tic budget for its next turn. Each session shuffles the pair order with a fresh map seed (`map_seed` in `config.json`; `--map-seed` fixes it). `--maps all` is every map the IWADs share, minus the eval maps and, in stage 1, the boss-exit maps. The held-out eval maps (`--eval-maps`, default `random`) are `--eval-count` (2) maps drawn each session.
-- **Advantage:** `--advantage outcome` gives every decision in rollout i its return's z-score within the group:
-
-  ```
-  A_i = (R_i − mean(R_1..R_G)) / (std(R_1..R_G) + ε)        ε ≈ 1e-8
-  ```
-
-- **Process advantage** (`--advantage process`): each step's reward r_t is split in two:
-  - the **one-off** part n_t: the terms that judge only the action taken on that step (`RewardConfig.immediate`: `turn_waste`, `aim`, `proj`, `track`, `use_miss`). The env reports it per step as `info["reward_now"]` (plus `info["reward_back"]` for earlier steps: `proj`, `track` and pellet `aim` land after the press), and the rollout keeps it as `rew_now`.
+- **Advantage** (process): each step's reward r_t is split in two:
+  - the **one-off** part n_t: the terms that judge only the action taken on that step (`RewardConfig.immediate`: `turn_waste`, `aim`, `proj`, `track`, `use_miss`). The env reports it per step as `info["reward_now"]` (plus `info["reward_back"]` for earlier steps: `proj`, `track` and pellet `aim` land after the press), and the rollout keeps it as `rew_immediate`.
   - the **chained** part c_t = r_t − n_t: everything else, which comes from a run of decisions, so earlier steps share its credit.
 
   The rule: a term is one-off when the step's own action fully decides it and no earlier decision set it up; chained when getting there took earlier steps. A new term must be put in one stream or the other: the env counts it as chained unless it is added to `RewardConfig.immediate`.

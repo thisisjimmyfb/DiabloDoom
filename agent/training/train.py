@@ -5,13 +5,9 @@
 Each iteration runs `groups` GRPO groups of `group_size` rollouts. Every
 rollout in a group starts from the same state (same map, save slot,
 RNG seed and warm-up actions) and differs only through sampled actions.
-A rollout's score R_i is its total reward; every decision in it gets
-the group-normalized advantage
-
-    A_i = (R_i - mean(R_group)) / (std(R_group) + eps)
-
-(or, with --advantage process, normalized per-step rewards summed from
-each step onward). The policy is updated with the clipped-ratio loss
+Every decision gets a group-normalized process advantage: per-step
+rewards summed from each step onward, less the group's baseline, plus
+the step's own one-off rewards. The policy is updated with the clipped-ratio loss
 for a few epochs per batch. The value head (critic, with privileged
 HP/exit-distance inputs) is trained alongside on detached features, so
 it never shapes the policy during GRPO; Phase 6 PPO will need it.
@@ -433,12 +429,14 @@ def main():
             with nvtx("batch"):
                 scales: list = []
                 advs, collapsed = group_advantages([recs[g * G:(g + 1) * G] for g in range(groups)],
-                                                   args.advantage, scales=scales,
+                                                   scales=scales,
                                                    chain_gamma=chain_gamma_tic(getattr(args, "chain_horizon", 0.0)))
-                term_adv = (term_advantages([recs[g * G:(g + 1) * G] for g in range(groups)],
-                                            args.advantage, advs, RewardConfig().immediate,
-                                            chain_gamma=chain_gamma_tic(getattr(args, "chain_horizon", 0.0)))
-                            if args.conflict_every > 0 and it % args.conflict_every == 0 else None)
+                term_adv = None
+                if args.conflict_every > 0 and it % args.conflict_every == 0:
+                    with nvtx("term_advantages"):
+                        term_adv = term_advantages([recs[g * G:(g + 1) * G] for g in range(groups)],
+                                                   advs, RewardConfig().immediate,
+                                                   chain_gamma=chain_gamma_tic(getattr(args, "chain_horizon", 0.0)))
                 batch = build_batch(recs, advs, args.gamma_tic)
                 if batch is not None and term_adv:
                     batch["term_adv"] = term_adv

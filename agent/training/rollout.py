@@ -62,7 +62,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     cur_obs = obs.copy()
     cur_priv = np.array([get_privileged_info(i) for i in infos], dtype=np.float32)
     cur_gun = [get_gun_label(i) for i in infos]
-    recs = [{"obs": [], "priv": [], "gun_t": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_now": [], "tics": [],
+    recs = [{"obs": [], "priv": [], "gun_t": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -94,7 +94,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             r["keys"].append(int(k_np[k]))
             r["logp"].append(float(lp_np[k]))
             r["rew"].append(float(rew[k]))
-            r["rew_now"].append(float(ninfo[k].get("reward_now", 0.0)))   # its one-off part
+            r["rew_immediate"].append(float(ninfo[k].get("reward_now", 0.0)))   # its one-off part
             r["tics"].append(int(ninfo[k]["tics"]))
             for t, v in ninfo[k].get("terms", {}).items():
                 r["terms"][t] = r["terms"].get(t, 0.0) + v
@@ -105,7 +105,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
                 j = len(r["rew"]) - 1 - int(back)
                 if j >= 0:
                     r["rew"][j] += v
-                    r["rew_now"][j] += v
+                    r["rew_immediate"][j] += v
                     r["step_terms"][j][name] = r["step_terms"][j].get(name, 0.0) + v
                     r["terms"][name] = r["terms"].get(name, 0.0) + v
             cur_obs[i] = nobs[k]
