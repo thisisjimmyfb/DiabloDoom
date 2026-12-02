@@ -514,6 +514,14 @@ class MapRotation:
                                rotation=r if self.every else None, pairs=self.pairs)
 
 
+def miss_scale(it: int, ramp: int, start: float) -> float:
+    """aim_off and proj_miss's scale at update `it` (--miss-ramp, --miss-start):
+    start at 0, rising in a straight line to 1 at `ramp`."""
+    if ramp <= 0:
+        return 1.0
+    return start + (1.0 - start) * min(it / ramp, 1.0)
+
+
 def move_groups(vec, frontier, budget, old_pairs: list, new_pairs: list) -> list[int]:
     """Move the envs whose (iwad, map) changed: their games restart on the
     new map at the next reset (set_map), and the frontier and tic budget
@@ -625,6 +633,13 @@ def add_env_args(p) -> None:
                    help="per-map tic budget: after a batch where no rollout on a map reaches a new "
                         "sector (or the exit), that map's rollout limit grows by --tics-growth, up to "
                         "this; progress puts it back to --max-tics (cap <= --max-tics: off)")
+    p.add_argument("--miss-ramp", type=int, default=100,
+                   help="updates over which aim_off and proj_miss grow from --miss-start to full, "
+                        "counted from update 0, so a resumed run past it is at full (2026-11-30: a "
+                        "fresh policy firing at random was taught never to fire within 10 updates); "
+                        "0 turns it off")
+    p.add_argument("--miss-start", type=float, default=0.2,
+                   help="aim_off and proj_miss's scale at update 0 (--miss-ramp)")
     p.add_argument("--tics-growth", type=float, default=1.5,
                    help="factor the per-map tic budget grows by after a batch without progress")
     p.add_argument("--warmup-max", type=int, default=0,   # 40 before 2026-11-20

@@ -730,6 +730,7 @@ class DiabloDoomEnv(gym.Env):
         self.next_reset: dict | None = None
         self._dmg_share = 0.0
         self._view_share = 0.0
+        self._miss_scale = 1.0            # set_miss_scale
         self._fire_stats = [0, 0, 0, 0]
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
@@ -1290,9 +1291,9 @@ class DiabloDoomEnv(gym.Env):
                 if (e.get("proj") and rc.aim and rc.aim_off_proj_fired and self._press_foe < 0
                         and not ("aim_on" in prev and prev.get("weapon") in AIMED)):
                     if step_i >= 1:
-                        back.append([1, "aim", rc.aim_off])   # the press's step
+                        back.append([1, "aim", rc.aim_off * self._miss_scale])   # the press's step
                     else:
-                        add("aim", rc.aim_off)
+                        add("aim", rc.aim_off * self._miss_scale)
                 if e.get("proj"):         # pulled by the step before (the press acts a tic late)
                     self._proj_stats[0] += 1
                     self._proj_step[int(e.get("gametic", -1))] = max(step_i - 1, 0)
@@ -1305,7 +1306,8 @@ class DiabloDoomEnv(gym.Env):
                 self._combat_stats[1] += n > 0
                 self._proj_stats[1] += n > 0
                 self._proj_stats[2] += n
-                v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss
+                # v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss   (before the miss ramp, 2026-11-30)
+                v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss * self._miss_scale
                 # v = rc.proj_hit * n if n else rc.proj_miss   (before 2026-11-23)
                 j = self._proj_step.pop(e.get("fired"), None)
                 if j is None:
@@ -1390,7 +1392,7 @@ class DiabloDoomEnv(gym.Env):
                         add("aim", rc.aim)
                     elif not (rc.melee_ray_neutral and prev.get("weapon") in MELEE_GUNS and prev.get("aim_ray")):
                         # add("aim", rc.aim_off)   (flat, before 2026-11-28)
-                        add("aim", rc.aim_off * self._aim_off_share(prev))
+                        add("aim", rc.aim_off * self._miss_scale * self._aim_off_share(prev))
                 # Track (RewardConfig.track): the steps that held this target.
                 if a in FIRES and on and rc.track:
                     n = min(int(prev.get("aim_streak", 0)), step_i - 1 - self._track_paid)
@@ -1403,7 +1405,7 @@ class DiabloDoomEnv(gym.Env):
         # paid. A projectile it spawns pays proj_miss as well.
         # elif a in FIRES and rc.aim and prev.get("foe_dist", 0) < 0:   (every press, before 2026-11-29)
         elif a in FIRES and rc.aim and not rc.aim_off_proj_fired and prev.get("foe_dist", 0) < 0:
-            add("aim", rc.aim_off)
+            add("aim", rc.aim_off * self._miss_scale)
         self._press_foe = prev.get("foe_dist", 0)
         if a in FIRES and not pellet:
             self._track_paid = step_i - 1     # steps up to the press's are spent
@@ -1461,6 +1463,13 @@ class DiabloDoomEnv(gym.Env):
         self._installed_visited.clear()
         self._map_start = None
         return True
+
+    def set_miss_scale(self, k: float) -> None:
+        """Scale aim_off (every use) and proj_miss by k from the next step
+        (2026-11-30): train.py's --miss-ramp grows it to 1 over a fresh run's
+        first updates, so a policy that can't aim yet isn't taught never to
+        fire (fire fell from 4% to 0 in 10 updates)."""
+        self._miss_scale = float(k)
 
     def set_max_tics(self, n: int) -> None:
         """Change the rollout limit in game tics; it takes effect from the
@@ -1765,7 +1774,7 @@ class DiabloDoomEnv(gym.Env):
         if (not hits and rc.melee_ray_neutral and prev.get("weapon") in MELEE_GUNS
                 and prev.get("aim_ray")):
             return                        # a monster ahead, out of a melee weapon's reach: neutral
-        v = rc.aim * hits / n + rc.aim_off * sum(self._miss_share(m) for m in e.get("miss", [])) / n
+        v = rc.aim * hits / n + self._miss_scale * rc.aim_off * sum(self._miss_share(m) for m in e.get("miss", [])) / n
         v += rc.aim_center if e.get("center") else -rc.aim_center * self._miss_share(e.get("center_miss", -1))
         press = step_i - 1
         if press < 0:

@@ -46,7 +46,7 @@ import torch
 
 from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, proj_pairs,
                    load_policy_weights, parse_mix,
-                   FREE_CORES, available_cores, default_groups, env_label, move_groups,
+                   FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
                    iwad_label, run_env, resolve_iwads, rng_state,
                    save_checkpoint, CKPT_NAME)
@@ -302,10 +302,16 @@ def main():
         print(f"[train] rollout limit {args.max_tics} tics per map, growing x{args.tics_growth} after a batch "
               f"without progress, up to {budget.cap}")
 
+    miss_now = 1.0                          # the envs' miss scale (their default)
+
     def play(it: int) -> tuple[list[dict], float]:
         """The batch for update `it`."""
-        nonlocal group_pairs, env_pairs, env_labels, drill_now
+        nonlocal group_pairs, env_pairs, env_labels, drill_now, miss_now
         t = time.time()
+        k = miss_scale(it, getattr(args, "miss_ramp", 0), getattr(args, "miss_start", 1.0))
+        if k != miss_now:                   # the miss ramp (--miss-ramp): every env, from this batch
+            vec.call(list(range(n_envs)), "set_miss_scale", (k,))
+            miss_now = k
         new_drill = drill_at(it)
         if new_drill != drill_now:          # the drill groups move on to the next drill maps
             for d, (w, m) in enumerate(new_drill):

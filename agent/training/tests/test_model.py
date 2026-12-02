@@ -491,3 +491,19 @@ def test_masked_keys(monkeypatch):
     assert torch.allclose(key_entropy(logits), torch.distributions.Bernoulli(logits=logits[:, free]).entropy().sum(-1), atol=1e-5)
     key_logp(logits, keys).sum().backward()
     assert torch.all(policy.policy_head.bias.grad[idx] == 0)
+
+
+def test_miss_scale():
+    """--miss-ramp (2026-11-30): aim_off and proj_miss's scale starts at
+    --miss-start, rises in a straight line, is 1 from the ramp's end on (a
+    resumed run past it), and 1 throughout with the ramp off."""
+    import argparse
+    from model import add_env_args, miss_scale
+    p = argparse.ArgumentParser()
+    add_env_args(p)
+    a = p.parse_args([])
+    r, k0 = a.miss_ramp, a.miss_start
+    assert miss_scale(0, r, k0) == k0
+    assert miss_scale(r // 2, r, k0) == pytest.approx((k0 + 1) / 2, abs=1e-2)
+    assert miss_scale(r, r, k0) == miss_scale(10 * r, r, k0) == 1.0
+    assert miss_scale(0, 0, k0) == 1.0

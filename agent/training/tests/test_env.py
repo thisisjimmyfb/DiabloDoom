@@ -1971,6 +1971,32 @@ def test_proj():
     assert "proj" in RewardConfig().immediate and "aim" in RewardConfig().immediate
 
 
+def test_miss_scale():
+    """set_miss_scale (2026-11-30, train.py's --miss-ramp): aim_off and
+    proj_miss are paid times the scale; aim and proj_hit are not. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
+                        damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=2.0, proj_miss=-1.0,
+                        aim_off_proj_fired=False)
+
+    def at(on, events=()):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "foe_dist": 300, "weapon": 1,
+                "monstervis": True, "aim_on": on}, list(events)
+    shot = {"event": "shot", "hit": False, "proj": True, "gametic": 5}
+    miss, hit = ({"event": "proj_end", "hits": n, "self": 0, "type": 33, "fired": 5} for n in (0, 1))
+    for scale in (1.0, 0.2):
+        e = _fake_explore(only, [at(True), at(False), at(True), at(True, [shot]), at(True, [miss]),
+                                 at(True, [shot]), at(True, [hit])])
+        e.set_miss_scale(scale)
+        got, backs = [], []
+        for x in ["PRESS", "PRESS CTRL", "PRESS CTRL", "PRESS", "PRESS", "PRESS", "PRESS"]:
+            _, r, _, _, info = e.step(ACTIONS.index(x))
+            got.append(r)
+            backs += [v for _, name, v in info["reward_back"] if name == "proj"]
+        assert got[1:3] == [pytest.approx(only.aim), pytest.approx(only.aim_off * scale)], got
+        assert backs == [pytest.approx(only.proj_miss * scale), pytest.approx(only.proj_hit)], backs
+
+
 def test_depth_preprocess():
     """Depth (2026-11-22): [gray, depth code] a frame; the depth is the
     nearest of each output pixel's area, so a thin near object survives
@@ -2003,7 +2029,7 @@ def test_shot_aim_by_pellet():
     the one before, with track only when a pellet lands."""
     import types
     rc = RewardConfig()
-    fake = types.SimpleNamespace(cfg=types.SimpleNamespace(rewards=rc), _track_paid=-1)
+    fake = types.SimpleNamespace(cfg=types.SimpleNamespace(rewards=rc), _track_paid=-1, _miss_scale=1.0)
     fake._miss_share = lambda m: DiabloDoomEnv._miss_share(fake, m)
     share = fake._miss_share
     assert share(0) == rc.aim_off_near and share(rc.aim_off_span / 2) == 0.5 and share(-1) == share(10 ** 4) == 1.0

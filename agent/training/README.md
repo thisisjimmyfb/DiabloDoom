@@ -141,6 +141,14 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     (`aim_off_proj_fired`, 2026-11-29). `track` (+5 a step, one-off) pays
     each step before a shot that lands that kept the crosshair on the same
     monster (the engine's `aim_streak`), credited back to those steps.
+  - *The miss ramp* (2026-11-30, `train.py --miss-ramp` 100, `--miss-start`
+    0.2): `aim_off` and `proj_miss` are paid at 0.2 of their value at update
+    0, rising in a straight line to full at update 100
+    (`DiabloDoomEnv.set_miss_scale`); hits and `aim_center` pay in full
+    throughout. A fresh policy firing at random 4% of the time paid about
+    -100 a rollout in misses and was taught never to fire within 10 updates.
+    Counted from update 0, so a resumed run past 100 is at full;
+    `--miss-ramp 0` turns it off.
   - *Range* (`range`, +0.015 per unit toward the ready weapon's band, +0.1
     with fists or the chainsaw, 2026-11-27): closing in pays only with the
     monster within 45° of the facing (`range_view`, 2026-11-27).
