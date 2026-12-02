@@ -390,7 +390,10 @@ EV_VerticalDoor
 
     if (line->sidenum[side^1] == -1)
     {
-        I_Error("EV_VerticalDoor: DR special type on 1-sided linedef");
+        // I_Error("EV_VerticalDoor: DR special type on 1-sided linedef");
+        // DiabloDoom (2026-11-30): ignored instead, as later ports do. Ultimate
+        // Doom E3M5's linedef 609 is such a line; a USE on it quit the game.
+        return;
     }
 
     sec = sides[ line->sidenum[side^1]] .sector;
