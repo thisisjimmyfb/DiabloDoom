@@ -442,8 +442,10 @@ def test_parse_mix():
     """--mix: groups per rollout type, every type present (0 when left
     out); an unknown type or a bad count stops."""
     from model import parse_mix
-    assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == {"aim": 2, "proj": 0, "melee": 0, "waypoint": 2, "maze": 2, "mixed": 2}
-    assert parse_mix("waypoint=8") == {"aim": 0, "proj": 0, "melee": 0, "waypoint": 8, "maze": 0, "mixed": 0}
+    from env.env import TYPES
+    # (the full dicts, before the id drill joined TYPES, 2026-11-30: every type, from TYPES)
+    assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == dict(dict.fromkeys(TYPES, 0), aim=2, waypoint=2, maze=2, mixed=2)
+    assert parse_mix("waypoint=8") == dict(dict.fromkeys(TYPES, 0), waypoint=8)
     assert parse_mix("melee=4,aim=4")["aim"] == 4
     assert parse_mix("proj=8")["proj"] == 8
     for bad in ("aim=x", "drill=2", "aim=0", "combat=2"):     # combat: the drill removed 2026-11-24

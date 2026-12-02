@@ -161,7 +161,8 @@ def main():
     # drill_types = [t for t in ("combat", "aim", "proj", "waypoint", "door") for _ in range(mix[t])]   (before melee)
     # drill_types = [t for t in ("combat", "aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the combat drill removed 2026-11-24)
     # drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the door drill removed 2026-11-29)
-    drill_types = [t for t in ("aim", "proj", "melee", "waypoint") for _ in range(mix[t])]
+    # drill_types = [t for t in ("aim", "proj", "melee", "waypoint") for _ in range(mix[t])]   (before the id drill, 2026-11-30)
+    drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "id") for _ in range(mix[t])]
     group_types = rot_types + drill_types
     # dpairs = drill_pairs(iwads)            # the drill maps (model.DRILL_MAPS; the combat drill's, removed 2026-11-24)
     # The aim drill (2026-11-22): every training map (--maps; 'all' for every
@@ -185,7 +186,11 @@ def main():
     mpairs = [mpairs[i] for i in np.random.default_rng(args.map_seed + 5).permutation(len(mpairs))]
     # pairs_of = {"combat": dpairs, "waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}   (before 2026-11-29)
-    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}
+    # The id drill (2026-11-30): the waypoint drill's maps (every map), its own shuffle.
+    rpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "id" in drill_types else []
+    rpairs = [rpairs[i] for i in np.random.default_rng(args.map_seed + 6).permutation(len(rpairs))]
+    # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}   (before the id drill)
+    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
     # if any(t != "aim" for t in drill_types) and not dpairs:   (before the proj drill)

@@ -2542,6 +2542,227 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
     return done;
 }
 
+// SPOT <kind> <seed> [min] [max] [jitter] (2026-11-30, the id drill):
+// teleport the player in front of one map object of a kind, facing it give or
+// take jitter degrees, momentum zeroed, so the policy has a moment to act on
+// it -- shoot, USE, or leave it -- with nothing else going on:
+//   DECOR     a standing decoration: a solid thing that isn't shootable, a
+//             monster, a pickup or hidden (pillars, columns, lamps, trees),
+//             min..max units from its edge, in sight -- not to be shot;
+//   DOOR      a closed door the player can open (DOORSPOT's), no waypoint --
+//             to be opened;
+//   DOOROPEN  a repeatable one (DR: 1, 26-28, 117) set opening as the player
+//             would -- not to be touched (a USE reverses it);
+//   SWITCH    a usable switch (a special, a switch texture; no door, no
+//             exit) -- to be pressed;
+//   WALL      a plain one-sided wall, 64 or more long, no special or switch
+//             texture -- not to be used.
+// Lines: min..max out along the front normal (up to a quarter of the length,
+// at most 24, to the side). Each spot standable, off damaging floors, a straight walk to
+// the object (no step up or drop of more than 24). A spot event: kind, ok,
+// line or thing (type), where, the distance, the candidates. False when none
+// has a spot.
+enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL };
+static const char *const rl_spot_names[5] = { "decor", "door", "dooropen", "switch", "wall" };
+
+static unsigned RL_SpotRand(unsigned *r)
+{
+    *r = *r * 1103515245u + 12345u;
+    return (*r >> 8) & 0xffffff;
+}
+
+static boolean RL_SwitchTexture(const line_t *li)
+{
+    side_t *sd = &sides[li->sidenum[0]];
+    int i;
+    for (i = 0; i < numswitches * 2; i++)
+        if (switchlist[i] == sd->toptexture || switchlist[i] == sd->midtexture
+            || switchlist[i] == sd->bottomtexture)
+            return true;
+    return false;
+}
+
+static boolean RL_SpotLineOk(const line_t *li, int kind)
+{
+    double dx, dy;
+    switch (kind)
+    {
+      case RL_SPOT_DOOR:
+        return RL_DoorLineOk(li);
+      case RL_SPOT_DOOROPEN:
+        return RL_DoorLineOk(li) && (li->special == 1 || li->special == 26 || li->special == 27
+                                     || li->special == 28 || li->special == 117);
+      case RL_SPOT_SWITCH:
+        return li->special != 0 && RL_HasKeyFor(li->special) && RL_PassageSpecial(li->special) != 1
+               && li->special != 11 && li->special != 51 && RL_SwitchTexture(li)
+               && li->frontsector != NULL && !RL_HurtFloor(li->frontsector);
+      case RL_SPOT_WALL:
+        dx = (li->v2->x - li->v1->x) / (double) FRACUNIT;
+        dy = (li->v2->y - li->v1->y) / (double) FRACUNIT;
+        return li->backsector == NULL && li->special == 0 && !RL_SwitchTexture(li) && li->frontsector != NULL
+               && !RL_HurtFloor(li->frontsector) && dx * dx + dy * dy >= 64.0 * 64.0;
+    }
+    return false;
+}
+
+static boolean RL_SpotDecorOk(const mobj_t *th)
+{
+    return (th->flags & MF_SOLID) && !(th->flags & (MF_SHOOTABLE | MF_SPECIAL | MF_COUNTKILL | MF_NOSECTOR
+                                                     | MF_MISSILE | MF_RLHIDDEN | MF_RLPRACTICE))
+           && th->player == NULL && th->height >= 16 * FRACUNIT;
+}
+
+// Up to 8 spots base + n * d + t * side (d min..max, side within +-spread),
+// each walked straight to (ex, ey); the first that fits: teleported there,
+// facing (ax, ay) +- jitter. *dist the d.
+static boolean RL_SpotPlace(player_t *p, double bx, double by, double nx, double ny, double tx, double ty,
+                            double spread, double ex, double ey, double ax, double ay,
+                            int min_dist, int max_dist, int jitter, unsigned *r, int *dist)
+{
+    mobj_t *mo = p->mo;
+    int k;
+    for (k = 0; k < 8; k++)
+    {
+        double d = min_dist + (double) (RL_SpotRand(r) % (unsigned) (max_dist - min_dist + 1));
+        double side = ((double) (RL_SpotRand(r) % 1001) / 500.0 - 1.0) * spread;
+        double sx = bx + nx * d + tx * side, sy = by + ny * d + ty * side, steps, t;
+        fixed_t f, prev;
+        boolean ok = true;
+        if (!RL_Stand(mo, (fixed_t) (sx * FRACUNIT), (fixed_t) (sy * FRACUNIT), &prev)
+            || RL_HurtFloor(R_PointInSubsector((fixed_t) (sx * FRACUNIT), (fixed_t) (sy * FRACUNIT))->sector))
+            continue;
+        steps = ceil(sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)) / 16);
+        for (t = 1; t <= steps && ok; t++)
+        {
+            double px = sx + (ex - sx) * t / steps, py = sy + (ey - sy) * t / steps;
+            ok = RL_Stand(mo, (fixed_t) (px * FRACUNIT), (fixed_t) (py * FRACUNIT), &f)
+                 && f - prev <= 24 * FRACUNIT && prev - f <= 24 * FRACUNIT;
+            prev = f;
+        }
+        if (!ok || !P_TeleportMove(mo, (fixed_t) (sx * FRACUNIT), (fixed_t) (sy * FRACUNIT)))
+            continue;
+        mo->z = mo->floorz;
+        mo->momx = mo->momy = mo->momz = 0;
+        p->viewz = mo->z + p->viewheight;
+        mo->angle = R_PointToAngle2(mo->x, mo->y, (fixed_t) (ax * FRACUNIT), (fixed_t) (ay * FRACUNIT))
+                    + (angle_t) ((int64_t) ((int) (RL_SpotRand(r) % (unsigned) (2 * jitter + 1)) - jitter)
+                                 * (ANG90 / 90));
+        *dist = (int) d;
+        return true;
+    }
+    return false;
+}
+
+boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
+{
+    player_t *p = &players[consoleplayer];
+    mobj_t *mo = p->mo;
+    unsigned r = seed * 2654435761u + 1;
+    int count = 0, i, dist = 0, n;
+    boolean done = false;
+
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_WALL)
+        return false;
+    if (kind == RL_SPOT_DECOR)
+    {
+        thinker_t *th;
+        mobj_t **cand;
+        n = 0;
+        for (th = thinkercap.next; th != &thinkercap; th = th->next)
+            n++;
+        cand = malloc((n > 0 ? n : 1) * sizeof(mobj_t *));
+        for (th = thinkercap.next; th != &thinkercap; th = th->next)
+            if (th->function.acp1 == (actionf_p1) P_MobjThinker && RL_SpotDecorOk((mobj_t *) th))
+                cand[count++] = (mobj_t *) th;
+        for (i = count - 1; i > 0; i--)
+        {
+            int j = RL_SpotRand(&r) % (unsigned) (i + 1);
+            mobj_t *t = cand[i];
+            cand[i] = cand[j];
+            cand[j] = t;
+        }
+        for (i = 0; i < count && !done; i++)
+        {
+            mobj_t *t = cand[i];
+            double cx = t->x / (double) FRACUNIT, cy = t->y / (double) FRACUNIT;
+            double rad = (t->radius + mo->radius) / (double) FRACUNIT + 4;
+            int a;
+            for (a = 0; a < 4 && !done; a++)
+            {
+                double ang = (RL_SpotRand(&r) % 3600) * M_PI / 1800.0, nx = cos(ang), ny = sin(ang);
+                if (RL_SpotPlace(p, cx + nx * rad, cy + ny * rad, nx, ny, -ny, nx, 0,
+                                 cx + nx * rad, cy + ny * rad, cx, cy, min_dist, max_dist, jitter, &r, &dist))
+                {
+                    if (!P_CheckSight(mo, t))
+                        continue;           // moved, but out of sight: try on (the next spot moves again)
+                    RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":-1,\"thing\":%d,"
+                            "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
+                            rl_spot_names[kind], (int) t->type, mo->x >> FRACBITS, mo->y >> FRACBITS,
+                            (int) cx, (int) cy, dist, count);
+                    done = true;
+                }
+            }
+        }
+        free(cand);
+    }
+    else
+    {
+        int *cand = malloc((numlines > 0 ? numlines : 1) * sizeof(int));
+        for (i = 0; i < numlines; i++)
+            if (RL_SpotLineOk(&lines[i], kind))
+                cand[count++] = i;
+        for (i = count - 1; i > 0; i--)
+        {
+            int j = RL_SpotRand(&r) % (unsigned) (i + 1), t = cand[i];
+            cand[i] = cand[j];
+            cand[j] = t;
+        }
+        for (i = 0; i < count && !done; i++)
+        {
+            line_t *li = &lines[cand[i]];
+            double x1 = li->v1->x / (double) FRACUNIT, y1 = li->v1->y / (double) FRACUNIT;
+            double x2 = li->v2->x / (double) FRACUNIT, y2 = li->v2->y / (double) FRACUNIT;
+            double len = sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)), mx, my, tx, ty, nx, ny;
+            if (len < 16)
+                continue;
+            mx = (x1 + x2) / 2;
+            my = (y1 + y2) / 2;
+            tx = (x2 - x1) / len;
+            ty = (y2 - y1) / len;
+            nx = ty;                        // the front side is the line's right
+            ny = -tx;
+            if (R_PointInSubsector((fixed_t) ((mx + nx * 8) * FRACUNIT), (fixed_t) ((my + ny * 8) * FRACUNIT))->sector
+                != li->frontsector)
+                continue;
+            // At most 24 to the side (len / 4 at first): with the facing on the middle,
+            // a spot 44 out stays within USE reach (64) of it (2026-11-30).
+            if (!RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20, mx, my,
+                              min_dist, max_dist, jitter, &r, &dist))
+                continue;
+            if (kind == RL_SPOT_DOOROPEN)
+                EV_VerticalDoor(li, mo);    // opening, as the player's own USE would
+            RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":%d,\"thing\":-1,"
+                    "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
+                    rl_spot_names[kind], cand[i], mo->x >> FRACBITS, mo->y >> FRACBITS,
+                    (int) mx, (int) my, dist, count);
+            done = true;
+        }
+        free(cand);
+    }
+    if (!done)
+        RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":0,\"n\":%d}", rl_spot_names[kind], count);
+    return done;
+}
+
+int RL_SpotKind(const char *name)
+{
+    int k;
+    for (k = 0; k < 5; k++)
+        if (!strcasecmp(name, rl_spot_names[k]))
+            return k;
+    return -1;
+}
+
 // WAYPOINT DOOR (2026-11-24, the waypoint drill's doors): the waypoint past a
 // closed door the player can open (RL_DoorLineOk) and is in front of, its
 // approach point (20 units out from the door's middle) min_dist..max_dist
@@ -3682,7 +3903,16 @@ void RL_Drill(boolean on)
     rl_php_mo = NULL;
     rl_drill_n = 1;
     if (!on)
+    {
+        // Its live monsters removed too (2026-11-30, the id drill's
+        // scenes: one left standing would attack once no longer the drill's).
+        int i;
+        for (i = 0; i < RL_DRILL_MAX; i++)
+            if (rl_drill_mo[i] != NULL && RL_IsLive(rl_drill_mo[i]))
+                P_RemoveMobj(rl_drill_mo[i]);
         memset(rl_drill_mo, 0, sizeof(rl_drill_mo));
+        T_RefreshTargets();
+    }
 }
 
 // Aim drill (DRILL ON AIM <pct>, -rlenv, 2026-11-22): the combat drill's

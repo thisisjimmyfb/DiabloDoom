@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import json
 import time
@@ -652,7 +653,7 @@ def test_pickup_rewards():
 def test_mechanism_reward_once():
     """In E1M1: the first USE that opens a door pays the mechanism reward;
     reopening the same door once it has closed again pays nothing."""
-    rc = RewardConfig(mechanism=100.0)    # large, so it stands out from the other terms
+    rc = RewardConfig(mechanism=100.0, mechanism_once=True)    # large, so it stands out; the once rule (2026-11-30: off by default)
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", extra_args=["--eval"]),
                                 max_tics=100000, rewards=rc))
     use, noop = ACTIONS.index("USE"), ACTIONS.index("PRESS")
@@ -1125,10 +1126,10 @@ def test_use_miss():
 
 
 def test_mechanism_skips_doors():
-    """mechanism leaves the door sectors out (2026-11-24; the door reward paid
-    them until 2026-11-29, since nothing): opening a door pays no mechanism, a
-    switch's line still pays once. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=5.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    """mechanism_once (until 2026-11-30 the only rule) leaves the door sectors
+    out (2026-11-24; the door reward paid them until 2026-11-29, since nothing):
+    opening a door pays no mechanism, a switch's line still pays once. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_once=True, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1155,6 +1156,75 @@ def test_mechanism_skips_doors():
     # assert [t.get("door", 0.0) for t in got] == [10.0, 0.0, 10.0, 0.0]   (the door reward, until 2026-11-29)
     assert not any("door" in t for t in got)
     assert [t.get("mechanism", 0.0) for t in got] == [0.0, 0.0, 0.0, 5.0]
+
+
+def test_mechanism_every_use():
+    """mechanism (2026-11-30, mechanism_once False): every USE step that sets a
+    mechanism going pays, doors included, the same door or switch again too,
+    once a step; one that shut a door pays only mechanism_shut. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=0, use_miss=0)
+    e = make_env(rewards=only, max_tics=100000)
+    door = {"event": "use", "sectors": [7], "lines": [], "doors": [7], "closed": [7], "shut": []}
+    script = iter([
+        ({}, [door]),                                                     # opens door 7
+        ({}, [door]),                                                     # 7 again, once it shut
+        ({}, [{"event": "use", "sectors": [], "lines": [3]}, door]),      # a switch and a door: once a step
+        ({}, [dict(door, closed=[], shut=[7])]),                          # sends 7 closing
+        ({}, [{"event": "use", "sectors": [4, 7], "lines": [], "doors": [7], "shut": [7]}]),   # a lift, but 7 shut
+    ])
+
+    def command(line):
+        st, ev = next(script)
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0, "wall_use": True}, **st), ev
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "wall_use": True}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._stack.reset(e._frame())
+    u = ACTIONS.index("USE")
+    infos = [e.step(u)[4] for _ in range(5)]
+    got = [i["terms"] for i in infos]
+    assert [t.get("mechanism", 0.0) for t in got] == [5.0, 5.0, 5.0, -7.0, -7.0]
+    assert [i["shuts"] for i in infos] == [0, 0, 0, 1, 2]    # counted for the log, no term of its own
+    assert "mechanism_shut" not in got[-1]
+
+
+def test_mechanism_shut():
+    """mechanism_shut (2026-11-29): a USE that sends an opening or open door
+    closing (the use event's shut list) pays mechanism_shut into mechanism,
+    once a step, and is no use_miss; one that opens or moves nothing doesn't
+    pay it. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=0, use_miss=-1.0)
+    e = make_env(rewards=only, max_tics=100000)
+    use = lambda sectors=(), shut=(): {"event": "use", "sectors": list(sectors), "lines": [],
+                                       "doors": [], "closed": [], "shut": list(shut)}
+    script = iter([
+        ({}, [use(sectors=[4])]),                # a lift set going: +mechanism
+        ({}, [use(shut=[7])]),                   # a door shut
+        ({}, [use(shut=[7, 8])]),                # two at once: still once a step
+        ({}, []),                                # nothing in reach: use_miss
+    ])
+
+    def command(line):
+        st, ev = next(script)
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), ev
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._stack.reset(e._frame())
+    u = ACTIONS.index("USE")
+    got = [e.step(u)[4]["terms"] for _ in range(4)]
+    assert [t.get("mechanism", 0.0) for t in got] == [5.0, -7.0, -7.0, 0.0]
+    assert [t.get("use_miss", 0.0) for t in got] == [0.0, 0.0, 0.0, -1.0]
 
 
 def test_waypoint_signed_approach():
@@ -1332,6 +1402,102 @@ def test_waypoint_next_approach():
     cos2 = np.cos(np.arctan2(100, -10))
     want = [k * (100 - np.hypot(10, 100)), k * (np.hypot(10, 100) - np.hypot(10, 90)) * cos2, 0.0, 0.0]
     assert got == pytest.approx(want, abs=1e-9)
+
+
+@pytest.mark.game
+def test_id_drill():
+    """The id drill (2026-11-30): a SPOT scene every
+    id_scene_tics, the kinds by id_mix, the same for two
+    rollouts of one seed; scenes counted by kind with their USE and fire
+    presses; a teleport is no fall, turn or momentum flip."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
+                                id_scene_tics=10, id_door_tics=10))
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        return d, ev
+    e.engine.command = logged
+    try:
+        runs = []
+        for _ in range(2):
+            spots.clear()
+            e.reset(options={"seed": 5, "type": "id"})
+            use = ACTIONS.index("USE")
+            terms = collections.Counter()
+            for i in range(60):
+                _, _, _, _, info = e.step(use if i % 3 == 0 else ACTIONS.index("PRESS"))
+                terms.update(info["terms"].keys())
+            runs.append([(s["kind"], s.get("ok")) for s in spots])
+            sc = info["scenes"]
+            assert sum(v[0] for v in sc.values()) == sum(1 for s in spots if s.get("ok")), (sc, spots)
+            assert all(v[1] <= v[0] for v in sc.values())
+            assert len(spots) >= 6 and any(s.get("ok") for s in spots)
+            assert not {"fall", "turn_waste", "momentum_flip"} & set(terms), terms
+        assert runs[0] == runs[1], "one seed, one scene sequence"
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_id_door_waypoint():
+    """The id drill's door scenes (2026-11-30): a waypoint id_door_past units past
+    the door's line, straight on from the spot, drawn with the next action; USE
+    and walking through reaches it (touch) and pays waypoint and the approach;
+    the next scene clears an unreached one."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    cfg = EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
+                    id_mix="door=1", id_door_tics=140)
+    e = DiabloDoomEnv(cfg)
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot" and x.get("ok"))
+        return d, ev
+    e.engine.command = logged
+    try:
+        e.reset(options={"seed": 3, "type": "id"})
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))     # the scene's teleport
+        assert spots, "a door spot"
+        sp = spots[-1]
+        _, _, _, _, info = e.step(ACTIONS.index("USE"))       # the waypoint goes out with it
+        wp = info["state"].get("waypoint")
+        assert wp is not None
+        dx, dy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
+        past = np.hypot(wp[0] - sp["tx"], wp[1] - sp["ty"])
+        assert past == pytest.approx(cfg.id_door_past, abs=2)
+        assert (wp[0] - sp["tx"]) * dx + (wp[1] - sp["ty"]) * dy > 0, "past the door, not before it"
+        terms = collections.Counter()
+        for _ in range(40):                                   # the door opens
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        for _ in range(cfg.id_door_tics - 45):                # walk to the waypoint, steering
+            st = info["state"]
+            rel = (np.degrees(np.arctan2(wp[1] - st["y"], wp[0] - st["x"])) - st["angle"] + 540) % 360 - 180
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS WL" if rel > 8 else "PRESS WR" if rel < -8 else "PRESS W"))
+            terms.update(info["terms"])
+            if "waypoint" in info["terms"]:
+                break
+        assert terms["waypoint"] > 0 and terms["waypoint_look_approach"] > 0, terms
+        # A scene left unreached: the next one clears its waypoint.
+        n = len(spots)
+        for _ in range(cfg.id_door_tics + 5):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            if len(spots) > n:
+                break
+        assert len(spots) > n and info["state"].get("waypoint") is None
+    finally:
+        e.close()
 
 
 def test_waypoints():

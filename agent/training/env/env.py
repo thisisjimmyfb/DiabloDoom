@@ -110,8 +110,17 @@ KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE")
 # DRILLS = ("combat", "aim", "proj", "melee", "waypoint", "door")
 # TYPES = ("aim", "proj", "melee", "waypoint", "door", "maze", "mixed")   (before the door drill's removal, 2026-11-29)
 # DRILLS = ("aim", "proj", "melee", "waypoint", "door")
-TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")
-DRILLS = ("aim", "proj", "melee", "waypoint")
+#   id:       the id drill (2026-11-30): map monsters hidden, no waypoints or
+#             items, every sector visited; a 1 s scene after another, the player
+#             teleported in front of one map object (the engine's SPOT): a standing
+#             decoration (not to be shot; id_monster of them with the aim
+#             drill's monster too), a closed door (to be opened), an opening one (to
+#             be left), a switch (to be pressed), a plain wall (not to be used). The
+#             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss)
+# TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")   (before the id drill, 2026-11-30)
+# DRILLS = ("aim", "proj", "melee", "waypoint")
+TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")
+DRILLS = ("aim", "proj", "melee", "waypoint", "id")
 
 
 def replay_dir_name(iwad: str | None, warp: str) -> str:
@@ -623,6 +632,28 @@ class EnvConfig:
     # aim_drill_damage: int = 10
     aim_drill_damage: int = 100       # full (2026-11-28): the game's own damage; aim_drill_hp makes it last instead (10 % before)
     aim_drill_hp: int = 10            # the drill monsters' HP multiplier (2026-11-28, the engine's DRILL ON ... HP <mult>)
+    # The id drill's (2026-11-30): a scene every id_scene_tics, its
+    # kind drawn by the id_mix weights (the engine's SPOT kinds), a decoration
+    # scene with the aim drill's monster too id_monster of the time (the aim
+    # drill pays shooting monsters already); spots min..max units out (decorations
+    # from their edge, lines from the line), facing the object +- id_jitter.
+    id_scene_tics: int = 35
+    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"
+    id_monster: float = 0.1
+    # id_decor_dist: tuple = (64, 256)
+    # id_line_dist: tuple = (32, 96)
+    # Within USE reach (later 2026-11-30): 32-96 out, a USE at an opening door mostly
+    # fell short (-1, use_miss) instead of shutting it (-10), and USE spread to every
+    # scene (77% of opening-door scenes, 79% of wall scenes). Right in front now.
+    id_decor_dist: tuple = (0, 24)    # from the decoration's edge
+    id_line_dist: tuple = (20, 44)    # from the line; the engine keeps the side offset within 24
+    id_jitter: int = 10
+    # Door scenes (door, dooropen; 2026-11-30): a waypoint id_door_past units past
+    # the door's line, straight on from the spot (touch only), so going through pays
+    # the waypoint terms; id_door_tics long, time to open the door and walk through
+    # (a door opens at 2 units a tic: about 30 tics before the player fits).
+    id_door_past: float = 64.0
+    id_door_tics: int = 105
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
@@ -677,6 +708,9 @@ class DiabloDoomEnv(gym.Env):
         self._press_foe = 0               # foe_dist before the last step: a shot event's press (aim_off_proj_fired)
         self._deaths, self._gun_line = 0, None
         self._type, self._drill = None, False
+        self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False   # the id drill
+        self._scene_wp = None             # a door scene's waypoint, sent with the next action
+        self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, 0
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._wp_count, self._wp_gap = self.cfg.waypoint_count, self.cfg.waypoint_gap
@@ -816,8 +850,11 @@ class DiabloDoomEnv(gym.Env):
             # A drill never gets fists (RANGED, 2026-11-20): no melee there.
             self._gun_line = (f"GIVEGUN {int(rng_seed) * 7 + 3}" + (" KIT" if self.cfg.gun_kit else "")
                               # + (" RANGED" if self._drill else "") + (" HITSCAN" if self._type == "aim" else "")
-                              + (" RANGED" if self._drill and self._type != "melee" else "")
-                              + (" MELEE" if self._type == "melee" else "") + (" HITSCAN" if self._type == "aim" else "")
+                              # + (" RANGED" if self._drill and self._type != "melee" else "")
+                              # + (" MELEE" if self._type == "melee" else "") + (" HITSCAN" if self._type == "aim" else "")
+                              + (" RANGED" if (self._drill and self._type != "melee") or self._type == "id" else "")
+                              + (" MELEE" if self._type == "melee" else "")
+                              + (" HITSCAN" if self._type in ("aim", "id") else "")
                               + (" PROJ" if self._type == "proj" else ""))
             d, _ = self.engine.command(self._gun_line)
         else:
@@ -841,6 +878,16 @@ class DiabloDoomEnv(gym.Env):
                     d, _ = self.engine.command(f"VISIT {off} {'f' * len(vis[off:off + 200])}")
         elif self._type == "waypoint":
             d, _ = self.engine.command(f"ITEMS {self.cfg.drill_item_tics} {self.cfg.drill_item_unique}")
+        elif self._type == "id":
+            # No items; every sector visited, so a teleport never pays a room.
+            d, _ = self.engine.command("ITEMS 0")
+            vis = self.visited()
+            if vis:
+                for off in range(0, len(vis), 200):
+                    d, _ = self.engine.command(f"VISIT {off} {'f' * len(vis[off:off + 200])}")
+        self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False
+        self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, int(rng_seed)
+        self._scene_wp = None
         self._combat_stats = [0, 0, 0, 0.0]   # shots, hits, kills, damage dealt (HP)
         self._dmg_share = 0.0                  # monster HP shares removed (paid at the end)
         self._view_share = 0.0                 # the same, times the monsters in view at each hit
@@ -953,9 +1000,27 @@ class DiabloDoomEnv(gym.Env):
             if self._wp_clear:            # reached within waypoint_reach last step: off the screen
                 line = f"WAYPOINT;{line}"
                 self._wp_clear = False
+            if self._scene_wp is not None:   # a door scene's waypoint (id_door_past)
+                line = f"WAYPOINT {self._scene_wp[0]} {self._scene_wp[1]};{line}"
+                self._wp, self._wp_tic, self._wp_door, self._wp_touch = self._scene_wp, self._tics, True, False
+                self._wp_stats[0] += 1
+                self._scene_wp = None
+            sc = self._scene_due()
+            if sc:
+                line = f"{sc};{line}"     # the teleport first, the action on the new spot
             d, events = self.engine.command(line)
             tics = max(d.get("tics", 0), 0)
             sent = True
+            spot = next((e for e in events if e.get("event") == "spot" and e.get("ok")), None) if sc else None
+            if sc and spot is None:
+                self._scene, self._scene_next, self._jump = None, self._tics, False   # none of that kind: another next step
+            elif spot is not None and self._scene in ("door", "dooropen"):
+                self._scene_wp = self._past_door(spot)
+        # The id drill: this step's USE and fire presses, for its scene.
+        if self._scene is not None and sent:
+            self._scene_act[0] += a in USES
+            self._scene_act[1] += a in FIRES
+        jump, self._jump = self._jump, False      # a SPOT teleport this step
         # (the door drill's DOORSPOT event handling, until 2026-11-29)
         if self._wp_pending:            # WAYPOINT RANDOM: the point the engine picked, if any
             self._wp_pending = False
@@ -1070,11 +1135,17 @@ class DiabloDoomEnv(gym.Env):
 
         # Falls: charged on landing (RewardConfig.fall).
         # (a DOORSPOT teleport reset the fall, until 2026-11-29)
-        if sent and rc.fall:
+        # if sent and rc.fall:
+        #     add("fall", self._fall_step(prev, d, tics))
+        if jump:
+            self._fall_top, self._fall_peak = None, 0.0     # a SPOT teleport is no fall
+        elif sent and rc.fall:
             add("fall", self._fall_step(prev, d, tics))
 
         # Wasted rotation, from the facing (RewardConfig.turn_waste).
-        if sent and tics > 0 and rc.turn_waste:
+        if jump:
+            self._turn_hist.clear()                          # a SPOT teleport's facing is no turn
+        elif sent and tics > 0 and rc.turn_waste:
             add("turn_waste", self._turn_waste_step(prev, d))
 
         # Momentum flips: this step's velocity against the last fast one
@@ -1083,7 +1154,7 @@ class DiabloDoomEnv(gym.Env):
         if sent and tics > 0 and rc.momentum_flip and "x" in prev and "x" in d:
             vx, vy = (d["x"] - prev["x"]) / tics, (d["y"] - prev["y"]) / tics
             sp = float(np.hypot(vx, vy))
-            if sp * tics > 64:                     # a teleport, LOAD or respawn
+            if sp * tics > 64 or jump:             # a teleport, LOAD or respawn
                 self._flip_v = None
             elif sp >= rc.momentum_flip_speed:
                 u = self._flip_v
@@ -1122,7 +1193,7 @@ class DiabloDoomEnv(gym.Env):
         if rc.range and prev.get("foe_dist", -1) >= 0 and d.get("foe_dist", -1) >= 0:
             lo, hi = RANGE_BANDS.get(d.get("weapon"), (0, 10 ** 9))
             off = lambda x: max(0, lo - x) + max(0, x - hi)
-            if abs(d["foe_dist"] - prev["foe_dist"]) <= 64:   # a jump: another monster
+            if abs(d["foe_dist"] - prev["foe_dist"]) <= 64 and not jump:   # a jump: another monster
                 # add("range", rc.range * float(off(prev["foe_dist"]) - off(d["foe_dist"])))   (one rate for every weapon before 2026-11-27)
                 k = rc.range_melee if d.get("weapon") in MELEE_GUNS else rc.range
                 gain = float(off(prev["foe_dist"]) - off(d["foe_dist"]))
@@ -1313,6 +1384,7 @@ class DiabloDoomEnv(gym.Env):
         info["drill"] = self._drill
         info["waypoints"] = list(self._wp_stats)   # [set, reached]
         info["door_waypoints"] = list(self._door_wp)   # of them past a door (WAYPOINT DOOR): [set, reached]
+        info["scenes"] = self._scene_summary()    # the id drill: kind -> [scenes, with a USE, with a fire press]
         info["terms"] = terms             # the reward by term
         info["reward_now"] = sum(v for t, v in terms.items() if t in rc.immediate)
         info["reward_back"] = back        # [steps back, term, value]: one-off, for an earlier step (rollout.py)
@@ -1403,6 +1475,65 @@ class DiabloDoomEnv(gym.Env):
         if f == 0:
             return 1.0
         return max(0.0, float((dx * fx + dy * fy) / (n * f)))
+
+    def _scene_close(self) -> None:
+        """The id drill: the scene ending into its kind's stats."""
+        if self._scene is not None:
+            st = self._scene_stats.setdefault(self._scene, [0, 0, 0])
+            st[0] += 1
+            st[1] += self._scene_act[0] > 0
+            st[2] += self._scene_act[1] > 0
+        self._scene, self._scene_act = None, [0, 0]
+
+    def _scene_summary(self) -> dict:
+        """The scenes so far, the current one counted: kind -> [scenes, with a
+        USE, with a fire press]."""
+        out = {k: list(v) for k, v in self._scene_stats.items()}
+        if self._scene is not None:
+            st = out.setdefault(self._scene, [0, 0, 0])
+            st[0] += 1
+            st[1] += self._scene_act[0] > 0
+            st[2] += self._scene_act[1] > 0
+        return out
+
+    def _scene_due(self) -> str | None:
+        """The id drill's next scene, when due: the SPOT teleport (the
+        drill monster of the last one removed first, DRILL OFF), with the aim
+        drill's monster for id_monster of the decoration scenes. The kind
+        and seed from the rollout's seed and the scene's index, so a group's
+        rollouts get the same scenes."""
+        cfg = self.cfg
+        if self._type != "id" or self._tics < self._scene_next:
+            return None
+        self._scene_close()
+        rng = np.random.default_rng([self._rseed, self._scene_i])
+        self._scene_i += 1
+        mix = [(k, float(w)) for k, _, w in (p.partition("=") for p in cfg.id_mix.split(",") if p.strip())]
+        kinds, weights = [k.strip() for k, _ in mix], np.array([w for _, w in mix])
+        kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]
+        lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_line_dist
+        cmd = f"DRILL OFF;SPOT {kind.upper()} {int(rng.integers(0, 2 ** 31))} {lo} {hi} {cfg.id_jitter}"
+        monster = kind == "decor" and rng.random() < cfg.id_monster
+        if monster:
+            cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp}"
+        if self._wp is not None or self._scene_wp is not None:   # the last door scene's waypoint goes
+            cmd = "WAYPOINT;" + cmd
+            self._wp, self._wp_tic, self._wp_door, self._scene_wp = None, self._tics, False, None
+        self._scene = "monster" if monster else kind
+        # self._scene_next = self._tics + cfg.id_scene_tics   (one length for every kind, before 2026-11-30)
+        self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen") else cfg.id_scene_tics)
+        self._jump = True
+        return cmd
+
+    def _past_door(self, spot: dict) -> tuple[int, int] | None:
+        """A door scene's waypoint: id_door_past units past the door's line (the
+        spot event's tx, ty), straight on from where the player stands."""
+        dx, dy = spot["tx"] - spot["x"], spot["ty"] - spot["y"]
+        n = float(np.hypot(dx, dy))
+        if n < 1:
+            return None
+        k = self.cfg.id_door_past / n
+        return int(round(spot["tx"] + dx * k)), int(round(spot["ty"] + dy * k))
 
     def _waypoint_due(self, d: dict) -> str | None:
         """The WAYPOINT command to send with this step's action, or None

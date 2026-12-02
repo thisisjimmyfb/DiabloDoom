@@ -235,6 +235,20 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     2026-11-29 engine routes along the walking path to the next room, doors
     included, as eval's (in view before, which never led through a closed door)
     -- and frequent practice items, half uniques.
+  - `id`, the id drill (2026-11-30): every map, monsters
+    hidden, no waypoints or items, every sector visited; a 1-second scene after
+    another (`id_scene_tics`), the player teleported in front of one
+    map object (the engine's `SPOT`) by `id_mix`: a standing decoration
+    (not to be shot; 10% with the aim drill's monster too), a closed door (to
+    be opened), an opening one (to be left), a switch (to be pressed), a plain
+    wall (not to be used). No reward of its own: `aim_off`, `mechanism`,
+    `mechanism_shut` and `use_miss` already price each. Door scenes (closed and
+    opening; 2026-11-30, the policy backed away from doors) last 3 s
+    (`id_door_tics` 105) and put a waypoint 64 units past the door's line,
+    straight on from the spot (`id_door_past`, touch only), so going through
+    pays `waypoint` and the approach terms. A group's rollouts get
+    the same scenes; the log's `scenes` counts them by kind [scenes, with a USE,
+    with a fire press].
   - `maze` (rotating maps, monsters hidden, no waypoints) and `mixed`
     (rotating maps, monsters and waypoints).
   - Removed: `combat` (2026-11-24) and `door` (2026-11-29: the policy opened

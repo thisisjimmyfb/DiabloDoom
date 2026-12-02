@@ -308,7 +308,8 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     shotgun guy, imp or demon) 320-768 units ahead within 20° of the facing,
     in sight, targeting the player; the next one 0-5 s after a kill, and one
     with no line of sight to the player for 10 s is replaced at once; a LOAD
-    ends the drill. The env's aim, proj and melee drills build on it:
+    ends the drill; `DRILL OFF` also removes its live monsters (2026-11-30).
+    The env's aim, proj and melee drills build on it:
     - `DRILL ON AIM [pct]` (`RL_DrillAim`): the monster never attacks
       (`RL_NoAttack`: `A_Chase` skips its melee and missile checks; registered
       before its see state is set, so its first chase can't attack either),
@@ -332,6 +333,18 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     teleports the player in front of a random closed door it can open,
     facing it, the waypoint past it (`doorspot` event, `line` -1 none found).
     The env's door drill used it until 2026-11-29.
+  - `SPOT <kind> <seed> [min] [max] [jitter]` (2026-11-30, `RL_Spot`, the
+    id drill's): teleports the player min..max units in front of one
+    random map object of a kind, facing it +- jitter degrees, momentum zeroed,
+    on a standable spot off damaging floors with a straight walk to it (no step
+    up or drop over 24): `DECOR` a standing decoration (solid, not shootable,
+    not a monster, pickup or hidden: pillars, columns, lamps, trees; in sight;
+    distances from its edge), `DOOR` a closed door the player can open,
+    `DOOROPEN` a repeatable one (DR) set opening as a USE would, `SWITCH` a
+    usable switch (a special and a switch texture; no door or exit), `WALL` a
+    plain one-sided wall at least 64 long. A `spot` event: `kind`, `ok`,
+    `line` or `thing` (its type), the spot, the object (`tx`, `ty`), `dist`,
+    `n` candidates.
   - `ITEMS <period> [unique %]` (`RL_Items`): practice items for this rollout
     (mean tics between them, 0 none; uniques that share), placed on the way
     to the waypoint when it is on screen, else to a portal; a LOAD ends it.

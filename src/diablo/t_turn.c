@@ -2780,6 +2780,19 @@ static void cmd_dispatch_one(const char *cmd)
             RL_Emit("{\"event\":\"doorspot\",\"line\":-1}");
         }
     }
+    else if (rlenv && !strncmp(cmd, "SPOT ", 5))
+    {
+        // SPOT <kind> <seed> [min] [max] [jitter] (-rlenv, 2026-11-30): the
+        // id drill's teleport in front of one map object (RL_Spot).
+        char kind[16];
+        unsigned seed = 0;
+        int min = 48, max = 128, jitter = 10, k;
+        if (sscanf(cmd + 5, "%15s %u %d %d %d", kind, &seed, &min, &max, &jitter) >= 2
+            && (k = RL_SpotKind(kind)) >= 0)
+            RL_Spot(k, seed, min, max, jitter < 0 ? 0 : jitter > 90 ? 90 : jitter);
+        else
+            RL_Emit("{\"event\":\"spot\",\"kind\":\"?\",\"ok\":0,\"n\":0}");
+    }
     else if (rldrive && !strncmp(cmd, "GIVEGUN ", 8))
     {
         // GIVEGUN <seed> [KIT] (-rlenv, and -rldrive for eval.py --iwad;

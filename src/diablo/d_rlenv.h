@@ -71,6 +71,11 @@ boolean RL_ViewPoint(unsigned seed, int min_dist, int max_dist, int *x, int *y);
 // DOORSPOT (2026-11-24, the door drill): the player teleported in front of
 // a random closed door it can open, facing it, the waypoint behind it.
 boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter);
+// SPOT <kind> <seed> [min] [max] [jitter] (2026-11-30, the id drill):
+// the player teleported in front of a decoration, door, opening door, switch
+// or plain wall (RL_SpotKind: decor, door, dooropen, switch, wall); a spot event.
+boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter);
+int RL_SpotKind(const char *name);
 
 // WAYPOINT DOOR (2026-11-24): the waypoint past a closed door in view the
 // player can walk to and open, no teleport; *line the door line.
