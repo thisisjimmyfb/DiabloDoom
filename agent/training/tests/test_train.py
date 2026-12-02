@@ -245,3 +245,24 @@ def test_health_stop(tmp_path):
     (row,) = metrics(bad_dir, "train")
     assert "exploding gradient" in row["stopped"] and row["grad_norm_max"] > 1e-9
     assert "[eval delta]" not in bad.stdout, "no end-of-run eval"
+
+
+def test_auto_mix(tmp_path):
+    """--mix auto=N (2026-12-01): every update logs the drill groups it played
+    (every drill keeps its --mix groups, the auto one goes to one of them) and
+    the drills' health; the checkpoint holds the mix state and a resumed run
+    carries on from it."""
+    run_dir = tmp_path / "run"
+    args = ["--groups", "3", "--mix", "aim=1,melee=1,auto=1", "--auto-mix-every", "1",
+            "--eval-maps", "", "--capture-envs", "0", "--drill-tics", "70"]
+    train(run_dir, *args, "--iterations", "2")
+    rows = metrics(run_dir, "train")
+    assert len(rows) == 2
+    for m in rows:
+        assert sum(m["mix"].values()) == 3 and min(m["mix"].values()) >= 1, m["mix"]
+        assert set(m["mix_health"]) == {"aim", "melee"}
+    state = torch.load(run_dir / "doom-runner.pt", map_location="cpu", weights_only=False)["automix"]
+    assert state["seen"] == 2
+    train(run_dir, *args, "--iterations", "3")
+    state = torch.load(run_dir / "doom-runner.pt", map_location="cpu", weights_only=False)["automix"]
+    assert state["seen"] == 3, "the resumed run carried the mix state on"

@@ -49,7 +49,8 @@ from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, ca
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
                    iwad_label, run_env, resolve_iwads, rng_state,
-                   save_checkpoint, CKPT_NAME)
+                   save_checkpoint, load_latest_checkpoint, CKPT_NAME)
+from automix import AutoMix, reassign
 from hub import HubUploader, add_hub_args, hub_pull
 from env import cleanup_stale  # noqa: E402  (model.py put env on sys.path)
 from env.vector import GroupVecEnv  # noqa: E402
@@ -82,9 +83,18 @@ def parse_args():
                         "train.sh --capture sets 1)")
     p.add_argument("--capture-eval", action="store_true",
                    help="also record the eval envs (<run-dir>/replays/eval<i>/)")
+    p.add_argument("--auto-mix-every", type=int, default=10,
+                   help="updates between --mix auto=N decisions (the groups follow by credit every update)")
+    p.add_argument("--auto-mix-window", type=int, default=20,
+                   help="updates --mix auto=N averages each key metric over")
+    p.add_argument("--auto-mix-deadzone", type=float, default=0.25,
+                   help="--mix auto=N: a drill under its best by less than this share isn't in need (window noise)")
+    p.add_argument("--auto-mix-cap", type=int, default=2,
+                   help="--mix auto=N: the most auto groups one drill can take")
     return p.parse_args()
 
 
+DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id")   # the drill groups' order after maze and mixed
 DEFAULT_GROUPS = 8      # --groups' default (2026-11-26; 16 earlier that day; the --mix sum before)
 
 
@@ -162,7 +172,16 @@ def main():
     # drill_types = [t for t in ("combat", "aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the combat drill removed 2026-11-24)
     # drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the door drill removed 2026-11-29)
     # drill_types = [t for t in ("aim", "proj", "melee", "waypoint") for _ in range(mix[t])]   (before the id drill, 2026-11-30)
-    drill_types = [t for t in ("aim", "proj", "melee", "waypoint", "id") for _ in range(mix[t])]
+    drill_types = [t for t in DRILL_ORDER for _ in range(mix[t])]
+    # --mix auto=N (automix.py, 2026-12-01): N more drill groups whose types
+    # change update by update; the maze and mixed groups stay as --mix has them.
+    automix = None
+    if mix["auto"]:
+        if not drill_types:
+            raise SystemExit(f"--mix {args.mix}: auto groups need a drill (aim, proj, melee, waypoint, id) to go to")
+        automix = AutoMix({t: mix[t] for t in DRILL_ORDER if mix[t]}, mix["auto"], window=args.auto_mix_window,
+                          every=args.auto_mix_every, deadzone=args.auto_mix_deadzone, cap=args.auto_mix_cap)
+        drill_types = [t for t, n in automix.start().items() for _ in range(n)]
     group_types = rot_types + drill_types
     # dpairs = drill_pairs(iwads)            # the drill maps (model.DRILL_MAPS; the combat drill's, removed 2026-11-24)
     # The aim drill (2026-11-22): every training map (--maps; 'all' for every
@@ -230,6 +249,11 @@ def main():
               f"nothing to do: pass a higher --iterations, or leave it out to train --more ({args.more}) more")
 
     group_pairs = rotation.at(start_it)     # a resumed run picks up its rotation
+    if automix is not None:                 # a resumed run picks up its mix state too
+        ck = load_latest_checkpoint(run_dir, quiet=True)
+        if ck is not None and ck.get("automix"):
+            automix.load_state_dict(ck["automix"])
+        del ck
     hub = HubUploader(args.hub_repo, run_dir) if args.hub_repo and args.hub_upload else None
     if args.hub_repo and not args.hub_upload:
         print(f"[hub] --no-hub-upload: not pushing to {args.hub_repo}")
@@ -254,6 +278,8 @@ def main():
         # return [dpairs[(d + r) % len(dpairs)] for d in range(D)] if D else []   (before the aim drill's maps)
         return [pairs_of[t][(d + r) % len(pairs_of[t])] for d, t in enumerate(drill_types)]
     drill_now = drill_at(start_it)
+    drill_r = start_it // args.rotate_every if args.rotate_every else 0   # drill_at's rotation step
+    pair_sets = {t: set(v) for t, v in pairs_of.items()}
     env_pairs = [group_pairs[i // G] for i in range(n_reg)] + [drill_now[i // G] for i in range(n_envs - n_reg)]
     replays = run_dir / "replays"
     captures = capture_dirs(env_pairs, args.capture_envs, replays)
@@ -306,13 +332,24 @@ def main():
 
     def play(it: int) -> tuple[list[dict], float]:
         """The batch for update `it`."""
-        nonlocal group_pairs, env_pairs, env_labels, drill_now, miss_now
+        nonlocal group_pairs, env_pairs, env_labels, drill_now, miss_now, drill_types, group_types, drill_r
         t = time.time()
+        alloc = None
+        if automix is not None:             # --mix auto=N: this batch's drill groups by type
+            alloc = automix.allocate()
+            new_types = reassign(drill_types, alloc, DRILL_ORDER)   # as few groups as possible change type
+            if new_types != drill_types:
+                drill_types, group_types = new_types, rot_types + new_types
         k = miss_scale(it, getattr(args, "miss_ramp", 0), getattr(args, "miss_start", 1.0))
         if k != miss_now:                   # the miss ramp (--miss-ramp): every env, from this batch
             vec.call(list(range(n_envs)), "set_miss_scale", (k,))
             miss_now = k
-        new_drill = drill_at(it)
+        r = it // args.rotate_every if args.rotate_every else 0
+        if r != drill_r:                    # the rotation: every drill group moves on
+            new_drill, drill_r = drill_at(it), r
+        else:                               # a group whose type changed keeps its map if the new type has it
+            new_drill = [drill_now[d] if drill_now[d] in pair_sets[t_] else pairs_of[t_][(d + r) % len(pairs_of[t_])]
+                         for d, t_ in enumerate(drill_types)]
         if new_drill != drill_now:          # the drill groups move on to the next drill maps
             for d, (w, m) in enumerate(new_drill):
                 idx = list(range(n_reg + d * G, n_reg + (d + 1) * G))
@@ -348,6 +385,8 @@ def main():
         recs[0]["frontier_saved"] = saved
         if rotation.every:
             recs[0]["groups"] = [env_label(w, m, iwads) for w, m in group_pairs]
+        if alloc is not None:
+            recs[0]["auto_mix"] = alloc
         changed = budget.update(recs[:n_reg], cleared={k for k, v in saved.items() if v is None})
         if changed:
             print(f"[train] rollout limit (tics): {changed}")
@@ -362,6 +401,7 @@ def main():
     grad_recent: list[float] = []   # healthy updates' grad_norm_max (the relative check)
     cos_hist: dict[str, list[float]] = {}   # reward-term pair -> gradient cosines (the conflict check)
     flagged: set[str] = set()               # pairs the redundancy warning named at the last check
+    mix_printed = dict(automix.shares) if automix is not None else None   # --mix auto=N's last printed shares
 
     def end_of_run_eval(last: dict, done_it: int) -> dict:
         """The eval after done_it updates (unless one just ran) and the
@@ -456,6 +496,18 @@ def main():
                           f"averaged over the last {args.redundant_window} checks (--redundant-cos "
                           f"{args.redundant_cos:g}); consider merging them")
                 flagged = set(red)
+            if automix is not None:
+                automix.observe(recs[n_reg:])
+                m["mix"] = recs[0].get("auto_mix")             # the groups this batch played
+                m["mix_health"] = {k: round(h, 3) for k, h in automix.health.items()}
+                if automix.seen % automix.every == 0 and automix.shares != mix_printed:
+                    mix_printed = dict(automix.shares)
+                    print("[train] auto mix: groups a batch " + ", ".join(
+                        f"{k} {automix.base[k] + v:.1f}" for k, v in automix.shares.items()) + " (health " + ", ".join(
+                        f"{k} {h:.2f}" for k, h in automix.health.items()) + ")")
+                warn = automix.warning()
+                if warn:
+                    print(f"[train] {warn}")
             if unhealthy:
                 m["stopped"] = unhealthy
             elif upd.get("grad_norm_max") is not None:
@@ -480,6 +532,7 @@ def main():
                 "iteration": it, "total_steps": total_steps, "total_tics": total_tics,
                 "rng": rng, "run_id": run_id, "ref": args.ref, "args": vars(args),
                 "obs_size": list(args.obs_size), "obs_depth": args.obs_depth,
+                "automix": automix.state_dict() if automix is not None else None,
             })
             saved_it = it
             if hub is not None and args.hub_every > 0 and (it + 1) % args.hub_every == 0:

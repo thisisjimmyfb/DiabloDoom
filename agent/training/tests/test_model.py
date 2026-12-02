@@ -444,10 +444,11 @@ def test_parse_mix():
     from model import parse_mix
     from env.env import TYPES
     # (the full dicts, before the id drill joined TYPES, 2026-11-30: every type, from TYPES)
-    assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == dict(dict.fromkeys(TYPES, 0), aim=2, waypoint=2, maze=2, mixed=2)
-    assert parse_mix("waypoint=8") == dict(dict.fromkeys(TYPES, 0), waypoint=8)
+    assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == dict(dict.fromkeys(TYPES + ("auto",), 0), aim=2, waypoint=2, maze=2, mixed=2)
+    assert parse_mix("waypoint=8") == dict(dict.fromkeys(TYPES + ("auto",), 0), waypoint=8)
     assert parse_mix("melee=4,aim=4")["aim"] == 4
     assert parse_mix("proj=8")["proj"] == 8
+    assert parse_mix("aim=1,proj=1,auto=3")["auto"] == 3
     for bad in ("aim=x", "drill=2", "aim=0", "combat=2"):     # combat: the drill removed 2026-11-24
         with pytest.raises(SystemExit):
             parse_mix(bad)

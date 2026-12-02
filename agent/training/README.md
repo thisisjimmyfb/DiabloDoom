@@ -274,6 +274,25 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   its `type`. Default `--mix aim=1,proj=1,melee=1,waypoint=1,mixed=4`
   (2026-11-29: no maze); `--mix waypoint=8` trains the waypoint drill alone.
   See SPEC.md §5.3.
+- **Automatic mix** (`--mix ...,auto=N`, 2026-12-01, `automix.py`): N more
+  drill groups whose type changes update by update; every drill keeps the
+  groups `--mix` gives it, so `--mix aim=1,proj=1,melee=1,waypoint=1,auto=3,mixed=1`
+  is 4 fixed drill groups, 3 moving between them and 1 mixed. Each drill has
+  a key metric, averaged over `--auto-mix-window` (20) updates: aim and melee
+  hits a rollout, proj each projectile gun's shots a rollout (the worst gun
+  counts), waypoint the share of waypoints reached, id the share of right
+  scene actions. Health is that against the drill's own best (which decays
+  0.5% an update; never counted below a floor -- 1 hit or shot a rollout,
+  10% reach -- so a value near zero reads as collapsed); a drill more than `--auto-mix-deadzone` (0.25) under its
+  best is in need, need squared. Every `--auto-mix-every` (10) updates the
+  auto groups are shared by need, a drill taking at most `--auto-mix-cap` (2)
+  of them, the rest evenly; each update every drill gains its share as credit
+  and the auto groups go to the most credit, so fractional shares are met over
+  updates. Only groups whose type changes move, keeping their map when the new
+  type has it. The metrics row logs `mix` (the groups played) and
+  `mix_health`; the checkpoint keeps the state for a resumed run. A warning
+  when more drills stay in need than there are auto groups: more data won't
+  fix drills that pull against each other.
 - **Advantage:** group-normalized return (`--advantage outcome`) or the
   process variant (`process`): per-step rewards in points, less the group's
   mean step reward, summed from each step on, except the one-off terms

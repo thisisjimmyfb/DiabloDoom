@@ -1,0 +1,222 @@
+"""Automatic drill mix (train.py --mix auto=N, 2026-12-01).
+
+`--mix ...,auto=N`: every drill keeps the groups --mix gives it; the N auto
+groups go, update by update, to the drills that have slipped furthest below
+their own best.
+
+- Health: each drill has key metrics, averaged over the last `window`
+  updates: aim and melee hits a rollout; proj each projectile gun's shots a
+  rollout (the worst gun counts, so one collapsing gun shows); waypoint the
+  share of waypoints reached; id the share of correct scene actions (USE at
+  doors and switches, no USE at opening doors, walls and decorations, no fire
+  at decorations). A key's best decays by `decay` an update, so one lucky
+  window doesn't set a bar that can never be met again. A best counts as at
+  least the key's `FLOOR` (2026-12-01), so a value near zero reads as
+  collapsed, not as noise against a best near zero. Health is
+  current / best, capped at 1; a key with fewer than `min_rollouts` rollouts in
+  the window isn't judged.
+- Need: 1 - health, zero inside the `deadzone` (window noise), then
+  squared, so a deep collapse outweighs mild dips.
+- Shares: every `every` updates, the auto groups are shared in proportion to
+  need, a drill taking at most `cap` of them; with no need, or what the caps
+  leave, evenly.
+- Credit: each update every drill gains its share as credit and the auto
+  groups go to the most credit, one each costing 1, so fractional shares are
+  met over updates instead of rounding a drill to nothing.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from env.env import GUN_NAMES
+
+PROJ_GUNS = ("rocket", "plasma", "bfg")
+# The least a key's best counts as: aim and melee hits a rollout, proj shots a
+# rollout (per gun), waypoint reach share; id's share needs none.
+FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}
+ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
+            ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))
+
+
+def drill_counts(recs: list[dict]) -> dict[str, dict[str, float]]:
+    """One update's counters per drill type from its rollout records."""
+    out: dict[str, dict[str, float]] = {}
+    for r in recs:
+        t = r.get("type")
+        if t is None:
+            continue
+        c = out.setdefault(t, {})
+        c["n"] = c.get("n", 0) + 1
+        combat = r.get("combat") or [0, 0, 0]
+        if t in ("aim", "melee"):
+            c["hits"] = c.get("hits", 0) + combat[2]
+        elif t == "proj":
+            g = GUN_NAMES.get(r.get("gun"))
+            if g in PROJ_GUNS:
+                c[f"{g}_n"] = c.get(f"{g}_n", 0) + 1
+                c[f"{g}_shots"] = c.get(f"{g}_shots", 0) + combat[1]
+        elif t == "waypoint":
+            wp = r.get("waypoints") or [0, 0]
+            c["set"] = c.get("set", 0) + wp[0]
+            c["reached"] = c.get("reached", 0) + wp[1]
+        elif t == "id":
+            for kind, v in (r.get("scenes") or {}).items():
+                c[f"{kind}_n"] = c.get(f"{kind}_n", 0) + v[0]
+                c[f"{kind}_use"] = c.get(f"{kind}_use", 0) + v[1]
+                c[f"{kind}_fire"] = c.get(f"{kind}_fire", 0) + v[2]
+    return out
+
+
+def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
+    """A drill's key metrics from its summed counters: key -> (value, rollouts)."""
+    n = c.get("n", 0)
+    if t in ("aim", "melee"):
+        return {"hits": (c.get("hits", 0) / n, n)} if n else {}
+    if t == "proj":
+        return {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}
+    if t == "waypoint":
+        return {"reach": (c.get("reached", 0) / c["set"], n)} if c.get("set") else {}
+    if t == "id":
+        parts = []
+        for kind, act, want in ID_RIGHT:
+            k = c.get(f"{kind}_n", 0)
+            if k:
+                share = c.get(f"{kind}_{act}", 0) / k
+                parts.append(share if want else 1.0 - share)
+        return {"right": (float(np.mean(parts)), n)} if parts else {}
+    return {}
+
+
+class AutoMix:
+    def __init__(self, base: dict[str, int], extras: int, window: int = 20, every: int = 10, decay: float = 0.995,
+                 deadzone: float = 0.25, cap: int = 2, min_rollouts: int = 30, warn_after: int = 50):
+        self.types = [t for t, k in base.items() if k > 0]
+        if not self.types:
+            raise ValueError("auto groups need a drill in --mix to go to")
+        self.base = {t: base[t] for t in self.types}
+        self.extras = extras
+        self.window, self.every, self.decay = window, every, decay
+        self.deadzone, self.cap, self.min_rollouts, self.warn_after = deadzone, cap, min_rollouts, warn_after
+        # a drill's most auto groups; never so few that the caps can't take them all
+        self.most = {t: min(extras, max(cap, -(-extras // len(self.types)))) for t in self.types}
+        self.hist: list[dict] = []
+        self.best: dict[str, float] = {}
+        self.credit = {t: 0.0 for t in self.types}
+        self.shares = {t: extras / len(self.types) for t in self.types}
+        self.health = {t: 1.0 for t in self.types}
+        self.seen = 0                     # updates observed
+        self.over = 0                     # consecutive decisions with more drills in need than auto groups
+        self._warn: str | None = None
+
+    def start(self) -> dict[str, int]:
+        """The groups per drill before the first update: the auto ones in turn."""
+        out = dict(self.base)
+        for i in range(self.extras):
+            out[self.types[i % len(self.types)]] += 1
+        return out
+
+    def observe(self, recs: list[dict]) -> None:
+        """Add an update's drill rollouts; health refreshed, shares every `every` updates."""
+        self.hist = (self.hist + [drill_counts(recs)])[-self.window:]
+        self.seen += 1
+        for k in self.best:
+            self.best[k] *= self.decay
+        for t in self.types:
+            summed: dict[str, float] = {}
+            for h in self.hist:
+                for name, v in h.get(t, {}).items():
+                    summed[name] = summed.get(name, 0) + v
+            hs = []
+            for key, (val, n) in key_values(t, summed).items():
+                if n < self.min_rollouts:
+                    continue
+                k = f"{t}:{key}"
+                self.best[k] = max(self.best.get(k, 0.0), val)
+                best = max(self.best[k], FLOOR.get(key, 0.0))
+                if best > 0:
+                    hs.append(min(1.0, val / best))
+            self.health[t] = min(hs) if hs else 1.0
+        if self.seen % self.every == 0:
+            self._decide()
+
+    def need(self, t: str) -> float:
+        n = 1.0 - self.health[t]
+        return n * n if n >= self.deadzone else 0.0
+
+    def _decide(self) -> None:
+        need = {t: self.need(t) for t in self.types}
+        tot = sum(need.values())
+        shares = {t: 0.0 for t in self.types}
+        left = float(self.extras)
+        if tot > 0:
+            for t in self.types:
+                shares[t] = min(float(self.most[t]), self.extras * need[t] / tot)
+            left -= sum(shares.values())
+        if left > 1e-9:                     # what need (or its caps) leaves: evenly
+            room = [t for t in self.types if shares[t] < self.most[t]]
+            for t in room:
+                shares[t] += min(self.most[t] - shares[t], left / len(room))
+        self.shares = shares
+        in_need = [t for t in self.types if need[t] > 0]
+        self.over = self.over + 1 if len(in_need) > self.extras else 0
+        span = self.over * self.every
+        if span >= self.warn_after and span % self.warn_after < self.every:
+            low = ", ".join(f"{t} {self.health[t]:.2f}" for t in in_need)
+            self._warn = (f"auto mix: {len(in_need)} drills in need for {span} updates, {self.extras} auto "
+                          f"groups ({low}); more data won't fix drills that pull against each other")
+
+    def warning(self) -> str | None:
+        """Once per warn_after updates while more drills have been in need than
+        there are auto groups: the drills likely pull against each other."""
+        w, self._warn = self._warn, None
+        return w
+
+    def allocate(self) -> dict[str, int]:
+        """This update's groups per drill: --mix's, the auto ones by credit."""
+        for t in self.types:
+            self.credit[t] += self.shares[t]
+        out = dict(self.base)
+        for _ in range(self.extras):
+            cand = [t for t in self.types if out[t] - self.base[t] < self.most[t]] or self.types
+            t = max(cand, key=lambda x: (self.credit[x], -self.types.index(x)))
+            out[t] += 1
+            self.credit[t] -= 1.0
+        return out
+
+    def state_dict(self) -> dict:
+        return {"hist": self.hist, "best": self.best, "credit": self.credit, "shares": self.shares,
+                "health": self.health, "seen": self.seen, "over": self.over, "base": self.base,
+                "extras": self.extras}
+
+    def load_state_dict(self, s: dict) -> None:
+        if (s.get("base"), s.get("extras")) != (self.base, self.extras):
+            print(f"[automix] the checkpoint's mix {s.get('base')} + auto={s.get('extras')} differs from --mix "
+                  f"{self.base} + auto={self.extras}: bests kept, credit and shares start again")
+            self.best = dict(s.get("best", {}))
+            return
+        self.hist, self.best = list(s["hist"]), dict(s["best"])
+        self.credit, self.shares = dict(s["credit"]), dict(s["shares"])
+        self.health, self.seen, self.over = dict(s["health"]), int(s["seen"]), int(s["over"])
+
+
+def reassign(slots: list[str], alloc: dict[str, int], order: tuple | list | None = None) -> list[str]:
+    """The drill groups' types for an allocation, moving as few groups as
+    possible: a group keeps its type unless that type now has too many, the
+    last of those freed; freed groups take the types short of groups, in
+    `order` (default: the allocation's)."""
+    order = list(order or alloc)
+    out: list[str | None] = list(slots)
+    have: dict[str, int] = {}
+    for d, t in enumerate(out):
+        have[t] = have.get(t, 0) + 1
+    for d in range(len(out) - 1, -1, -1):
+        t = out[d]
+        if have.get(t, 0) > alloc.get(t, 0):
+            have[t] -= 1
+            out[d] = None
+    short = [t for t in order for _ in range(alloc.get(t, 0) - have.get(t, 0))]
+    for d in range(len(out)):
+        if out[d] is None:
+            out[d] = short.pop(0)
+    return out  # type: ignore[return-value]
