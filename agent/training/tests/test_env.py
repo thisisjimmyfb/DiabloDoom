@@ -462,6 +462,37 @@ def test_fast_forward():
     assert run(-10, 0, 0, forward=False) == pytest.approx(1.0), "off: every fast tic pays"
 
 
+def test_fall_floor():
+    """With the engine's floor (2026-11-29): the floor under the player more
+    than a step (24) lower than a tic ago costs fall -- a 32-unit ledge too;
+    stairs (24 or less a tic, however many), a lift (8 a tic), going up, a
+    teleport and a multi-tic step never do. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=-1.0, wall_look=0)
+
+    def run(floors, xs=None, tics=None):
+        e = make_env(rewards=only, max_tics=100000)
+        xs = xs or [0] * len(floors)
+        tics = tics or [1] * len(floors)
+        states = iter([{"mode": "EXPLORE", "hp": 100, "tics": t, "x": x, "y": 0, "z": f, "floor": f}
+                       for x, f, t in zip(xs[1:], floors[1:], tics[1:])])
+        e.engine.command = lambda line: (next(states), [])
+        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+        e.state = {"mode": "EXPLORE", "hp": 100, "x": xs[0], "y": 0, "z": floors[0], "floor": floors[0]}
+        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+        e._best_sectors = e._start_sectors = 0
+        e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
+        e._stack.reset(e._frame())
+        return [round(e.step(ACTIONS.index("PRESS W"))[1], 6) for _ in floors[1:]]
+
+    assert run([64, 32, 32]) == [-1.0, 0.0], "a 32-unit ledge"
+    assert run([128, 104, 80, 56, 32, 8]) == [0.0] * 5, "stairs: 24 a step"
+    assert run([64, 56, 48, 40, 32, 24, 16, 8, 0]) == [0.0] * 8, "a lift"
+    assert run([0, 24, 128, 128]) == [0.0] * 3, "going up"
+    assert run([128, 0], xs=[0, 500]) == [0.0], "a teleport"
+    assert run([128, 0], tics=[1, 5]) == [0.0], "a multi-tic step"
+
+
 def test_fall():
     """A freefall of 64+ units (accelerating past 10 units a tic) costs fall,
     once, on landing, whatever its height; a lift lowering 4 or 8 a tic
@@ -920,7 +951,6 @@ def test_map_tics():
         e.close()
 
 
-
 def test_fast_path():
     """fast_path: the fast pay follows the way on (path_rel at the step's
     start), not the facing: running along it pays in full, running
@@ -990,8 +1020,6 @@ def test_frontier_waypoints():
     assert e._wp is None and e._wp_retry == 35
 
 
-
-
 @pytest.mark.game
 def test_corner_point():
     """The engine's WAYPOINT CORNER (2026-11-29): a cornerpoint event and a
@@ -1015,7 +1043,6 @@ def test_corner_point():
                 assert 0 < dist <= cap + 2 * 32 * 1.5, (warp, cap, dist)
         finally:
             e.close()
-
 
 
 def test_corner_waypoints():
@@ -1060,9 +1087,36 @@ def test_corner_waypoints():
     assert sent[5].startswith("WAYPOINTS ROUTE") and not sent[6].startswith("WAYPOINTS"), "none built: a second's wait"
 
 
+def test_drill_route():
+    """The waypoint drill's waypoints are a route too (drill_waypoint_place
+    "route", 2026-11-29): WAYPOINTS ROUTE, and the point it draws counts as set;
+    "view" keeps WAYPOINT VIEW. Engine faked."""
+    for place, want in (("route", "WAYPOINTS ROUTE"), ("view", "WAYPOINT VIEW")):
+        e = make_env(max_tics=100000, waypoints=True, drill_waypoint_place=place)
+        sent = []
+
+        def command(line):
+            sent.append(line)
+            st = {"waypoint": [100, 0], "route": [0, 3]} if line.startswith("WAYPOINTS ROUTE") else {}
+            return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), []
+        e.engine.command = command
+        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+        e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [200, 0]}
+        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+        e._best_sectors = e._start_sectors = 0
+        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+        e._type, e._wp_on, e._wp_count, e._wp_gap = "waypoint", True, 0, 0
+        e._stack.reset(e._frame())
+        info = e.step(ACTIONS.index("PRESS"))[4]
+        assert sent[0].startswith(want), (place, sent[0])
+        if place == "route":
+            assert info["waypoints"][0] == 1 and e._wp == (100, 0)
+
+
 @pytest.mark.game
 def test_route_off_course():
-    """The engine's routes (2026-11-29): only the current point drawn; when it
+    """The engine's routes (2026-11-29): the current point drawn (and the next,
+    2026-11-30, waypoint_next); when it
     is unreachable by walking (here outside the map) the nearest reachable
     point takes over within a second ("switch"); none reachable, the route is
     dropped ("lost"); WAYPOINTS ROUTE builds one on the walking path."""
@@ -1094,6 +1148,181 @@ def test_route_off_course():
         assert [v["why"] for v in ev if v.get("event") == "route"] == ["set"] and d["route"][1] >= 1
     finally:
         e.close()
+
+
+@pytest.mark.game
+def test_id_drill():
+    """The id drill (2026-11-30): a SPOT scene every
+    id_scene_tics, the kinds by id_mix, the same for two
+    rollouts of one seed; scenes counted by kind with their USE and fire
+    presses; a teleport is no fall, turn or momentum flip."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
+                                id_scene_tics=10, id_door_tics=10))
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        return d, ev
+    e.engine.command = logged
+    try:
+        runs = []
+        for _ in range(2):
+            spots.clear()
+            e.reset(options={"seed": 5, "type": "id"})
+            use = ACTIONS.index("USE")
+            terms = collections.Counter()
+            for i in range(60):
+                _, _, _, _, info = e.step(use if i % 3 == 0 else ACTIONS.index("PRESS"))
+                terms.update(info["terms"].keys())
+            runs.append([(s["kind"], s.get("ok")) for s in spots])
+            sc = info["scenes"]
+            assert sum(v[0] for v in sc.values()) == sum(1 for s in spots if s.get("ok")), (sc, spots)
+            assert all(v[1] <= v[0] for v in sc.values())
+            assert len(spots) >= 6 and any(s.get("ok") for s in spots)
+            assert not {"fall", "turn_waste", "momentum_flip"} & set(terms), terms
+        assert runs[0] == runs[1], "one seed, one scene sequence"
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_id_door_waypoint():
+    """The id drill's door scenes (2026-11-30): a waypoint id_door_past units past
+    the door's line, straight on from the spot, drawn with the next action; USE
+    and walking through reaches it (touch) and pays waypoint and the approach;
+    the next scene clears an unreached one."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    cfg = EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
+                    id_mix="door=1", id_door_tics=140)
+    e = DiabloDoomEnv(cfg)
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot" and x.get("ok"))
+        return d, ev
+    e.engine.command = logged
+    try:
+        e.reset(options={"seed": 3, "type": "id"})
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))     # the scene's teleport
+        assert spots, "a door spot"
+        sp = spots[-1]
+        _, _, _, _, info = e.step(ACTIONS.index("USE"))       # the waypoint goes out with it
+        wp = info["state"].get("waypoint")
+        assert wp is not None
+        dx, dy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
+        past = np.hypot(wp[0] - sp["tx"], wp[1] - sp["ty"])
+        assert past == pytest.approx(cfg.id_door_past, abs=2)
+        assert (wp[0] - sp["tx"]) * dx + (wp[1] - sp["ty"]) * dy > 0, "past the door, not before it"
+        terms = collections.Counter()
+        for _ in range(40):                                   # the door opens
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        for _ in range(cfg.id_door_tics - 45):                # walk to the waypoint, steering
+            st = info["state"]
+            rel = (np.degrees(np.arctan2(wp[1] - st["y"], wp[0] - st["x"])) - st["angle"] + 540) % 360 - 180
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS WL" if rel > 8 else "PRESS WR" if rel < -8 else "PRESS W"))
+            terms.update(info["terms"])
+            if "waypoint" in info["terms"]:
+                break
+        assert terms["waypoint"] > 0 and terms["waypoint_look_approach"] > 0, terms
+        # A scene left unreached: the next one clears its waypoint.
+        n = len(spots)
+        for _ in range(cfg.id_door_tics + 5):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            if len(spots) > n:
+                break
+        assert len(spots) > n and info["state"].get("waypoint") is None
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_route_retarget_skip():
+    """The nearest next point (2026-11-30): a built route whose room stops
+    being the nearest unvisited one is built again from where the player is
+    ("retarget": Ultimate Doom E1M1's start route points at a room just behind
+    the player, and walking on makes the rooms ahead nearer); a later point
+    nearer by walking than the current one takes over ("skip")."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = make_env(engine=EngineConfig(warp="1 1", iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
+    try:
+        e.reset(options={"seed": 1})
+        x, y = e.state["x"], e.state["y"]
+        d, ev = e.engine.command("WAYPOINTS ROUTE 384")
+        first = d["waypoint"]
+        whys = []
+        for _ in range(60):
+            d, ev = e.engine.command("PRESS W")
+            whys += [v["why"] for v in ev if v.get("event") == "route"]
+        assert "retarget" in whys and d.get("waypoint") != first, whys
+        # A set route: point 0 far off, point 1 near: point 1 takes over within a second.
+        e.engine.command(f"WAYPOINTS {x - 432} {y + 400} {d['x']} {d['y'] - 96}")
+        whys = []
+        for _ in range(40):
+            d, ev = e.engine.command("PRESS")
+            whys += [v["why"] for v in ev if v.get("event") == "route"]
+        assert "skip" in whys and d["route"][0] == 1, (whys, d.get("route"))
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_route_swing():
+    """Swing points (2026-11-30): a built route lists its points on "set"
+    ([x, y, swing]); wherever the next point is a swing point it lies within
+    the turn limit of the way the route came into the current one (the
+    player's facing for the first), so it is on screen where the last is
+    reached. Routes from wandered-to spots on Ultimate Doom E1M1-E1M4; some
+    turn sharply enough to get swing points."""
+    import math
+    import random
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    limit = 30 + 2          # RL_ROUTE_TURN, plus whole-unit rounding of the points
+    rng = random.Random(3)
+    swings = 0
+    for warp in ("1 1", "1 2", "1 3", "1 4"):
+        e = make_env(engine=EngineConfig(warp=warp, iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
+        try:
+            e.reset(options={"seed": 1})
+            for _ in range(6):
+                keys = rng.choice(["W", "WL", "WR", "L", "R"])
+                for _ in range(rng.randint(20, 100)):
+                    d, _ = e.engine.command("PRESS " + keys)
+                for _ in range(40):
+                    e.engine.command("PRESS")       # at rest: the route is built before the tic moves the player
+                d, ev = e.engine.command("WAYPOINTS ROUTE 384")
+                sets = [v for v in ev if v.get("event") == "route" and v.get("why") == "set"]
+                if not sets:
+                    continue
+                pts = sets[0]["points"]
+                assert len(pts) == sets[0]["n"] and d["waypoint"] == pts[0][:2]
+                px, py, h = d["x"], d["y"], math.radians(d["angle"])
+                for x, y, sw in pts:
+                    a = math.atan2(y - py, x - px)
+                    if sw:
+                        swings += 1
+                        turn = abs((a - h + math.pi) % (2 * math.pi) - math.pi)
+                        assert math.degrees(turn) <= limit, (warp, pts, (px, py), math.degrees(turn))
+                    h, px, py = a, x, y
+        finally:
+            e.close()
+    assert swings > 0
 
 
 def test_use_miss():
@@ -1227,143 +1456,6 @@ def test_mechanism_shut():
     assert [t.get("use_miss", 0.0) for t in got] == [0.0, 0.0, 0.0, -1.0]
 
 
-def test_waypoint_signed_approach():
-    """waypoint_look_approach (2026-11-24): closing pays closed * cos a, so
-    backing in costs and strafing in pays nothing; losing ground costs in
-    full whichever way the player faces. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
-                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0, waypoint=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
-                 waypoint_min=0.0, waypoint_place="path")
-    script = iter([
-        {"x": 10, "y": 0, "angle": 180},     # backing in: 100 -> 90, facing away
-        {"x": 0, "y": 0, "angle": 90},       # walking away, facing away: 90 -> 100 (the facing is the step's start)
-        {"x": 10, "y": 0, "angle": 90},      # strafing in: 100 -> 90, facing across
-    ])
-
-    def command(line):
-        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "path_ahead": [100, 0], "waypoint": [100, 0]},
-                    **next(script)), []
-    e.engine.command = command
-    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 180, "path_ahead": [100, 0]}
-    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-    e._best_sectors = e._start_sectors = 0
-    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._wp_on = True
-    e._stack.reset(e._frame())
-    k = RewardConfig().waypoint_look_approach
-    s = ACTIONS.index("PRESS S")
-    got = [e.step(s)[4]["terms"].get("waypoint_look_approach", 0.0) for _ in range(3)]
-    assert got == pytest.approx([-10 * k, -10 * k, 0.0], abs=1e-9)
-
-
-def test_drill_route():
-    """The waypoint drill's waypoints are a route too (drill_waypoint_place
-    "route", 2026-11-29): WAYPOINTS ROUTE, and the point it draws counts as set;
-    "view" keeps WAYPOINT VIEW. Engine faked."""
-    for place, want in (("route", "WAYPOINTS ROUTE"), ("view", "WAYPOINT VIEW")):
-        e = make_env(max_tics=100000, waypoints=True, drill_waypoint_place=place)
-        sent = []
-
-        def command(line):
-            sent.append(line)
-            st = {"waypoint": [100, 0], "route": [0, 3]} if line.startswith("WAYPOINTS ROUTE") else {}
-            return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), []
-        e.engine.command = command
-        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-        e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [200, 0]}
-        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-        e._best_sectors = e._start_sectors = 0
-        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-        e._type, e._wp_on, e._wp_count, e._wp_gap = "waypoint", True, 0, 0
-        e._stack.reset(e._frame())
-        info = e.step(ACTIONS.index("PRESS"))[4]
-        assert sent[0].startswith(want), (place, sent[0])
-        if place == "route":
-            assert info["waypoints"][0] == 1 and e._wp == (100, 0)
-
-
-@pytest.mark.game
-def test_route_retarget_skip():
-    """The nearest next point (2026-11-30): a built route whose room stops
-    being the nearest unvisited one is built again from where the player is
-    ("retarget": Ultimate Doom E1M1's start route points at a room just behind
-    the player, and walking on makes the rooms ahead nearer); a later point
-    nearer by walking than the current one takes over ("skip")."""
-    from pathlib import Path
-    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
-    e = make_env(engine=EngineConfig(warp="1 1", iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
-    try:
-        e.reset(options={"seed": 1})
-        x, y = e.state["x"], e.state["y"]
-        d, ev = e.engine.command("WAYPOINTS ROUTE 384")
-        first = d["waypoint"]
-        whys = []
-        for _ in range(60):
-            d, ev = e.engine.command("PRESS W")
-            whys += [v["why"] for v in ev if v.get("event") == "route"]
-        assert "retarget" in whys and d.get("waypoint") != first, whys
-        # A set route: point 0 far off, point 1 near: point 1 takes over within a second.
-        e.engine.command(f"WAYPOINTS {x - 432} {y + 400} {d['x']} {d['y'] - 96}")
-        whys = []
-        for _ in range(40):
-            d, ev = e.engine.command("PRESS")
-            whys += [v["why"] for v in ev if v.get("event") == "route"]
-        assert "skip" in whys and d["route"][0] == 1, (whys, d.get("route"))
-    finally:
-        e.close()
-
-
-@pytest.mark.game
-def test_route_swing():
-    """Swing points (2026-11-30): a built route lists its points on "set"
-    ([x, y, swing]); wherever the next point is a swing point it lies within
-    the turn limit of the way the route came into the current one (the
-    player's facing for the first), so it is on screen where the last is
-    reached. Routes from wandered-to spots on Ultimate Doom E1M1-E1M4; some
-    turn sharply enough to get swing points."""
-    import math
-    import random
-    from pathlib import Path
-    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
-    limit = 30 + 2          # RL_ROUTE_TURN, plus whole-unit rounding of the points
-    rng = random.Random(3)
-    swings = 0
-    for warp in ("1 1", "1 2", "1 3", "1 4"):
-        e = make_env(engine=EngineConfig(warp=warp, iwad=str(wad), extra_args=["--eval"]), max_tics=100000)
-        try:
-            e.reset(options={"seed": 1})
-            for _ in range(6):
-                keys = rng.choice(["W", "WL", "WR", "L", "R"])
-                for _ in range(rng.randint(20, 100)):
-                    d, _ = e.engine.command("PRESS " + keys)
-                for _ in range(40):
-                    e.engine.command("PRESS")       # at rest: the route is built before the tic moves the player
-                d, ev = e.engine.command("WAYPOINTS ROUTE 384")
-                sets = [v for v in ev if v.get("event") == "route" and v.get("why") == "set"]
-                if not sets:
-                    continue
-                pts = sets[0]["points"]
-                assert len(pts) == sets[0]["n"] and d["waypoint"] == pts[0][:2]
-                px, py, h = d["x"], d["y"], math.radians(d["angle"])
-                for x, y, sw in pts:
-                    a = math.atan2(y - py, x - px)
-                    if sw:
-                        swings += 1
-                        turn = abs((a - h + math.pi) % (2 * math.pi) - math.pi)
-                        assert math.degrees(turn) <= limit, (warp, pts, (px, py), math.degrees(turn))
-                    h, px, py = a, x, y
-        finally:
-            e.close()
-    assert swings > 0
-
-
 def test_waypoint_next_approach():
     """waypoint_next_approach (2026-11-30): the route's next waypoint (the
     state's waypoint_next) pays as the current one does, closed * cos a;
@@ -1404,100 +1496,77 @@ def test_waypoint_next_approach():
     assert got == pytest.approx(want, abs=1e-9)
 
 
-@pytest.mark.game
-def test_id_drill():
-    """The id drill (2026-11-30): a SPOT scene every
-    id_scene_tics, the kinds by id_mix, the same for two
-    rollouts of one seed; scenes counted by kind with their USE and fire
-    presses; a teleport is no fall, turn or momentum flip."""
-    from pathlib import Path
-    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
-    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
-                                id_scene_tics=10, id_door_tics=10))
-    spots = []
-    command = e.engine.command
+def test_waypoint_foe():
+    """waypoint_foe (2026-12-01): with a monster on screen (monstervis) at
+    either end of the step, ground closed toward the waypoint and reaching it
+    pay waypoint_foe times as much (a cost when negative); ground lost costs
+    as ever; with none on screen they pay as usual. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint_next_approach=0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
+                 waypoint_min=0.0, waypoint_place="path")
+    script = iter([
+        ({"x": 10, "monstervis": 1}, []),                        # closing with a foe in view: a cost
+        ({"x": 20}, []),                                         # foe at the step's start only: a cost too
+        ({"x": 30}, []),                                         # clear: pays
+        ({"x": 20, "monstervis": 1}, []),                        # losing ground with a foe: costs as ever
+        ({"x": 30, "monstervis": 1}, [{"event": "waypoint_reached"}]),   # reached with a foe: a cost
+    ])
+    last = {}
 
-    def logged(line):
-        d, ev = command(line)
-        spots.extend(x for x in ev if x.get("event") == "spot")
-        return d, ev
-    e.engine.command = logged
-    try:
-        runs = []
-        for _ in range(2):
-            spots.clear()
-            e.reset(options={"seed": 5, "type": "id"})
-            use = ACTIONS.index("USE")
-            terms = collections.Counter()
-            for i in range(60):
-                _, _, _, _, info = e.step(use if i % 3 == 0 else ACTIONS.index("PRESS"))
-                terms.update(info["terms"].keys())
-            runs.append([(s["kind"], s.get("ok")) for s in spots])
-            sc = info["scenes"]
-            assert sum(v[0] for v in sc.values()) == sum(1 for s in spots if s.get("ok")), (sc, spots)
-            assert all(v[1] <= v[0] for v in sc.values())
-            assert len(spots) >= 6 and any(s.get("ok") for s in spots)
-            assert not {"fall", "turn_waste", "momentum_flip"} & set(terms), terms
-        assert runs[0] == runs[1], "one seed, one scene sequence"
-    finally:
-        e.close()
+    def command(line):
+        ev = []
+        if "PRESS" in line:
+            st, ev = next(script)
+            last.clear()
+            last.update(st)
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "y": 0, "angle": 0, "path_ahead": [100, 0],
+                     "waypoint": [100, 0]}, **last), ev
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [100, 0], "waypoint": [100, 0]}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._wp_on, e._wp = True, (100, 0)
+    e._stack.reset(e._frame())
+    got = [e.step(ACTIONS.index("PRESS W"))[4]["terms"] for _ in range(5)]
+    k, f = only.waypoint_look_approach, only.waypoint_foe
+    assert [t.get("waypoint_look_approach", 0.0) for t in got] == pytest.approx([10 * k * f, 10 * k * f, 10 * k, -10 * k, 10 * k * f])
+    assert got[4]["waypoint"] == pytest.approx(only.waypoint * f)
 
 
-@pytest.mark.game
-def test_id_door_waypoint():
-    """The id drill's door scenes (2026-11-30): a waypoint id_door_past units past
-    the door's line, straight on from the spot, drawn with the next action; USE
-    and walking through reaches it (touch) and pays waypoint and the approach;
-    the next scene clears an unreached one."""
-    from pathlib import Path
-    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
-    cfg = EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
-                    id_mix="door=1", id_door_tics=140)
-    e = DiabloDoomEnv(cfg)
-    spots = []
-    command = e.engine.command
+def test_waypoint_signed_approach():
+    """waypoint_look_approach (2026-11-24): closing pays closed * cos a, so
+    backing in costs and strafing in pays nothing; losing ground costs in
+    full whichever way the player faces. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
+                 waypoint_min=0.0, waypoint_place="path")
+    script = iter([
+        {"x": 10, "y": 0, "angle": 180},     # backing in: 100 -> 90, facing away
+        {"x": 0, "y": 0, "angle": 90},       # walking away, facing away: 90 -> 100 (the facing is the step's start)
+        {"x": 10, "y": 0, "angle": 90},      # strafing in: 100 -> 90, facing across
+    ])
 
-    def logged(line):
-        d, ev = command(line)
-        spots.extend(x for x in ev if x.get("event") == "spot" and x.get("ok"))
-        return d, ev
-    e.engine.command = logged
-    try:
-        e.reset(options={"seed": 3, "type": "id"})
-        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))     # the scene's teleport
-        assert spots, "a door spot"
-        sp = spots[-1]
-        _, _, _, _, info = e.step(ACTIONS.index("USE"))       # the waypoint goes out with it
-        wp = info["state"].get("waypoint")
-        assert wp is not None
-        dx, dy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
-        past = np.hypot(wp[0] - sp["tx"], wp[1] - sp["ty"])
-        assert past == pytest.approx(cfg.id_door_past, abs=2)
-        assert (wp[0] - sp["tx"]) * dx + (wp[1] - sp["ty"]) * dy > 0, "past the door, not before it"
-        terms = collections.Counter()
-        for _ in range(40):                                   # the door opens
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
-        for _ in range(cfg.id_door_tics - 45):                # walk to the waypoint, steering
-            st = info["state"]
-            rel = (np.degrees(np.arctan2(wp[1] - st["y"], wp[0] - st["x"])) - st["angle"] + 540) % 360 - 180
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS WL" if rel > 8 else "PRESS WR" if rel < -8 else "PRESS W"))
-            terms.update(info["terms"])
-            if "waypoint" in info["terms"]:
-                break
-        assert terms["waypoint"] > 0 and terms["waypoint_look_approach"] > 0, terms
-        # A scene left unreached: the next one clears its waypoint.
-        n = len(spots)
-        for _ in range(cfg.id_door_tics + 5):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
-            if len(spots) > n:
-                break
-        assert len(spots) > n and info["state"].get("waypoint") is None
-    finally:
-        e.close()
+    def command(line):
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "path_ahead": [100, 0], "waypoint": [100, 0]},
+                    **next(script)), []
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 180, "path_ahead": [100, 0]}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._wp_on = True
+    e._stack.reset(e._frame())
+    k = RewardConfig().waypoint_look_approach
+    s = ACTIONS.index("PRESS S")
+    got = [e.step(s)[4]["terms"].get("waypoint_look_approach", 0.0) for _ in range(3)]
+    assert got == pytest.approx([-10 * k, -10 * k, 0.0], abs=1e-9)
 
 
 def test_waypoints():
@@ -1810,7 +1879,6 @@ def test_aim():
     # assert got == [0.0, 0.5, -0.25, 0.0, 0.0, 0.0, 0.0, -0.25], got   (no monster in sight paid nothing, before 2026-11-24)
     assert got == [0.0, 0.5, -0.25, 0.0, -0.25, 0.0, 0.0, -0.25, 0.0, -0.25, -0.25, 0.5], got
     assert "aim" in RewardConfig().immediate
-
 
 
 def test_aim_off_proj_fired():

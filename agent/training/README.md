@@ -63,8 +63,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     key colour the first time it is held; a new key also ends a training
     rollout, the key goal), `sector` (15 per new sector; a door's own small
     sector never pays, so a door crossing pays once, for the room behind it),
-    `mechanism` (10 per new switch or lift set going, once per rollout; doors
-    don't count). The portal goal (`--portal-goal`, default 1) ends a rollout
+    `mechanism` (10 for each USE that sets a door, lift or switch going, the
+    same one again too, since 2026-11-30; once per mechanism per rollout and
+    never doors before, `mechanism_once`). The portal goal (`--portal-goal`, default 1) ends a rollout
     once it enters a sector not yet visited. `--max-tics` is 525 (15 s), per
     map a starting budget: after a batch where no rollout on a map gets
     through a portal (or to the exit), that map's limit grows x`--tics-growth`
@@ -77,7 +78,8 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     per level load, doors passable when the player can open them, and the
     state line carries `path_dist` / `path_rel`. Staring at a wall closer than
     48 units costs `wall_look` (-0.05 a tic) unless a switch or door is in
-    reach. A quick drop of 64+ units costs `fall` (-10 on landing).
+    reach. A drop off a ledge -- the floor under the player more than a step (24)
+    lower in one tic, 2026-11-29; stairs and lifts never -- costs `fall` (-10).
   - *Waypoints* (`--waypoints`, on by default): the env stands in for the
     VLM, which sets the engine's `WAYPOINT` in production. The waypoint drill
     follows routes (`WAYPOINTS ROUTE`, as eval's below, 2026-11-29; in view,
@@ -96,7 +98,7 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     switches to the nearest point still reachable by walking distance when the
     player falls off course, skips ahead to a later point nearer by walking,
     builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
-    one follows, for every group. Reaching one pays `waypoint`, and each unit closed toward the next one drawn `waypoint_next_approach` (0.015, 2026-11-30); the log counts `waypoints` [set, reached] (the
+    one follows, for every group. Reaching one pays `waypoint` (5 since 2026-11-30; 15, then 7.5, earlier that day; with a monster on screen it and ground closed toward it cost instead, `waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.015), and toward the next one drawn `waypoint_next_approach` (0.015, 2026-11-30); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither).
   - *Movement.* Reversing momentum costs `momentum_flip` (-2, chained): a
@@ -108,7 +110,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     what the first per-key aim run used to hold its harmless monsters in the
     crosshair while backing off. `turn`, `turn_waste` and `fast` are off.
   - *USE.* A USE at nothing (no use event, no switch or closed door in reach)
-    costs `use_miss` (-1, one-off). The `door` reward (+10 each time a shut
+    costs `use_miss` (-4, one-off; -2 from 2026-11-30, -1 before). A USE that sends an opening or open door
+    closing (the engine's `use` event `shut`) costs `mechanism_shut` (-10, paid
+    into `mechanism`, 2026-11-29): the policy kept opening and closing doors. The `door` reward (+10 each time a shut
     door was opened, 2026-11-24) was removed 2026-11-29: the policy opened
     doors without it, and on the USE key it pulled against `use_miss` until
     the conflict check stopped the run.
@@ -123,16 +127,16 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     2026-11-24). Pickups: `loot` (5) per item or armor, `health` (0.75) per
     HP healed. `proj` (one-off, credited back to the step that pulled the
     trigger via `info["reward_back"]`): when a player projectile is gone (the
-    engine's `proj_end`), +6.25 per monster it damaged, -2.5 when none.
+    engine's `proj_end`), +10 per monster it damaged, -8 when none (+6.25 per monster before 2026-11-30; -10 when none earlier that day).
   - *Aim* (2026-11-28, `aim_per_pellet`): each hitscan or melee shot pays
-    +10 x the share of its pellets that hit and -10 / pellets for each
+    +10 x the share of its pellets that hit and -8 / pellets (-10 until 2026-11-30) for each
     missed pellet, scaled by how far beside the nearest monster that pellet
     passed (the engine's `shot` fields `pellets`, `hits`, `miss`; at least
     `aim_off_near` 0.5 of it, 0.2 until 2026-11-29, when spraying far
     monsters at ~33% hits still paid), and +-3 (`aim_center`) by the facing
     ray, credited to the press's step. Presses that fire nothing are free. A
     melee press with a monster ahead but out of reach is free
-    (`melee_ray_neutral`, 2026-11-27). A projectile gun pays `aim_off` (-10)
+    (`melee_ray_neutral`, 2026-11-27). A projectile gun pays `aim_off` (-8; -10 until 2026-11-30)
     for a shot with no monster in sight, only when it actually fires
     (`aim_off_proj_fired`, 2026-11-29). `track` (+5 a step, one-off) pays
     each step before a shot that lands that kept the crosshair on the same
@@ -248,7 +252,8 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     straight on from the spot (`id_door_past`, touch only), so going through
     pays `waypoint` and the approach terms. A group's rollouts get
     the same scenes; the log's `scenes` counts them by kind [scenes, with a USE,
-    with a fire press].
+    with a fire press], and `shuts` (every rollout) the steps whose USE shut a
+    door (paid into `mechanism`).
   - `maze` (rotating maps, monsters hidden, no waypoints) and `mixed`
     (rotating maps, monsters and waypoints).
   - Removed: `combat` (2026-11-24) and `door` (2026-11-29: the policy opened

@@ -169,11 +169,27 @@ class RewardConfig:
     exit: float = 100.0               # level complete triggered (ends the rollout): the top reward
     # death: float = -200.0
     death: float = -1000.0            # the player died (ends the rollout; a drill respawns): 10x the exit, 100x a blind press (2026-11-24: dying should be very expensive; -200 before, 2x the exit; -150 before 2026-11-20, when a death also forfeited the combat pay; -100 before 2026-11-18)
-    mechanism: float = 10.0           # USE that sets a new mechanism going (once per mechanism)
+    mechanism: float = 10.0           # USE that sets a mechanism going (once per mechanism per rollout until 2026-11-30)
+    # Every use pays (2026-11-30, the user's call): a USE step that sets any mechanism
+    # going -- a door too, opened again once it shut, a lift, a switch, a repeatable
+    # one again -- pays mechanism, once a step, unless it shut a door (mechanism_shut
+    # then, and nothing else). True: the old rule, once per mechanism per rollout and
+    # never doors. With doors left out and nothing paying a door (the door reward gone),
+    # useful USEs fell from ~2.5 to ~0.6 a waypoint-drill rollout while USE presses
+    # fell 60%: the policy learned to press USE less, not to press it at doors. Door
+    # farming (reopening one as it shuts, ~every 5 s) is the risk to watch.
+    mechanism_once: bool = False
+    # A USE that shuts a door (2026-11-29): one opening or open, sent closing (vanilla
+    # reverses it), from the use event's shut list -- paid into mechanism, once a step:
+    # with USE pressed freely the policy opened and closed doors over and over.
+    mechanism_shut: float = -10.0
     # A USE that hits nothing (2026-11-24, with the door drill): no use event and
     # no switch or closed door in reach (the engine's wall_use) at the step's
     # start; else USE every tic costs nothing. One-off.
-    use_miss: float = -1.0
+    # use_miss: float = -1.0
+    # use_miss: float = -3.0          # 2026-11-30: with every door and switch use paying mechanism (+10), USE at -1 a miss paid everywhere (USE per 100 steps up in every drill)
+    # use_miss: float = -2.0          # pulled back from -3 the same day (the user's call)
+    use_miss: float = -4.0            # 2026-12-01: USE still spreading at -2 (walls 0.55, decor 0.49, melee 16 misses a rollout)
     # Opening a door (2026-11-24): a USE that sets a fully shut door moving (the
     # engine's use event, its closed list) pays door, one-off, on the USE's own step,
     # each opening (a door that shut again pays again); mechanism no longer pays doors
@@ -204,18 +220,23 @@ class RewardConfig:
     # EnvConfig.waypoint_count not reached, so the new sector a waypoint
     # leads into never costs the waypoints after it.
     # waypoint: float = 15.0
-    waypoint: float = 30.0            # 15 before 2026-11-24 (the room reward, 15 a room, outpaid it in the waypoint drill)
+    # waypoint: float = 30.0          # 15 before 2026-11-24 (the room reward, 15 a room, outpaid it in the waypoint drill)
+    # waypoint: float = 15.0          # back to 15 (2026-11-30, the user's call): the navigation groups (from ~iteration 2300) taught running forward, which leaked into the proj drill (forward share 0.08 -> 0.43, rockets fired at close range, self-hits, then no rocket fire)
+    # waypoint: float = 7.5           # half (2026-11-30, the user's call), with the approach terms
+    waypoint: float = 5.0             # 2026-11-30, the user's call (7.5 earlier that day)
     # Arriving facing it (2026-11-24): waypoint times max(waypoint_facing_min,
     # cos a), a the angle from the facing to the waypoint at the arriving
     # step's start -- walked into facing it pays it all, backed into a
     # quarter (the drill-bred policy learned to back into them: 34% of its
     # actions ran backward, 2-8% forward). 1 turns it off.
     waypoint_facing_min: float = 0.25
-    waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
+    # waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
+    waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
     # The same toward the route's next waypoint (2026-11-30, the engine's
     # waypoint_next, the darker marker), so heading and looking so both are
     # ahead pays; judged only while the next one stays the same over the step.
     waypoint_next_approach: float = 0.015   # half of 0.03 from the start (2026-11-30, with the others)
+    waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost)
     # Every term is in points, the one-off terms (immediate, below) too (late
     # 2026-11-21: the learner keeps rewards in points, one scale per group;
     # earlier that day the one-off values were standard deviations of
@@ -339,6 +360,13 @@ class RewardConfig:
     # never costs; a teleport (a jump of more than 64 units sideways) is
     # no fall. 0 turns it off.
     fall: float = -10.0               # -3 before 2026-11-18
+    # Every fall that is not a stair (2026-11-29): with the engine's floor on the
+    # state line, the floor under the player dropping more than fall_step (a step,
+    # 24: more can't be climbed back) from one step to the next -- a stair lowers it
+    # 24 or less at a time, a lift 8 a tic at most. Before (and still with an
+    # engine without floor): a freefall past fall_speed a tic, fall_min in all, so
+    # the 25-63 unit drops that strand the player off the path cost nothing.
+    fall_step: float = 24.0
     fall_min: float = 64.0
     fall_speed: float = 10.0
     # Staring at a wall up close (2026-11-16): every tic the first line the
@@ -437,7 +465,8 @@ class RewardConfig:
     # False: every such press, fired or not, as before.
     aim_off_proj_fired: bool = True
     aim_center: float = 3.0
-    aim_off: float = -10.0            # -5.0 before (late 2026-11-22: aim_on climbed, aim_off didn't fall); -7.0, then -10.0, just before that; -3.0, -2.0, then -1.0, earlier 2026-11-22 (at -1 firing spammed, on and off target alike); -aim (-7.0) before
+    # aim_off: float = -10.0          (before 2026-11-30: a fresh policy firing at random was taught never to fire within 10 updates)
+    aim_off: float = -8.0             # 0.8x, 2026-11-30; -5.0 before (late 2026-11-22: aim_on climbed, aim_off didn't fall); -7.0, then -10.0, just before that; -3.0, -2.0, then -1.0, earlier 2026-11-22 (at -1 firing spammed, on and off target alike); -aim (-7.0) before
     # Tracking (2026-11-22): an on-target press (as aim pays) also pays track
     # to each step before it that kept the crosshair on that same monster
     # (the engine's aim_streak: a wall or another monster in the way, or a
@@ -452,8 +481,10 @@ class RewardConfig:
     # 5x), proj_miss when it damaged none. One-off, points, logged as "proj",
     # credited to the step that pulled the trigger (2026-11-22; chained, on
     # the step it ended, before).
-    proj_hit: float = 6.25            # 2.5 before (2026-11-21)
-    proj_miss: float = -10.0          # -20.0 before (2026-11-23: rocket firing fell, 23 to 16 a drill, at ~35% hits); -2.5 before (2026-11-23: the proj drill's 10x damage made a hit ~+20); -1.0 before (2026-11-21)
+    # proj_hit: float = 6.25          # 2.5 before (2026-11-21)
+    proj_hit: float = 10.0            # 2026-11-30: the rocket launcher stopped firing (0 a rollout after a proj-only stretch; a hit's +6.25 never paid for trying a shot); symmetric with proj_miss -10: break-even 50% (62% at 6.25 / -10)
+    # proj_miss: float = -10.0        (before 2026-11-30, as aim_off)
+    proj_miss: float = -8.0           # 0.8x, 2026-11-30; symmetric with proj_hit since 2026-11-30 (break-even 50%); -20.0 before (2026-11-23: rocket firing fell, 23 to 16 a drill, at ~35% hits); -2.5 before (2026-11-23: the proj drill's 10x damage made a hit ~+20); -1.0 before (2026-11-21)
     # Self-hit (2026-11-23): proj_self in place of proj_hit / proj_miss when the
     # projectile hurt the player who fired it (direct or splash; the engine's
     # proj_end self), whatever it hit besides.
@@ -718,6 +749,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_view_miss = False        # WAYPOINT VIEW found none last time: path_ahead next
         self._wp_view_sent = False
         self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]   # the waypoint is past a door; WAYPOINT DOOR sent; [set, reached]
+        self._shuts = 0                   # steps whose USE shut a door (logged only; paid into mechanism)
         self._wp_front_sent, self._wp_retry = False, 0   # WAYPOINT FRONTIER sent; tics before trying again after none
         self._route_asked, self._route_retry = False, 0   # WAYPOINTS ROUTE sent this step; no new one before this tic
         self._wp_touch, self._wp_last = False, None       # reached by touch only (a frontier waypoint); the last one reached
@@ -964,6 +996,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
         self._wp_view_miss = False
         self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]
+        self._shuts = 0
         self._wp_front_sent, self._wp_retry = False, 0
         self._route_asked, self._route_retry = False, 0
         self._wp_touch, self._wp_last = False, None
@@ -1054,6 +1087,7 @@ class DiabloDoomEnv(gym.Env):
 
         self.state = d
         self._tics += tics
+        foe = bool(prev.get("monstervis") or d.get("monstervis"))   # an enemy on screen (RewardConfig.waypoint_foe)
         if any(e.get("event") == "waypoint_reached" for e in events) or (wp is not None and "waypoint" not in d):
             # if any(e.get("event") == "waypoint_reached" for e in events):
             # Only one this step ran toward (2026-11-25: a dropped repeat frontier
@@ -1062,7 +1096,7 @@ class DiabloDoomEnv(gym.Env):
                 self._wp_stats[1] += 1
                 self._door_wp[1] += self._wp_door
                 # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
-                add("waypoint", rc.waypoint * self._wp_facing(prev, wp))
+                add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
                 self._wp_last = wp
             self._wp, self._wp_tic, self._wp_door, self._wp_touch = None, self._tics, False, False
         # A waypoint past a door (WAYPOINT DOOR): only the engine's touch (it is
@@ -1074,7 +1108,7 @@ class DiabloDoomEnv(gym.Env):
             # cleared with the next action.
             self._wp_stats[1] += 1
             # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
-            add("waypoint", rc.waypoint * self._wp_facing(prev, wp))
+            add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
             self._wp, self._wp_tic, self._wp_clear = None, self._tics, True
         if self._route_mode():
             # The engine's route draws the next point (or switches) on its own: each new
@@ -1105,7 +1139,10 @@ class DiabloDoomEnv(gym.Env):
         sec = rooms(d, self._best_sectors)
         goal = goal_dist(d)
         if wp is not None and "x" in prev and "x" in d:   # and not a DOORSPOT teleport, until 2026-11-29
-            add("waypoint_look_approach", rc.waypoint_look_approach * self._wp_approach(prev, d, wp))
+            appr = self._wp_approach(prev, d, wp)
+            if foe and appr > 0:
+                appr *= rc.waypoint_foe       # closing in with an enemy on screen; ground lost costs as ever
+            add("waypoint_look_approach", rc.waypoint_look_approach * appr)
             nx0, nx1 = prev.get("waypoint_next"), d.get("waypoint_next")
             if rc.waypoint_next_approach and nx0 is not None and nx1 is not None and list(nx0) == list(nx1):
                 add("waypoint_next_approach", rc.waypoint_next_approach * self._wp_approach(prev, d, nx0))
@@ -1174,8 +1211,20 @@ class DiabloDoomEnv(gym.Env):
         # Mechanisms: a USE that sets a door, lift, floor, switch...
         # going pays once per mechanism per rollout (SPEC.md §5.3), so
         # reusing the same door or switch never pays again.
-        if self._new_mechanisms(events):
-            add("mechanism", rc.mechanism)
+        # if self._new_mechanisms(events):
+        #     add("mechanism", rc.mechanism)   (until 2026-11-30: now RewardConfig.mechanism_once)
+        if rc.mechanism_once:
+            if self._new_mechanisms(events):
+                add("mechanism", rc.mechanism)
+        elif self._mechanism_used(events):
+            add("mechanism", rc.mechanism)    # every use, doors too, never one that shut a door
+        # A USE that shut a door (RewardConfig.mechanism_shut, 2026-11-29).
+        # if rc.mechanism_shut and any(e.get("event") == "use" and e.get("shut") for e in events):
+        #     add("mechanism", rc.mechanism_shut)
+        if any(e.get("event") == "use" and e.get("shut") for e in events):
+            self._shuts += 1              # counted for the log (2026-12-01), still paid into mechanism
+            if rc.mechanism_shut:
+                add("mechanism", rc.mechanism_shut)
         # Opening a shut door (RewardConfig.door): once a step, however many sectors.
         # if rc.door and any(e.get("event") == "use" and e.get("closed") for e in events):
         #     add("door", rc.door)   (the door reward, removed 2026-11-29)
@@ -1384,6 +1433,7 @@ class DiabloDoomEnv(gym.Env):
         info["drill"] = self._drill
         info["waypoints"] = list(self._wp_stats)   # [set, reached]
         info["door_waypoints"] = list(self._door_wp)   # of them past a door (WAYPOINT DOOR): [set, reached]
+        info["shuts"] = self._shuts       # steps whose USE shut a door (mechanism_shut's count)
         info["scenes"] = self._scene_summary()    # the id drill: kind -> [scenes, with a USE, with a fire press]
         info["terms"] = terms             # the reward by term
         info["reward_now"] = sum(v for t, v in terms.items() if t in rc.immediate)
@@ -1634,6 +1684,15 @@ class DiabloDoomEnv(gym.Env):
         """Track a fall across steps (RewardConfig.fall); the penalty on the
         step it ends, else 0."""
         rc = self.cfg.rewards
+        f0, f1 = prev.get("floor"), d.get("floor")
+        if f0 is not None and f1 is not None:
+            # The floor under the player: more than a step lower than a tic ago is a fall
+            # (2026-11-29). A multi-tic step is not judged: stairs
+            # add up over several tics; a jump over 64 units sideways is a teleport.
+            if tics != 1 or None in (prev.get("x"), d.get("x")) \
+                    or np.hypot(d["x"] - prev["x"], d["y"] - prev["y"]) > 64:
+                return 0.0
+            return rc.fall if f0 - f1 > rc.fall_step else 0.0
         z0, z1 = prev.get("z"), d.get("z")
         if z0 is None or z1 is None or tics <= 0 or None in (prev.get("x"), d.get("x")) \
                 or np.hypot(d["x"] - prev["x"], d["y"] - prev["y"]) > 64 * tics:
@@ -1652,6 +1711,16 @@ class DiabloDoomEnv(gym.Env):
                 out = rc.fall
         self._fall_top, self._fall_peak = None, 0.0
         return out
+
+    @staticmethod
+    def _mechanism_used(events: list) -> bool:
+        """RewardConfig.mechanism_once False (2026-11-30): this step's USE set a
+        mechanism going (a sector moving or a switch line flipped, doors
+        included) and shut no door."""
+        uses = [e for e in events if e.get("event") == "use"]
+        if any(e.get("shut") for e in uses):
+            return False
+        return any(e.get("sectors") or e.get("lines") for e in uses)
 
     def _new_mechanisms(self, events: list) -> bool:
         """Record the mechanisms in this step's "use" events (the sectors

@@ -246,7 +246,9 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   - walls: `wall_dist` (distance along the facing to the first line the
     player can't pass, -1 beyond 128), `wall_use` (a switch or closed door it
     can open within USE range ahead), `wall_line`;
-  - safety: `hp_max`, `hunted` (a living monster in the player's sector
+  - safety: `floor` (2026-11-29: the floor under the player's body, `floorz`;
+    a drop of more than 24 in one tic is a fall off a ledge, the env's `fall`),
+    `hp_max`, `hunted` (a living monster in the player's sector
     targets the player), `hurt_floor` (2026-11-25: the sector has a damaging
     floor), `hurt_trapped` (on one with no way off within 24 path-grid
     steps, `RL_HurtTrapped`);
@@ -266,7 +268,9 @@ and autosaves. Give each instance its own working directory and `-savedir`.
 - **Events:**
   - `exit`; `use` (a player USE set a mechanism going: the sectors and switch
     lines; `doors`, those sectors that are doors, and `closed`, those fully
-    shut when it began);
+    shut when it began; 2026-11-29 `shut`, doors it sent closing that were
+    opening or open -- vanilla reverses such a door -- the env's
+    `mechanism_shut`; sent for a shut alone too);
   - `pickup` (`kind` loot, armor, health, key or other; `hp`; `practice`; a
     Diablo item's `tier`, 0 normal .. 4 unique); `item` (a practice item
     spawned, with its position);

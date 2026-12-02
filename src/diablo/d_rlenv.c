@@ -2916,6 +2916,10 @@ void RL_EmitState(const char *why, int tics)
                (int) w, T_KitAmmo(w), T_KitMaxAmmo(w),
                p->killcount, T_VisitedCount(),
                mo->subsector ? (int) (mo->subsector->sector - sectors) : -1);
+        // floor (2026-11-29): the floor under the player's body (floorz, the highest
+        // under it) -- a drop of more than a step (24) in one tic is a fall off a
+        // ledge, never a stair (each step at most 24) or a lift (at most 8 a tic).
+        RL_PUT(",\"floor\":%d", mo->floorz >> FRACBITS);
 
         if (rl_fast_speed > 0)
             RL_PUT(",\"fast_tics\":%d", rl_fast_tics);
@@ -3215,7 +3219,19 @@ void RL_EmitState(const char *why, int tics)
 #define RL_USE_MAX_LINES 16
 
 static byte *rl_use_busy = NULL;   // per sector: specialdata set at RL_UseBegin
+static signed char *rl_use_dir = NULL;   // per sector: its door mover's direction at RL_UseBegin, -2 none
 static int rl_use_busy_cap = 0;
+
+// The direction of a door sector's vertical-door mover (1 opening, 0 open and
+// waiting, -1 closing, 2 initial wait), -2 when it has none (specialdata can
+// be a lift's or floor's mover: checked by its thinker).
+static int RL_DoorDir(sector_t *sec)
+{
+    thinker_t *th = sec->specialdata;
+    if (th == NULL || th->function.acp1 != (actionf_p1) T_VerticalDoor)
+        return -2;
+    return ((vldoor_t *) th)->direction;
+}
 static boolean rl_using = false;
 static int rl_use_lines[RL_USE_MAX_LINES];
 static int rl_use_nlines = 0;
@@ -3229,13 +3245,18 @@ void RL_UseBegin(void)
     if (rl_use_busy_cap < numsectors)
     {
         free(rl_use_busy);
+        free(rl_use_dir);
         rl_use_busy = malloc(numsectors);
-        rl_use_busy_cap = rl_use_busy ? numsectors : 0;
-        if (rl_use_busy == NULL)
+        rl_use_dir = malloc(numsectors);
+        rl_use_busy_cap = rl_use_busy && rl_use_dir ? numsectors : 0;
+        if (rl_use_busy_cap == 0)
             return;
     }
     for (i = 0; i < numsectors; i++)
+    {
         rl_use_busy[i] = sectors[i].specialdata != NULL;
+        rl_use_dir[i] = (signed char) RL_DoorDir(&sectors[i]);
+    }
     rl_use_nlines = 0;
     rl_using = true;
 }
@@ -3249,11 +3270,16 @@ void RL_NoteSwitch(int line)
 void RL_UseEnd(void)
 {
     char buf[2048];
-    int len, i, nsec = 0;
+    int len, i, nsec = 0, nshut = 0;
 
     if (!rl_using)
         return;
     rl_using = false;
+    // shut (2026-11-29): doors this use sent closing that were opening or open
+    // (vanilla: a USE on such a door reverses it) -- the env's mechanism penalty.
+    for (i = 0; i < numsectors; i++)
+        if (rl_use_dir[i] >= 0 && RL_DoorDir(&sectors[i]) == -1)
+            nshut++;
     len = snprintf(buf, sizeof(buf), "{\"event\":\"use\",\"sectors\":[");
     for (i = 0; i < numsectors; i++)
     {
@@ -3263,7 +3289,7 @@ void RL_UseEnd(void)
             len += snprintf(buf + len, sizeof(buf) - len, "%s%d", nsec ? "," : "", i);
         nsec++;
     }
-    if (nsec == 0 && rl_use_nlines == 0)
+    if (nsec == 0 && rl_use_nlines == 0 && nshut == 0)
         return;                     // the use did nothing
     len += snprintf(buf + len, sizeof(buf) - len, "],\"lines\":[");
     for (i = 0; i < rl_use_nlines; i++)
@@ -3282,6 +3308,10 @@ void RL_UseEnd(void)
                     len += snprintf(buf + len, sizeof(buf) - len, "%s%d", n++ ? "," : "", i);
         }
     }
+    len += snprintf(buf + len, sizeof(buf) - len, "],\"shut\":[");
+    for (i = 0, nshut = 0; i < numsectors && len < (int) sizeof(buf) - 64; i++)
+        if (rl_use_dir[i] >= 0 && RL_DoorDir(&sectors[i]) == -1)
+            len += snprintf(buf + len, sizeof(buf) - len, "%s%d", nshut++ ? "," : "", i);
     snprintf(buf + len, sizeof(buf) - len, "],\"gametic\":%d}", gametic);
     RL_Emit("%s", buf);
 }
