@@ -15,22 +15,46 @@
 # command(s) to send (e.g. "WALK\n", "ATTACK\n", "COLLECT\n").
 # Default: a subagent worker (see PROMPT.md) provides vision.
 #
-# Sub-agent mode: --subagent {setup|observe|act} [--file path].
-# The workflow (scripts/workflows/diablo-doom-loop.js) drives the loop:
-# the script only captures (observe) or sends (act) — it never decides.
-# Subagent mode never pulls, rebuilds, or kills the game.
+# VLM modes: --drive_loop [--file path] | --monitor_consult (see below).
+# The workflow (scripts/workflows/diablo-doom-loop.js) drives the loop: the
+# script only starts the policy driver, passes the VLM's commands to it and
+# hands its consult requests back -- it never decides. Only a drive_loop that
+# starts a driver pulls or rebuilds (on a VM); neither mode kills other games.
+#
+# Locally (off a Muse VM, 2026-12-02) the trained policy drives instead
+# (DRIVER=policy, agent/rl/drive.py): no pull or rebuild, the repo the script
+# is in, saves in ~/.local/share/diablodoom/policy-save, logs in
+# ~/.local/state/diablodoom and /tmp/doom_hourly.log. E.g.
+#   FARM_SECONDS=0 HEADLESS=0 agent/doom_loop.sh   # watch it in a window until Ctrl-C (saves on the way out)
 #
 # Override paths via environment variables.
 
 set -e
 
 # ==================== CONFIG ====================
-REPO="${REPO:-$HOME/workspace/DiabloDoom}"
+# Muse VM or a local machine (2026-12-02): on a VM the farm's ~/workspace
+# layout, pull + rebuild and the plain game's command file; locally the repo
+# this script is in, no pull or rebuild, and the policy driver (DRIVER below).
+if [[ "${JARVIS_FQDN:-}" == *"metaaivm.com"* ]]; then
+    ON_MUSE_VM=true
+else
+    ON_MUSE_VM=false
+fi
+if [ "$ON_MUSE_VM" = true ]; then
+    REPO="${REPO:-$HOME/workspace/DiabloDoom}"
+    DOOM_WAD="${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}"
+    LOG="${LOG:-$HOME/workspace/doom_hourly.log}"
+    SCREEN_DIR="${SCREEN_DIR:-$HOME/workspace/screenshots}"
+else
+    REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+    DOOM_WAD="${DOOM_WAD:-$REPO/wad/FreedoomPhase1/FREEDOOM1.WAD}"
+    LOCAL_STATE="${LOCAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/diablodoom}"
+    LOG="${LOG:-$LOCAL_STATE/doom_hourly.log}"
+    SCREEN_DIR="${SCREEN_DIR:-$LOCAL_STATE/screenshots}"
+    mkdir -p "$(dirname "$LOG")"
+fi
 GAME="${GAME:-$REPO/build/src/chocolate-doom}"
-DOOM_WAD="${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}"
-LOG="${LOG:-$HOME/workspace/doom_hourly.log}"
 GAME_LOG="${GAME_LOG:-/tmp/doom_hourly.log}"
-SCREEN_DIR="${SCREEN_DIR:-$HOME/workspace/screenshots}"
 # Screenshots: /tmp on Muse VMs (ephemeral), $HOME/doomshots on local machines.
 if [[ "${JARVIS_FQDN:-}" == *"metaaivm.com"* ]]; then
     SHOTDIR="${SHOTDIR:-/tmp/doomshots}"
@@ -59,11 +83,14 @@ SETUP_LOCK="${SETUP_LOCK:-/tmp/doom_setup.lock}"
 PROMPT="${PROMPT:-$REPO/agent/PROMPT.md}"
 FARM_SECONDS="${FARM_SECONDS:-300}"
 
-# Subagent mode: --subagent {setup|observe|act} [--file path]
-# The workflow (scripts/workflows/diablo-doom-loop.js) orchestrates:
-#   setup   - ensure game running (launch only if needed), LOAD/SAVE slot 1
-#   observe - REPLAY capture + log tail -> JSON {replay_path, log_tail, kills}
-#   act     - write driver commands from --file to the game FIFO -> JSON {ok}
+# The VLM's modes (2026-12-02; observe and act before): the policy driver
+# (agent/rl/drive.py) runs in the background and freezes on a consult request.
+#   --drive_loop [--file path]  start the driver if none runs; the file's commands
+#                               answer its pending request (+ RESUME) -> JSON {ok}
+#   --monitor_consult           wait for the next request -> JSON {id, why, screenshot,
+#                               mapshot, map_view, state}
+#   --subagent setup            the plain game's (the VLM driving it), unused with these
+# (--subagent drive_loop / monitor_consult work too.)
 # Subagent mode never pulls, rebuilds, or kills the game.
 SUBAGENT=false
 SUBCMD=""
@@ -74,7 +101,9 @@ for arg in "$@"; do
     if [ "$PREV" = "-l" ]; then LIMIT_S="$arg"; PREV=""; continue; fi
     case "$arg" in
         --subagent) SUBAGENT=true ;;
-        setup|observe|act) SUBCMD="$arg" ;;
+        setup|drive_loop|monitor_consult) SUBCMD="$arg" ;;
+        --drive_loop|--drive-loop) SUBAGENT=true; SUBCMD=drive_loop ;;
+        --monitor_consult|--monitor-consult) SUBAGENT=true; SUBCMD=monitor_consult ;;
         --file=*) ACT_FILE="${arg#--file=}" ;;
         --start-ms=*) START_MS="${arg#--start-ms=}" ;;
         --limit-s=*) LIMIT_S="${arg#--limit-s=}" ;;
@@ -90,6 +119,33 @@ GAME_HEIGHT="${GAME_HEIGHT:-600}"
 # Vision command: takes screenshot, prompt, log; outputs driver commands.
 # If unset, the loop pauses for manual/external vision input.
 VISION_CMD="${VISION_CMD:-}"
+# Who drives (2026-12-02): vlm, the plain game driven through its command
+# file by the vision loop below (Muse VMs only: the game reads the file only
+# there); policy, agent/rl/drive.py -- the trained policy drives a -rlenv game,
+# reading outside commands (SAVE, QUIT, REPLAY, ...) from $CMDFILE as its
+# inbox. Default: vlm on a VM, policy elsewhere.
+if [ "$ON_MUSE_VM" = true ]; then
+    DRIVER="${DRIVER:-vlm}"
+else
+    DRIVER="${DRIVER:-policy}"
+fi
+RL_DIR="${RL_DIR:-$REPO/agent/rl}"
+RL_PY="${RL_PY:-$RL_DIR/.venv/bin/python}"
+POLICY_CKPT="${POLICY_CKPT:-}"            # empty: drive.py's default, the newest agent/rl/runs/*/doom-runner.pt
+POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"
+POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5 --save-every 30"
+HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
+CAPTURE="${CAPTURE:-0}"                   # 1: continuous 15 s replay segments into $SHOTDIR
+DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
+# The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
+# CONSULT_EVERY game seconds between timer requests, 0 never (no other trigger yet).
+if [ "$ON_MUSE_VM" = true ]; then
+    CONSULT_DIR="${CONSULT_DIR:-/tmp/doom_consult}"
+else
+    CONSULT_DIR="${CONSULT_DIR:-$LOCAL_STATE/consult}"
+fi
+CONSULT_EVERY="${CONSULT_EVERY:-0}"
+DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 
 # ---- Stage timing log (2026-10-20) ----
@@ -158,9 +214,15 @@ mkdir -p "$SCREEN_DIR" "$SHOTDIR"
 echo "[$(date)] Starting DiabloDoom Ralph loop" >> "$LOG"
 
 # 1. Pull latest from GitHub; rebuild if changed.
-# Skipped entirely in --subagent mode (never pull, never rebuild).
+# Skipped entirely in --subagent mode (never pull, never rebuild), and off a
+# Muse VM unless PULL=1 (2026-12-02: a local checkout is the user's to pull
+# and build).
 if [ "$SUBAGENT" != true ]; then
-    pull_and_rebuild
+    if [ "$ON_MUSE_VM" = true ] || [ "${PULL:-0}" = 1 ]; then
+        pull_and_rebuild
+    else
+        echo "[$(date)] Local run: no pull or rebuild (PULL=1 to pull and rebuild)" >> "$LOG"
+    fi
 fi # end: skip pull/rebuild in --subagent mode (except setup, see below)
 
 # Pull from GitHub; rebuild the binary if anything changed.
@@ -168,6 +230,13 @@ fi # end: skip pull/rebuild in --subagent mode (except setup, see below)
 # 2. Check binary exists.
 if [ ! -f "$GAME" ]; then
     echo "Game binary missing at $GAME" >> "$LOG"
+    echo "Game binary missing at $GAME (build it: scripts/build.sh)" >&2
+    exit 1
+fi
+# The plain game reads $CMDFILE only on a Muse VM (D_OnMuseVM), so off one
+# only the policy driver can play.
+if [ "$SUBAGENT" != true ] && [ "$DRIVER" = vlm ] && [ "$ON_MUSE_VM" != true ]; then
+    echo "DRIVER=vlm needs a Muse VM (the game reads $CMDFILE only there); use DRIVER=policy" >&2
     exit 1
 fi
 
@@ -239,7 +308,7 @@ stop_all_games() {
 
 # 3. Stop any old game, start fresh (KEEP progress.dat for continuous progress).
 # Full-loop mode only: --subagent dispatches below and must NOT stop here.
-if [ "$SUBAGENT" != true ]; then
+if [ "$SUBAGENT" != true ] && [ "$DRIVER" != policy ]; then
 stop_all_games || true
 launch_game
 fi
@@ -308,7 +377,8 @@ wait_for_fifo() {
 # Load autosave slot 1 if it exists (resume where the last cycle left off).
 # Doom savegame slot 0 + progress_auto1.dat.
 # Full-loop mode only: --subagent dispatches below and must NOT send here.
-if [ "$SUBAGENT" != true ]; then
+# The policy driver loads its own saves (drive.py --savedir).
+if [ "$SUBAGENT" != true ] && [ "$DRIVER" != policy ]; then
 if autosave_exists; then
     echo "[$(date)] Autosave found, loading slot 0" >> "$LOG"
     send_cmd "LOAD 0\n"
@@ -375,6 +445,103 @@ capture_replay() {
     else
         echo ""
     fi
+}
+
+# ---------------- policy driver (DRIVER=policy and drive_loop, 2026-12-02) ----------------
+# agent/rl/drive.py owns the game: it launches it under -rlenv, drives it with
+# the trained policy and reads $CMDFILE as its inbox (send_cmd works as
+# ever). This loop only supervises: relaunch a driver that died, end the run
+# after FARM_SECONDS (0: until Ctrl-C), when the driver reaches the level's
+# exit (exit code 3; it can't play on through the intermission yet), when the
+# game is quit (exit code 4: the player closed it) or the driver stops any
+# other way, then SAVE + QUIT through the inbox. Only a game error (exit code
+# 5: the game crashed or stopped answering) is relaunched. Only the driver this script started is ever
+# stopped -- never other games (training's, a player's).
+DRIVE_PID=""
+
+launch_driver() {
+    if [ ! -x "$RL_PY" ]; then
+        echo "[$(date)] No Python at $RL_PY (set up agent/rl: see its README)" >> "$LOG"
+        echo "No Python at $RL_PY (set up agent/rl: see its README)" >&2
+        exit 1
+    fi
+    local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
+                --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY")
+    [ -n "$POLICY_CKPT" ] && args+=(--checkpoint "$POLICY_CKPT")
+    [ "$HEADLESS" = 1 ] || args+=(--no-headless)
+    [ "$CAPTURE" = 1 ] && args+=(--capture-dir "$SHOTDIR")
+    # shellcheck disable=SC2206
+    [ -n "$POLICY_ARGS" ] && args+=($POLICY_ARGS)
+    rm -f "$CMDFILE"
+    echo "[$(date)] Launching the policy driver: ${args[*]}" >> "$LOG"
+    if [ "${1:-}" = detached ]; then
+        # drive_loop's: its own session, so it outlives this call (the VLM's turn).
+        # 9>&-: the lock's descriptor stays here, or the driver would hold the lock for its whole life.
+        (cd "$RL_DIR" && exec setsid stdbuf -oL -eL "$RL_PY" "${args[@]}") >> "$GAME_LOG" 2>&1 < /dev/null 9>&- &
+        DRIVE_PID=$!
+        disown "$DRIVE_PID" 2>/dev/null || true
+    else
+        (cd "$RL_DIR" && exec stdbuf -oL -eL "$RL_PY" "${args[@]}") >> "$GAME_LOG" 2>&1 9>&- &
+        DRIVE_PID=$!
+    fi
+    echo "$DRIVE_PID" > "$DRIVE_PIDFILE"
+}
+
+driver_alive() {
+    [ -n "$DRIVE_PID" ] && kill -0 "$DRIVE_PID" 2>/dev/null
+}
+
+# The driver an earlier call started (its pid file), if it is still a drive.py.
+find_driver() {
+    DRIVE_PID=$(cat "$DRIVE_PIDFILE" 2>/dev/null || true)
+    if [ -n "$DRIVE_PID" ] && ! grep -q "drive.py" "/proc/$DRIVE_PID/cmdline" 2>/dev/null; then
+        DRIVE_PID=""
+    fi
+}
+
+# The oldest consult request not yet answered (its number), or nothing (one is pending at a time).
+pending_request() {
+    local f n
+    for f in $(ls "$CONSULT_DIR"/request-*.json 2>/dev/null | sort -t- -k2 -n); do
+        n="${f##*/request-}"; n="${n%.json}"
+        if [ ! -f "$CONSULT_DIR/request-$n.answered" ]; then
+            echo "$n"
+            return
+        fi
+    done
+}
+
+# Why the driver last stopped, from its log ("[drive] stopped after ...: why; ...").
+driver_stop_reason() {
+    grep -a "^\[drive\] stopped after" "$GAME_LOG" 2>/dev/null | tail -1 | sed 's/^[^:]*: \([^;]*\);.*/\1/'
+}
+
+# A driver left by an earlier run of this script (its pid file), never any other process.
+stop_stale_driver() {
+    local pid
+    pid=$(cat "$DRIVE_PIDFILE" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q "drive.py" "/proc/$pid/cmdline" 2>/dev/null; then
+        echo "[$(date)] Stopping the policy driver left running (pid $pid)" >> "$LOG"
+        DRIVE_PID="$pid"
+        stop_driver
+    fi
+    rm -f "$DRIVE_PIDFILE"
+}
+
+# QUIT through the inbox (drive.py saves first), then SIGTERM (it saves too), then SIGKILL.
+stop_driver() {
+    driver_alive || return 0
+    printf 'QUIT\n' >> "$CMDFILE"
+    local waits=0
+    while driver_alive && [ $waits -lt 60 ]; do sleep 1; waits=$((waits+1)); done
+    if driver_alive; then
+        kill -TERM "$DRIVE_PID" 2>/dev/null || true
+        waits=0
+        while driver_alive && [ $waits -lt 30 ]; do sleep 1; waits=$((waits+1)); done
+    fi
+    driver_alive && kill -KILL "$DRIVE_PID" 2>/dev/null || true
+    wait "$DRIVE_PID" 2>/dev/null || true
+    rm -f "$DRIVE_PIDFILE"
 }
 
 # ---------------- subagent subcommands ----------------
@@ -592,162 +759,152 @@ PYEOF
     stage_log "setup end ok=true save=$save_status ms=$(( $(now_ms) - t_setup_start ))"
 }
 
-# observe: REPLAY capture + recent log tail -> JSON.
-subagent_observe() {
-    local game_count ts out newest replay_path screenshot_path log_tail kills
-    local t_obs_start=$(now_ms)
-    local last_act_end=$(stage_state_get LAST_ACT_END_MS)
-    if [ -n "$last_act_end" ]; then
-        stage_log "observe start since_act_ms=$(( t_obs_start - last_act_end )) (game resolving + idle)"
-    else
-        stage_log "observe start"
-    fi
-    game_count=$(pgrep -c -f "chocolate-doo[m]" 2>/dev/null || true); game_count=${game_count:-0}
-    if [ "$game_count" -eq 0 ]; then
-        stage_log "observe end ok=false error=game-not-running ms=$(( $(now_ms) - t_obs_start ))"
-        echo '{"error": "game not running", "game_count": 0}'
-        exit 1
-    fi
-    ts=$(date +%Y%m%d_%H%M%S)
-    out="$SCREEN_DIR/doom_ralph_${ts}_obs.mp4"
-    # CAPTURE saves the 15s replay video first, then a screenshot.
-    # Poll for both new files instead of sleeping a fixed time.
-    before_mp4=$(ls -t "$SHOTDIR"/*.mp4 2>/dev/null | head -1)
-    before_png=$(ls -t "$SHOTDIR"/*.png "$SHOTDIR"/doomshots/*.png 2>/dev/null | head -1)
-    send_cmd "CAPTURE\n"
-    stage_log "observe mark capture-sent ms=$(( $(now_ms) - t_obs_start ))"
-    newest=""
-    # Async encode: the file lands when the encoder thread finishes
-    # (~2-9s measured); poll exits on arrival, cap is failure-only.
-    for i in $(seq 1 12); do
-        sleep 1
-        newest=$(ls -t "$SHOTDIR"/*.mp4 2>/dev/null | head -1)
-        if [ -n "$newest" ] && [ "$newest" != "$before_mp4" ]; then
-            break
-        fi
-        newest=""
-    done
-    replay_path=""
-    if [ -n "$newest" ]; then
-        mv "$newest" "$out"
-        replay_path="$out"
-    fi
-    stage_log "observe mark mp4-ready found=$([ -n "$replay_path" ] && echo 1 || echo 0) ms=$(( $(now_ms) - t_obs_start ))"
-    # Screenshot lands after the video; poll for the new PNG.
-    # (Taken at dispatch now that the encode is async: ~1s typical.)
-    screenshot_path=""
-    for i in $(seq 1 4); do
-        sleep 1
-        newest_png=$(ls -t "$SHOTDIR"/*.png "$SHOTDIR"/doomshots/*.png 2>/dev/null | head -1)
-        if [ -n "$newest_png" ] && [ "$newest_png" != "$before_png" ]; then
-            screenshot_path="$newest_png"
-            break
-        fi
-    done
-    log_tail=$(tail -50 "$GAME_LOG" 2>/dev/null)
-    kills=$(grep -ac "exec-attack-kill" "$GAME_LOG" 2>/dev/null || true); kills=${kills:-0}
-    stage_log "observe mark png-ready found=$([ -n "$screenshot_path" ] && echo 1 || echo 0) ms=$(( $(now_ms) - t_obs_start ))"
-    REPLAY_PATH="$replay_path" SCREENSHOT_PATH="$screenshot_path" LOG_TAIL="$log_tail" KILLS="$kills" python3 - <<'PYEOF'
-import json, os
-print(json.dumps({
-    "replay_path": os.environ.get("REPLAY_PATH", ""),
-    "screenshot_path": os.environ.get("SCREENSHOT_PATH", ""),
-    "log_tail": os.environ.get("LOG_TAIL", ""),
-    "kills": int(os.environ.get("KILLS", 0) or 0),
-}))
-PYEOF
-    local t_obs_end=$(now_ms)
-    stage_state_set LAST_OBSERVE_END_MS "$t_obs_end"
-    stage_log "observe end ok=true ms=$(( t_obs_end - t_obs_start ))"
+# The run's time limit (--start-ms / --limit-s, at most 1200 s): true once past it.
+time_up() {
+    [ -n "${START_MS:-}" ] || return 1
+    local eff_limit_s=${LIMIT_S:-1200}
+    if [ "$eff_limit_s" -gt 1200 ]; then eff_limit_s=1200; fi
+    [ $(( $(now_ms) - START_MS )) -gt $(( eff_limit_s * 1000 )) ]
 }
 
-# act: write driver commands from --file to the game FIFO -> JSON.
-subagent_act() {
-    local t_act_start=$(now_ms)
-    local last_obs_end=$(stage_state_get LAST_OBSERVE_END_MS)
-    if [ -n "$last_obs_end" ]; then
-        # The gap between observe ending and act starting IS the
-        # vision stage: worker watching the replay + deciding.
-        stage_log "vision end ms=$(( t_act_start - last_obs_end )) (observe->act gap)"
-    fi
-    stage_log "act start"
-    if [ -z "$ACT_FILE" ] || [ ! -f "$ACT_FILE" ]; then
-        stage_log "act end ok=false error=no-command-file ms=$(( $(now_ms) - t_act_start ))"
-        echo '{"ok": false, "error": "no command file"}'
+# --drive_loop (2026-12-02; act before): the VLM's turn ends here. Starts the
+# policy driver in the background when none is running (on a VM after pull +
+# rebuild), hands it the VLM's commands from --file followed by RESUME -- the
+# answer to its pending consult request, which it has been frozen on -- and
+# returns at once -> JSON {ok, launched, answered}. Past the run's time
+# limit it sends SAVE + QUIT instead -> {quit: true}.
+subagent_drive_loop() {
+    local t0=$(now_ms) prev="" launched=false
+    stage_log "drive_loop start"
+    exec 9>"$SETUP_LOCK"
+    if ! flock -n 9; then
+        echo '{"ok": false, "error": "another drive_loop is running"}'
         exit 1
     fi
-    if ! pgrep -f "chocolate-doo[m]" > /dev/null; then
-        stage_log "act end ok=false error=game-not-running ms=$(( $(now_ms) - t_act_start ))"
-        echo '{"ok": false, "error": "game not running"}'
-        exit 1
-    fi
-    # Run-end auto-QUIT: enforced here, never mentioned to the agent.
-    # If the caller passed --start-ms, end the run (final screenshot,
-    # SAVE, then QUIT) instead of the file's commands once the limit is
-    # exceeded. The agent never sends QUIT itself.
-    local quit_auto=0
-    if [ -n "${START_MS:-}" ]; then
-        # Default 1200, capped at 1200 even if the caller passes more.
-        local eff_limit_s=${LIMIT_S:-1200}
-        if [ "$eff_limit_s" -gt 1200 ]; then eff_limit_s=1200; fi
-        local elapsed_ms=$(( $(now_ms) - START_MS ))
-        if [ "$elapsed_ms" -gt $(( eff_limit_s * 1000 )) ]; then
-            quit_auto=1
-            stage_log "act mark time-limit reached elapsed_ms=$elapsed_ms limit_s=$eff_limit_s, sending SCREENSHOT+SAVE+QUIT instead of file commands"
-            local quit_file="/tmp/doom_quit.$$.txt"
-            printf 'SCREENSHOT\nSAVE\nQUIT\n' > "$quit_file"
-            ACT_FILE="$quit_file"
-        fi
-    fi
-    # Log what's being sent (single line: commands separated by spaces).
-    stage_log "act mark cmds: $(tr '\n' ' ' < "$ACT_FILE")"
-    # Append (never overwrite unconsumed commands). The game drains
-    # the FIFO every tick, so a block means no reader right now (e.g.
-    # mid-relaunch): retry briefly so a transient gap delays the
-    # commands instead of dropping them.
-    # Line protocol: the written stream must end with a newline; if
-    # the command file's last line lacks one, add it on the way in.
-    local act_attempt act_written=0
-    for act_attempt in 1 2 3 4 5; do
-        # NOTE (2026-10-21): the old form `{ cat ...; [ -n "$(tail -c 1 ...)" ] && printf "\n"; }`
-        # misreported success as failure: $(...) strips trailing newlines, so a
-        # file ending in \n made the test false and the group exit 1 -- every
-        # attempt "failed" and the commands were written up to 5 times.
-        # Fixed: $(tail -c 1 | tr -d "\n") is empty iff the file ends with \n.
-        if timeout 2 bash -c 'cat "$1" >> "$2" && { [ -z "$(tail -c 1 "$1" | tr -d "\n")" ] || printf "\n" >> "$2"; }' _ "$ACT_FILE" "$CMDFILE"; then
-            act_written=1
-            break
-        fi
-        stage_log "act mark write-blocked attempt=$act_attempt, retrying"
-        sleep 1
-    done
-    if [ "$act_written" != 1 ]; then
-        stage_log "act end ok=false error=fifo-write-blocked ms=$(( $(now_ms) - t_act_start ))"
-        echo '{"ok": false, "error": "FIFO write blocked (not draining)"}'
-        exit 1
-    fi
-    sleep 2
-    local t_act_end=$(now_ms)
-    stage_state_set LAST_ACT_END_MS "$t_act_end"
-    stage_log "act end ok=true ms=$(( t_act_end - t_act_start )) quit_auto=$quit_auto"
-    if [ "$quit_auto" = 1 ]; then
-        rm -f "$quit_file"
+    find_driver
+    if time_up; then
+        stage_log "drive_loop mark time-limit reached: SAVE + QUIT"
+        stop_driver
         echo '{"ok": true, "quit": true, "reason": "time limit reached"}'
-    else
-        echo '{"ok": true}'
+        return
     fi
+    if ! driver_alive; then
+        if [ "$ON_MUSE_VM" = true ]; then
+            restore_stub_libs
+            pull_and_rebuild
+        fi
+        launch_driver detached
+        launched=true
+        stage_log "drive_loop mark driver-launched pid=$DRIVE_PID ms=$(( $(now_ms) - t0 ))"
+    fi
+    if [ -n "$ACT_FILE" ]; then
+        if [ ! -f "$ACT_FILE" ]; then
+            echo '{"ok": false, "error": "no command file"}'
+            exit 1
+        fi
+        prev=$(pending_request)
+        stage_log "drive_loop mark cmds: $(tr '\n' ' ' < "$ACT_FILE") (answering ${prev:-nothing})"
+        { cat "$ACT_FILE"; [ -z "$(tail -c 1 "$ACT_FILE" | tr -d '\n')" ] || echo; echo "RESUME"; } >> "$CMDFILE"
+        # The answer lands before this returns, so a monitor_consult right after
+        # never hands back the request just answered.
+        while [ -n "$prev" ] && [ ! -f "$CONSULT_DIR/request-$prev.answered" ] && driver_alive; do
+            sleep 0.5
+        done
+    fi
+    stage_log "drive_loop end ms=$(( $(now_ms) - t0 ))"
+    echo "{\"ok\": true, \"launched\": $launched, \"answered\": ${prev:-null}}"
+}
+
+# --monitor_consult (2026-12-02): waits for the driver's next consult request
+# (the oldest unanswered one, at once if one is waiting) and prints it -> JSON
+# {id, why, frozen, screenshot, mapshot, map_view, state}. Also returns when the
+# driver stops or none runs ({driver_stopped: true, why}; the next drive_loop
+# relaunches it from its last save), past the run's time limit
+# (SAVE + QUIT, {quit: true}), or after DRIVE_LOOP_WAIT seconds when set
+# ({why: "no consult yet"}). The VLM may think as long as it likes after: the
+# driver stays frozen until drive_loop answers.
+subagent_monitor_consult() {
+    local t0=$(now_ms) req="" waited=0
+    stage_log "monitor_consult start"
+    find_driver
+    while true; do
+        if ! driver_alive; then       # a request it left is stale (the next driver marks it so)
+            local why
+            why=$(driver_stop_reason)
+            stage_log "monitor_consult end driver-stopped why=$why ms=$(( $(now_ms) - t0 ))"
+            WHY="$why" python3 -c 'import json, os; print(json.dumps({"ok": True, "driver_stopped": True, "why": os.environ["WHY"] or "no driver running (run --drive_loop)"}))'
+            return
+        fi
+        req=$(pending_request)
+        [ -n "$req" ] && break
+        if time_up; then
+            stage_log "monitor_consult mark time-limit reached: SAVE + QUIT"
+            stop_driver
+            echo '{"ok": true, "quit": true, "reason": "time limit reached"}'
+            return
+        fi
+        if [ "$DRIVE_LOOP_WAIT" -gt 0 ] && [ "$waited" -ge "$DRIVE_LOOP_WAIT" ]; then
+            stage_log "monitor_consult end no-request waited=${waited}s"
+            echo '{"ok": true, "why": "no consult yet"}'
+            return
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    stage_log "monitor_consult end request=$req ms=$(( $(now_ms) - t0 ))"
+    cat "$CONSULT_DIR/request-$req.json"
+    echo
 }
 
 if [ "$SUBAGENT" = true ]; then
     case "$SUBCMD" in
         setup) subagent_setup ;;
-        observe) subagent_observe ;;
-        act) subagent_act ;;
+        drive_loop) subagent_drive_loop ;;
+        monitor_consult) subagent_monitor_consult ;;
         *)
-            echo "usage: $0 --subagent {setup|observe|act} [--file path]" >&2
+            echo "usage: $0 --drive_loop [--file path] | --monitor_consult | --subagent setup" >&2
             exit 1
             ;;
     esac
+    exit 0
+fi
+
+# ---------------- policy driver run (DRIVER=policy, 2026-12-02) ----------------
+# Full-loop mode with the policy driver (functions above the subagent commands).
+if [ "$SUBAGENT" != true ] && [ "$DRIVER" = policy ]; then
+    exec 9>"$SETUP_LOCK"
+    if ! flock -n 9; then
+        echo "Another doom_loop.sh run holds $SETUP_LOCK" >&2
+        exit 1
+    fi
+    stop_stale_driver
+    trap 'echo "[$(date)] Interrupted: stopping the policy driver" >> "$LOG"; stop_driver; exit 130' INT TERM
+    echo "[$(date)] Policy driver run: ${FARM_SECONDS}s (0: until stopped), saves in $POLICY_SAVEDIR, log $GAME_LOG" >> "$LOG"
+    echo "Policy driver running; log: $GAME_LOG (Ctrl-C stops it with a save)"
+    launch_driver
+    while [ "$FARM_SECONDS" -le 0 ] || [ "$(date +%s)" -lt "$END_TIME" ]; do
+        sleep 5
+        if ! driver_alive; then
+            rc=0
+            wait "$DRIVE_PID" 2>/dev/null || rc=$?
+            # Relaunch only after a game error (drive.py's exit code 5: the game
+            # crashed or stopped answering); any other stop ends the run.
+            if [ "$rc" != 5 ]; then
+                case "$rc" in
+                    3) echo "[$(date)] The policy reached the level's exit; ending the run" >> "$LOG" ;;
+                    4) echo "[$(date)] The game was quit; ending the run" >> "$LOG" ;;
+                    *) echo "[$(date)] The policy driver stopped (exit code $rc, $(driver_stop_reason)); ending the run" >> "$LOG" ;;
+                esac
+                break
+            fi
+            echo "[$(date)] The game failed (driver exit code 5); relaunching" >> "$LOG"
+            sleep 2
+            launch_driver
+        fi
+    done
+    stop_driver
+    trap - INT TERM
+    echo "[$(date)] Policy driver run complete" >> "$LOG"
     exit 0
 fi
 

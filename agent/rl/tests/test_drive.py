@@ -1,12 +1,31 @@
-"""Tests for drive.py (2026-12-02): acting."""
+"""Tests for drive.py (2026-12-02): acting, the inbox, and the farm's driver
+on a real game (headless)."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
 import numpy as np
+import pytest
 import torch
 
-from drive import act, pick_keys
-from model import N_PRIV, Policy
+from drive import SAVE_SLOT, Consult, DriveResult, Inbox, act, pick_keys, write_png
+from env.engine import DEFAULT_IWAD
+from model import DEFAULT_OBS_SIZE, N_PRIV, Policy
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def checkpoint(tmp_path) -> Path:
+    path = tmp_path / "doom-runner.pt"
+    torch.save({"policy": Policy().state_dict(), "iteration": 0, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True}, path)
+    return path
 
 
 def test_act_batch():
@@ -21,3 +40,110 @@ def test_act_batch():
     again, _, _ = act(policy, obs, priv, torch.device("cpu"), 0)
     assert torch.equal(keys, again)
     assert torch.equal(pick_keys(torch.tensor([[1.0, -1.0]]), 0), torch.tensor([[1.0, 0.0]]))
+
+
+def test_inbox(tmp_path):
+    """Lines appended to the inbox are taken once, in order; a FIFO left by a
+    plain game is replaced by a plain file."""
+    path = tmp_path / "cmd.txt"
+    os.mkfifo(path)
+    box = Inbox(path)
+    assert not path.exists() and box.take() == []
+    with open(path, "a") as f:
+        f.write("SAVE 0\n\nREPLAY\n")
+    assert box.take() == ["SAVE 0", "REPLAY"]
+    assert box.take() == []
+    with open(path, "a") as f:
+        f.write("QUIT\n")
+    assert box.take() == ["QUIT"]
+
+
+def test_png(tmp_path):
+    """write_png: a valid PNG of the image, each pixel scale x scale."""
+    rgb = np.zeros((2, 3, 3), dtype=np.uint8)
+    rgb[0, 0] = (255, 0, 0)
+    write_png(tmp_path / "a.png", rgb, 2)
+    data = (tmp_path / "a.png").read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == (6).to_bytes(4, "big") + (4).to_bytes(4, "big")
+
+
+def test_consult_folder(tmp_path):
+    """Consult: requests an earlier driver left are marked answered (stale)
+    and numbering goes on after them; the timer is the only trigger, never by
+    default, none while a request is pending; answering marks the request."""
+    (tmp_path / "request-4.json").write_text("{}")
+    c = Consult(tmp_path)
+    assert (tmp_path / "request-4.answered").exists() and c.n == 5
+    res = DriveResult(tics=10 ** 6)
+    assert c.due({}, [], res) is None, "never by default"
+    c = Consult(tmp_path, every=10)
+    assert c.due({}, [], DriveResult(tics=349)) is None and c.due({}, [], DriveResult(tics=350)) == "timer"
+    c.pending = 5
+    assert c.due({}, [], res) is None, "one pending at a time"
+    assert c.answer() == 5 and (tmp_path / "request-5.answered").exists() and c.pending is None
+
+
+@pytest.mark.game
+def test_consult_freeze(tmp_path, checkpoint):
+    """drive.py with --consult-dir: a timer request (the screenshot, the
+    automap and its view, the state) freezes the driver until RESUME arrives
+    in the inbox, the VLM's commands before it; then the next request."""
+    consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
+    p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
+                          "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
+                          "--consult-every", "3", "--save-every", "0", "--seed", "1"],
+                         cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        for _ in range(120):
+            if (consult / "request-1.json").exists():
+                break
+            time.sleep(1)
+        req = json.loads((consult / "request-1.json").read_text())
+        assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
+        assert Path(req["screenshot"]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
+        assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
+        time.sleep(3)
+        assert not (consult / "request-2.json").exists(), "frozen: no game time passes"
+        inbox.write_text("SCREENSHOT\nRESUME\n")
+        for _ in range(60):
+            if (consult / "request-2.json").exists():
+                break
+            time.sleep(1)
+        assert (consult / "request-1.answered").exists() and (consult / "request-2.json").exists()
+        with open(inbox, "a") as f:
+            f.write("QUIT\n")
+        out, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0 and "consult 1 answered" in out and "inbox: SCREENSHOT" in out, out[-3000:]
+
+
+@pytest.mark.game
+def test_farm_driver(tmp_path, checkpoint):
+    """drive.py as the farm's driver: it drives, a SAVE from the inbox lands
+    in --savedir (SAVE 0 goes to SAVE_SLOT: -rlenv's SAVE 0 writes nothing),
+    QUIT stops it with a last save, and a second run loads it."""
+    save, inbox = tmp_path / "save", tmp_path / "cmd.txt"
+    args = [sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint), "--device", "cpu",
+            "--savedir", str(save), "--inbox", str(inbox), "--save-every", "0", "--seed", "1"]
+    p = subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        time.sleep(20)
+        inbox.write_text("SAVE 0\n")      # the farm's slot: the driver's own under -rlenv
+        for _ in range(60):
+            if (save / f"doomsav{SAVE_SLOT}.dsg").exists():
+                break
+            time.sleep(1)
+        assert (save / f"doomsav{SAVE_SLOT}.dsg").exists(), "the inbox SAVE reached --savedir"
+        with open(inbox, "a") as f:
+            f.write("QUIT\n")
+        out, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0, out[-3000:]
+    assert f"inbox: SAVE {SAVE_SLOT}" in out and ": QUIT;" in out, out[-3000:]
+    out2 = subprocess.run(args[:-4] + ["--max-decisions", "20", "--save-every", "0"], cwd=HERE,
+                          capture_output=True, text=True, timeout=300).stdout
+    assert f"loading slot {SAVE_SLOT}" in out2 and "stopped after 20 decisions" in out2, out2[-3000:]

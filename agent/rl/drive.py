@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Driving a game with the trained policy (2026-12-02): shared by rollout.py
-(training and eval rollouts) and eval.py (watching it play).
+(training and eval rollouts), eval.py (watching it play) and the farm
+(agent/doom_loop.sh).
 
 - pick_keys / pick_actions / act: one decision for a batch of observations,
   the policy's keys sampled at a temperature. rollout.py's batched rollouts
@@ -10,12 +11,41 @@
 - Observer: the live game's frame (and depth) -> the 4-frame stack the
   policy was trained on (env.obs, as DiabloDoomEnv builds it).
 - drive: one live game driven by the policy, decision by decision: a gun at
-  the start (optional), engine routes as waypoints, death handling.
+  the start (optional), engine routes as waypoints, death handling, an inbox
+  of outside commands (SAVE, LOAD, REPLAY, SCREENSHOT, QUIT, ...) put in front
+  of the policy's next action, and periodic saves.
+- Consult (2026-12-02): asking the VLM. When a trigger fires (never by
+  default; --consult-every a timer), the screen and the automap (MAPSHOT) are
+  saved and a numbered request written into --consult-dir, and the driver
+  freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
+  before it. doom_loop.sh --subagent drive_loop hands requests to the VLM and
+  its commands back.
+
+As a script it is the farm's driver: it launches the game under -rlenv (or
+-rldrive with --no-lockstep) and drives it until QUIT arrives in the inbox,
+SIGTERM, the level's exit, or --max-decisions. Saves are kept in --savedir
+across runs: copied into the game at launch (SAVE_SLOT loaded when there is
+one, else slot 0, the plain game's autosave) and copied back after every SAVE.
+Under -rlenv the game's SAVE 0 (the autosave pair) writes nothing, so the
+driver saves to SAVE_SLOT, a plain Doom savegame (the Diablo inventory
+included), and an inbox SAVE or SAVE 0 goes there too.
+
+Usage (from agent/rl):
+    .venv/bin/python drive.py --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --checkpoint runs/stage1/doom-runner.pt \\
+        --savedir ~/doomfarm/save --inbox /tmp/doom_cmd.txt --capture-dir /tmp/doomshots
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
+import shutil
+import signal
+import struct
+import sys
 import time
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -23,14 +53,27 @@ from typing import Callable
 import numpy as np
 import torch
 
-from model import (KEYS, Policy, checkpoint_obs_depth, checkpoint_obs_size, get_privileged_info,
+from model import (KEYS, Policy, avatar_args, checkpoint_obs_depth, checkpoint_obs_size, get_privileged_info,
                    key_logp, keys_to_actions, load_policy_weights, load_weights)
-from env import ACTIONS, Engine, EngineError  # noqa: E402  (model.py put env on sys.path)
+from env import ACTIONS, Engine, EngineConfig, EngineError  # noqa: E402  (model.py put env on sys.path)
 from env.env import EXPLORE, EnvConfig  # noqa: E402
 from env.obs import FrameStack, Preprocessor  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_combat_steps)
+EXIT_REACHED = 3      # the script's exit code when the policy reached the level's exit (doom_loop.sh ends its run)
+GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
+GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
+SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
+
+
+def save_slot(savedir: Path) -> int | None:
+    """The slot to load from a save folder: SAVE_SLOT, else 0 (the plain
+    game's autosave pair), else None."""
+    for n in (SAVE_SLOT, 0):
+        if (savedir / f"doomsav{n}.dsg").exists():
+            return n
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +157,126 @@ class Observer:
 
 
 # ---------------------------------------------------------------------------
+# The inbox
+# ---------------------------------------------------------------------------
+
+class Inbox:
+    """Outside commands, one a line, appended to a plain file (the farm's
+    send_cmd); taken whole by renaming it, so a line written meanwhile lands
+    in a new file, never lost."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        if self.path.is_fifo():
+            self.path.unlink()      # the plain game's FIFO from an earlier launch
+
+    def take(self) -> list[str]:
+        try:
+            if self.path.stat().st_size == 0:
+                return []
+        except FileNotFoundError:
+            return []
+        tmp = self.path.with_name(self.path.name + f".taking.{os.getpid()}")
+        try:
+            os.replace(self.path, tmp)
+        except FileNotFoundError:
+            return []
+        lines = [l.strip() for l in tmp.read_text(errors="replace").splitlines() if l.strip()]
+        tmp.unlink(missing_ok=True)
+        return lines
+
+
+# ---------------------------------------------------------------------------
+# Consulting the VLM
+# ---------------------------------------------------------------------------
+
+def write_png(path: Path, rgb: np.ndarray, scale: int = 1) -> None:
+    """An RGB image [H, W, 3] as a PNG (no imaging library in the venv),
+    each pixel scale x scale."""
+    rgb = np.ascontiguousarray(np.repeat(np.repeat(rgb.astype(np.uint8), scale, 0), scale, 1))
+    h, w, _ = rgb.shape
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(h))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(png)
+    os.replace(tmp, path)
+
+
+MAP_VIEW_RULE = ("scale the mapshot to 320x200; its pixel (px, py) is the map point "
+                 "(x0 + px * upp, y0 + (h - py) * upp)")
+
+
+class Consult:
+    """The VLM's requests in a folder: request-<n>.json (why, the screenshot
+    shot-<n>.png, the automap map-<n>.png and its view, the state), answered
+    when request-<n>.answered appears. One pending at a time; while it is,
+    the driver is frozen. Requests left by an earlier driver are marked
+    answered (stale) at start."""
+
+    def __init__(self, folder: str | Path, every: float = 0.0):
+        self.dir = Path(folder)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.every = every            # game seconds between timer requests (0: never)
+        ids = [int(p.stem.split("-")[1]) for p in self.dir.glob("request-*.json")]
+        for n in ids:
+            done = self.dir / f"request-{n}.answered"
+            if not done.exists():
+                done.write_text("stale: an earlier driver\n")
+        self.n = max(ids, default=0) + 1
+        self.pending: int | None = None
+        self.last_tic = 0
+
+    def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
+        """Why to ask now, or None. Triggers: the timer (every > 0) only, for now."""
+        if self.pending is not None:
+            return None
+        if self.every > 0 and res.tics - self.last_tic >= self.every * 35:
+            return "timer"
+        return None
+
+    def ask(self, engine: Engine, d: dict, res: "DriveResult", why: str) -> dict:
+        """Save the screen and the automap, write the request, freeze. Returns
+        the decision after MAPSHOT's tic."""
+        n = self.n
+        self.n += 1
+        shot = self.dir / f"shot-{n}.png"
+        write_png(shot, engine.frame_rgb(), 3)
+        d2, events = _latest(engine, *engine.command("MAPSHOT"))
+        ev = next((e for e in events if e.get("event") == "mapshot"), None)
+        mapshot, view = None, None
+        if ev is not None and (engine.workdir / ev["file"]).exists():
+            mapshot = self.dir / f"map-{n}.png"
+            shutil.move(str(engine.workdir / ev["file"]), mapshot)
+            view = {k: ev[k] for k in ("x0", "y0", "upp", "w", "h")}
+            view["rule"] = MAP_VIEW_RULE
+        req = {
+            "id": n, "why": why, "frozen": True,
+            "screenshot": str(shot), "mapshot": str(mapshot) if mapshot else None, "map_view": view,
+            "state": {"x": d2.get("x"), "y": d2.get("y"), "angle": d2.get("angle"), "hp": d2.get("hp"),
+                      "sector": d2.get("sector"), "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
+                      "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),
+                      "mode": d2.get("mode"), "deaths": res.deaths, "decisions": res.n,
+                      "game_seconds": round(res.tics / 35, 1)},
+        }
+        tmp = self.dir / f"request-{n}.json.tmp"
+        tmp.write_text(json.dumps(req, indent=1))
+        os.replace(tmp, self.dir / f"request-{n}.json")
+        self.pending, self.last_tic = n, res.tics
+        return d2
+
+    def answer(self) -> int | None:
+        """Mark the pending request answered (the inbox's RESUME); its id."""
+        n, self.pending = self.pending, None
+        if n is not None:
+            (self.dir / f"request-{n}.answered").write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+        return n
+
+
+# ---------------------------------------------------------------------------
 # Driving
 # ---------------------------------------------------------------------------
 
@@ -123,13 +286,18 @@ class DriveConfig:
     max_decisions: int = 0            # 0: no limit
     lockstep: bool = True             # -rlenv: pace to 35 tics a second (the game waits for each decision)
     delay: float = 0.0                # seconds before each action, for watching
-    on_death: str = "respawn"         # respawn (RESPAWN, a new gun with give_gun) | stop
+    on_death: str = "respawn"         # respawn (RESPAWN, a new gun with give_gun) | load (the last save, else respawn) | stop
     give_gun: bool = False            # GIVEGUN at the start and each respawn, as training's rollouts
     gun_kit: bool = True
     gun_seed: int = 0
     waypoints: bool = False
     waypoint_mode: str = "corner"     # corner: engine routes (WAYPOINTS ROUTE); random: WAYPOINT RANDOM
     seed: int = 0                     # WAYPOINT RANDOM's points
+    inbox: str | None = None
+    save_every: float = 0.0           # game seconds between saves to SAVE_SLOT (0: none), with no monster on screen
+    save_hook: Callable[[], None] | None = None   # after every SAVE's decision (the farm copies the saves out)
+    consult_dir: str | None = None    # the VLM's requests (Consult); None: never asks
+    consult_every: float = 0.0        # game seconds between timer requests (0: never)
     verbose: bool = False             # a line a decision
 
 
@@ -145,6 +313,7 @@ class DriveResult:
     counts: np.ndarray = field(default_factory=lambda: np.zeros(len(ACTIONS), dtype=np.int64))
     wp_stats: list = field(default_factory=lambda: [0, 0])      # [set, reached]
     practice: dict = field(default_factory=lambda: dict(seen=0, spawned=0, picked=0, uniques=0))
+    saves: int = 0
 
 
 def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dict]]:
@@ -158,12 +327,14 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
 
 
 def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: DriveConfig,
-          log: Callable[[str], None] = print) -> DriveResult:
+          log: Callable[[str], None] = print, stop: Callable[[], bool] | None = None) -> DriveResult:
     """Drive a started game (d: its first decision) until the exit, a death
-    (on_death stop), combat (turn-based only) or max_decisions."""
+    (on_death stop), combat (turn-based only), max_decisions, QUIT in the
+    inbox, or stop() turning true."""
     res = DriveResult(first=d, last=d)
     obs_maker = Observer(engine, policy)
     obs = obs_maker.reset()
+    inbox = Inbox(cfg.inbox) if cfg.inbox else None
     dropped = 0
     start_sectors = d.get("sectors", 0)
     seeing = False
@@ -175,20 +346,59 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
     route = cfg.waypoint_mode == "corner"
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
+    save_tic = 0
+    consult = Consult(cfg.consult_dir, cfg.consult_every) if cfg.consult_dir else None
+    frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
+            if stop is not None and stop():
+                res.why = "stopped"
+                break
+            outside = inbox.take() if inbox else []
+            if "QUIT" in outside:
+                outside = outside[:outside.index("QUIT")]
+                quitting = True
+            else:
+                quitting = False
+            for line in outside:      # session commands go on their own, each to its decision
+                if line.split()[0] == "RESUME":
+                    n = consult.answer() if consult is not None else None
+                    if n is not None:
+                        log(f"[drive] consult {n} answered; driving on")
+                        if frozen_at is not None and cfg.lockstep:
+                            t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
+                        frozen_at = None
+                    continue
+                if line in ("SAVE", "SAVE 0"):
+                    line = f"SAVE {SAVE_SLOT}"
+                log(f"[drive] inbox: {line}")
+                d, events = _latest(engine, *engine.command(line))
+                if line.split()[0] == "LOAD":
+                    obs = obs_maker.reset()
+                    give_gun = False
+                elif line.split()[0] == "SAVE":
+                    res.saves += 1
+                    if cfg.save_hook:
+                        cfg.save_hook()
+            if quitting:
+                res.why = "QUIT"
+                break
+            if consult is not None and consult.pending is not None:
+                time.sleep(0.1)       # frozen: the game waits for the VLM's answer
+                continue
             if d.get("dead"):
                 res.deaths += 1
                 if cfg.on_death == "stop":
                     res.why = "the player died"
                     break
-                # Respawn and play on (2026-11-18), with a new gun.
-                log(f"[drive] the player died ({res.deaths}); respawning")
-                engine.send("RESPAWN")
+                slot = save_slot(engine.savedir) if cfg.on_death == "load" else None
+                again = "RESPAWN" if slot is None else f"LOAD {slot}"
+                log(f"[drive] the player died ({res.deaths}); {again}")
+                engine.send(again)
                 d, _ = _latest(engine, *engine.wait_decision())
                 obs = obs_maker.reset()
-                give_gun = cfg.give_gun
+                give_gun = cfg.give_gun and again == "RESPAWN"
                 continue
             keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
                                device, cfg.temperature)
@@ -203,7 +413,7 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
             dropped = 0
             if cfg.delay:
                 time.sleep(cfg.delay)
-            line, wp_asked = ACTIONS[a], False
+            line, wp_asked, saving = ACTIONS[a], False, False
             if give_gun:
                 # A random gun, as every training rollout starts with (GIVEGUN;
                 # a new one each respawn).
@@ -217,12 +427,19 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
                     and res.tics - wp_tic >= (wcfg.waypoint_gap if d.get("waypoint") is None else wcfg.waypoint_every):
                 line = f"WAYPOINT RANDOM {int(wp_rng.integers(0, 2 ** 31))} {int(wcfg.waypoint_min)};{line}"
                 wp_tic, wp_asked = res.tics, True
+            if cfg.save_every > 0 and res.tics - save_tic >= cfg.save_every * 35 and not d.get("monstervis"):
+                line = f"SAVE {SAVE_SLOT};{line}"
+                save_tic, saving = res.tics, True
             engine.send(line)
             res.counts[a] += 1
             prev = d
             d, events = _latest(engine, *engine.wait_decision())
             obs = obs_maker.push()
             res.n += 1
+            if saving:
+                res.saves += 1
+                if cfg.save_hook:
+                    cfg.save_hook()
             step_tics = max(int(d.get("tics") or 0), 0)
             res.tics += step_tics
             if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
@@ -256,14 +473,120 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
             if cfg.verbose:
                 log(f"[watch {res.n:4d}] {ACTIONS[a]:<8s} -> {d.get('mode', '?'):<8s} at ({d.get('x')},{d.get('y')}) "
                     f"sectors {d.get('sectors', 0) - start_sectors:+d} tics {d.get('tics')}")
+            elif res.tics // 350 != (res.tics - step_tics) // 350:      # every 10 s of game time
+                log(f"[drive] {res.tics / 35:6.0f} s  decisions {res.n}  sectors {d.get('sectors', 0) - start_sectors:+d}  "
+                    f"hp {d.get('hp')}  deaths {res.deaths}  waypoints {res.wp_stats[1]}/{res.wp_stats[0]}")
             if any(ev.get("event") == "exit" for ev in events):
                 res.why = "reached the exit"
                 break
+            why = consult.due(d, events, res) if consult is not None else None
+            if why:
+                d = consult.ask(engine, d, res, why)
+                obs = obs_maker.push()
+                frozen_at = time.monotonic()
+                log(f"[drive] consult {consult.pending} ({why}): waiting for the VLM")
     except KeyboardInterrupt:
         res.why = "interrupted"
     except EngineError as e:
-        log(f"[drive] game error: {e}")
-        res.why = "game error"
+        if engine.proc is not None and engine.proc.poll() == 0:
+            res.why = "the game was quit"     # a clean exit: the player quit it (a crash exits otherwise)
+        else:
+            log(f"[drive] game error: {e}")
+            res.why = "game error"
     res.last = d
     return res
 
+
+# ---------------------------------------------------------------------------
+# The farm's driver
+# ---------------------------------------------------------------------------
+
+def sync_saves(src: Path, dst: Path) -> None:
+    """Every save file of src newer than its copy in dst, copied over."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in src.iterdir():
+        t = dst / f.name
+        if f.is_file() and (not t.exists() or f.stat().st_mtime > t.stat().st_mtime):
+            shutil.copy2(f, t)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--iwad", required=True, help="the IWAD file to play")
+    p.add_argument("--warp", default="1 1", help="level, as -warp args (default: E1M1); a loaded save overrides it")
+    p.add_argument("--skill", type=int, default=3)
+    p.add_argument("--checkpoint", default=None, help="policy checkpoint (default: the newest runs/*/doom-runner.pt)")
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--temperature", type=float, default=1.0)
+    p.add_argument("--savedir", default=None,
+                   help="where the saves live across runs: copied into the game at launch (SAVE_SLOT, else slot 0, "
+                        "loaded when there is one), copied back after every SAVE")
+    p.add_argument("--inbox", default=None, help="a file of outside commands, one a line (the farm's /tmp/doom_cmd.txt)")
+    p.add_argument("--save-every", type=float, default=60.0, help="game seconds between saves (0: none)")
+    p.add_argument("--consult-dir", default=None,
+                   help="the VLM's requests (request-<n>.json, shot-<n>.png, map-<n>.png); the driver freezes on one "
+                        "until RESUME arrives in the inbox")
+    p.add_argument("--consult-every", type=float, default=0.0,
+                   help="game seconds between timer requests (default 0: never; no other trigger yet)")
+    p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
+                   help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
+    p.add_argument("--waypoints", action=argparse.BooleanOptionalAction, default=True,
+                   help="engine routes to the nearest unvisited room (WAYPOINTS ROUTE)")
+    p.add_argument("--give-gun", action=argparse.BooleanOptionalAction, default=False,
+                   help="a random gun at the start and each respawn, as training's rollouts (default: the player's own gear)")
+    p.add_argument("--lockstep", action=argparse.BooleanOptionalAction, default=True,
+                   help="-rlenv paced to 35 tics a second (default), or -rldrive: real time, not waiting for the policy")
+    p.add_argument("--capture-dir", default=None, help="continuous 15 s replay segments into this directory")
+    p.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--max-decisions", type=int, default=0)
+    p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--verbose", action="store_true", help="a line a decision")
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    seed = args.seed if args.seed is not None else int(time.time()) % 2 ** 31
+    torch.manual_seed(seed)
+    ckpt = Path(args.checkpoint) if args.checkpoint else default_checkpoint()
+    if ckpt is None or not ckpt.exists():
+        raise SystemExit("no checkpoint: pass --checkpoint, or train first (./train.sh)")
+    device = torch.device(args.device)
+    policy = load_policy(ckpt, device)
+    savedir = Path(args.savedir).expanduser().resolve() if args.savedir else None
+    if savedir is not None:
+        savedir.mkdir(parents=True, exist_ok=True)
+    cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
+                       extra_args=avatar_args(), step_timeout=120.0, capture_dir=args.capture_dir,
+                       savedir_template=str(savedir) if savedir is not None else None)
+    cfg.iwad = str(Path(args.iwad).resolve())
+    engine = Engine(cfg, tag="drive")
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
+    print(f"[drive] {ckpt} driving {Path(cfg.iwad).stem} on {device}, seed {seed}", flush=True)
+    d = engine.start()
+    save_hook = (lambda: sync_saves(engine.savedir, savedir)) if savedir is not None else None
+    slot = save_slot(engine.savedir) if savedir is not None else None
+    if slot is not None:
+        print(f"[drive] loading slot {slot}", flush=True)
+        d, _ = engine.command(f"LOAD {slot}")
+    dcfg = DriveConfig(temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep,
+                       on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed, waypoints=args.waypoints,
+                       seed=seed, inbox=args.inbox, save_every=args.save_every, save_hook=save_hook,
+                       consult_dir=args.consult_dir, consult_every=args.consult_every, verbose=args.verbose)
+    log = lambda s: print(s, flush=True)
+    res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
+    log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "
+        f"saves {res.saves}, waypoints {res.wp_stats[1]}/{res.wp_stats[0]}")
+    if res.why in ("QUIT", "stopped", "interrupted") and savedir is not None and engine.proc is not None:
+        try:                          # QUIT never saves: save first, as the farm's stop_all_games does
+            engine.command(f"SAVE {SAVE_SLOT}")
+            save_hook()
+        except EngineError as e:
+            log(f"[drive] final save failed: {e}")
+    engine.close()
+    return {"game error": GAME_ERROR, "reached the exit": EXIT_REACHED, "the game was quit": GAME_QUIT}.get(res.why, 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

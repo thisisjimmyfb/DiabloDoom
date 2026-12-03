@@ -15,8 +15,8 @@ The env finds the game at `build/src/chocolate-doom` and the IWAD at
 `wad/FreedoomPhase1/FREEDOOM1.WAD` by default (`EngineConfig.game`,
 `EngineConfig.iwad`).
 
-Layout (2026-12-02): `drive.py` (driving a game with the policy, and the
-acting that rollouts share), `model.py`, `envmake.py` and the
+Layout (2026-12-02): `drive.py` (driving a game with the policy: the farm's
+driver, and the acting that rollouts share), `model.py`, `envmake.py` and the
 `env/` package here; the training and eval code in `training/` (`train.py`,
 `learn.py`, `rollout.py`, `eval.py`, `automix.py`, `hub.py`). Run everything
 from this directory: `.venv/bin/python training/train.py`, `./train.sh`.
