@@ -1089,9 +1089,10 @@ def test_corner_waypoints():
 
 def test_drill_route():
     """The waypoint drill's waypoints are a route too (drill_waypoint_place
-    "route", 2026-11-29): WAYPOINTS ROUTE, and the point it draws counts as set;
-    "view" keeps WAYPOINT VIEW. Engine faked."""
-    for place, want in (("route", "WAYPOINTS ROUTE"), ("view", "WAYPOINT VIEW")):
+    "route", 2026-11-29): WAYPOINTS ROUTE, and the point it draws counts as set.
+    Engine faked."""
+    # for place, want in (("route", "WAYPOINTS ROUTE"), ("view", "WAYPOINT VIEW")):   ("view" removed 2026-12-03)
+    for place, want in (("route", "WAYPOINTS ROUTE"),):
         e = make_env(max_tics=100000, waypoints=True, drill_waypoint_place=place)
         sent = []
 

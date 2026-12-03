@@ -2506,11 +2506,8 @@ static void cmd_dispatch_one(const char *cmd)
         unsigned seed;
         RL_RouteClear();             // a single waypoint replaces a route (2026-11-29)
         T_EchoUnderRlenv(cmd);
-        // WAYPOINT VIEW <seed> [min] [max] (2026-11-24, the waypoint drill):
-        // a random point the player can walk to and see, near the view's centre.
-        // WAYPOINT DOOR <seed> [min] [max] [vmin] [vmax] (2026-11-24): past a closed
-        // door in view (RL_DoorPoint), else as WAYPOINT VIEW <seed> <vmin> <vmax>; a
-        // doorpoint event says which (line -1: the view point).
+        // (WAYPOINT VIEW / WAYPOINT DOOR, a point in view and one past a door in
+        // view, the waypoint drill's 2026-11-24 to 11-29, removed 2026-12-03.)
         // WAYPOINT FRONTIER (2026-11-25, the mixed rollouts'): on the walking path to
         // the nearest unvisited room, just past the first door on it, else in the room,
         // else 12 cells on the way (RL_FrontierPoint); a frontierpoint event (door: its
@@ -2544,34 +2541,6 @@ static void cmd_dispatch_one(const char *cmd)
             }
             else
                 printf("[WAYPOINT] frontier: no path to an unvisited room\n");
-        }
-        else if (cmd[8] != '\0' && !strncmp(cmd + 9, "DOOR ", 5) && sscanf(cmd + 14, "%u", &seed) == 1)
-        {
-            int min = 64, max = 384, vmin = 128, vmax = 384, line = -1;
-            sscanf(cmd + 14, "%*u %d %d %d %d", &min, &max, &vmin, &vmax);
-            if (RL_DoorPoint(seed, min, max, &x, &y, &line))
-            {
-                D_WaypointSet(x, y);
-                printf("[WAYPOINT] door line %d: %d %d\n", line, x, y);
-            }
-            else if (RL_ViewPoint(seed, vmin, vmax, &x, &y))
-            {
-                D_WaypointSet(x, y);
-                printf("[WAYPOINT] view %d %d\n", x, y);
-            }
-            RL_Emit("{\"event\":\"doorpoint\",\"line\":%d}", line);
-        }
-        else if (cmd[8] != '\0' && !strncmp(cmd + 9, "VIEW ", 5) && sscanf(cmd + 14, "%u", &seed) == 1)
-        {
-            int min = 0, max = 512;
-            sscanf(cmd + 14, "%*u %d %d", &min, &max);
-            if (RL_ViewPoint(seed, min, max, &x, &y))
-            {
-                D_WaypointSet(x, y);
-                printf("[WAYPOINT] view %d %d\n", x, y);
-            }
-            else
-                printf("[WAYPOINT] view: no point %d-%d away in view\n", min, max);
         }
         else if (cmd[8] != '\0' && !strncmp(cmd + 9, "RANDOM ", 7) && sscanf(cmd + 16, "%u", &seed) == 1)
         {

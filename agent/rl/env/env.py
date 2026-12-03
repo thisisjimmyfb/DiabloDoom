@@ -623,27 +623,20 @@ class EnvConfig:
     # no path (no unvisited room reachable). Its own minimum: path_ahead is
     # nearer than waypoint_min.
     # drill_waypoint_place: str = "path"
-    # "view" (2026-11-24): WAYPOINT VIEW, a point the player can walk to and see,
-    # drill_waypoint_min..drill_waypoint_max away, near the view's centre (path_ahead
-    # was often off to the side or behind, after a bend); path_ahead for a step when
-    # there is none in view.
-    # drill_waypoint_place: str = "view"   (2026-11-24 to 2026-11-29)
+    # drill_waypoint_place: str = "view"   (WAYPOINT VIEW, a point in view, 2026-11-24 to 11-29; removed 2026-12-03)
     # "route" (2026-11-29): the engine's WAYPOINTS ROUTE, as eval's "corner": the turns of
     # the walking path to the nearest unvisited room, doors included, one drawn at a
     # time, back on course after a fall -- "view" never led through a closed door (one
     # blocks the view), so nothing in the drills sent the policy to doors.
     drill_waypoint_place: str = "route"
     drill_waypoint_min: float = 128.0
-    drill_waypoint_max: float = 384.0
+    # drill_waypoint_max: float = 384.0   ("view"'s farthest, removed 2026-12-03)
     # The door drill (2026-11-24 to 2026-11-29, removed): DOORSPOT door_min (96)..door_max
     # (256) units in front of the door, facing it give or take door_jitter (20) degrees;
     # the next door after door_every (175) tics unreached (35 after a DOORSPOT that found none).
-    # The waypoint drill's doors (2026-11-24): this share of its waypoints try WAYPOINT
-    # DOOR first -- past a closed door in view, its approach drill_door_min..drill_door_max
-    # away, no teleport -- the view point when there is none.
-    # drill_door_share: float = 0.3
-    drill_door_share: float = 0.0     # off (2026-11-24): doors in view were rare (2 of 27 waypoints trying every time); the door drill's own groups instead
-    drill_door_min: int = 64
+    # drill_door_share: float = 0.3   (WAYPOINT DOOR, past a closed door in view, under "view"; 0 from
+    # 2026-11-24, removed 2026-12-03)
+    # drill_door_min: int = 64
     # The mixed rollouts' waypoints (2026-11-25): "frontier", WAYPOINT FRONTIER --
     # on the walking path to the nearest unvisited room, just past the first door
     # on it (reached by touch only), else the room's first cell; no count limit,
@@ -651,7 +644,7 @@ class EnvConfig:
     # waypoint_place's random sector points, waypoint_count (5) of them, which a
     # portal end paid in full unreached (mixed: 0.24 reached, +81 a rollout).
     mixed_waypoint_place: str = "frontier"
-    drill_door_max: int = 384
+    # drill_door_max: int = 384
     # Reached within this many map units of the player (2026-11-20, every
     # type; before, only the engine's touch, as a pickup): the env clears it.
     waypoint_reach: float = 96.0
@@ -748,9 +741,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._wp_count, self._wp_gap = self.cfg.waypoint_count, self.cfg.waypoint_gap
         self._wp_pending = False
-        self._wp_view_miss = False        # WAYPOINT VIEW found none last time: path_ahead next
-        self._wp_view_sent = False
-        self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]   # the waypoint is past a door; WAYPOINT DOOR sent; [set, reached]
+        self._wp_door, self._door_wp = False, [0, 0]   # the waypoint is past a door; [set, reached]
         self._shuts = 0                   # steps whose USE shut a door (logged only; paid into mechanism)
         self._wp_front_sent, self._wp_retry = False, 0   # WAYPOINT FRONTIER sent; tics before trying again after none
         self._route_asked, self._route_retry = False, 0   # WAYPOINTS ROUTE sent this step; no new one before this tic
@@ -1000,8 +991,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
-        self._wp_view_miss = False
-        self._wp_door, self._wp_door_sent, self._door_wp = False, False, [0, 0]
+        self._wp_door, self._door_wp = False, [0, 0]
         self._shuts = 0
         self._wp_front_sent, self._wp_retry = False, 0
         self._route_asked, self._route_retry = False, 0
@@ -1066,11 +1056,9 @@ class DiabloDoomEnv(gym.Env):
             if d.get("waypoint") is not None:
                 self._wp = tuple(d["waypoint"])
                 self._wp_stats[0] += 1
-                # WAYPOINT DOOR: its doorpoint event says whether it is past a door.
-                self._wp_door = (self._wp_door_sent and any(
-                    e.get("event") == "doorpoint" and e.get("line", -1) >= 0 for e in events)) or (
-                    self._wp_front_sent and any(      # WAYPOINT FRONTIER past a door (2026-11-25)
-                        e.get("event") == "frontierpoint" and e.get("door", -1) >= 0 for e in events))
+                # (WAYPOINT DOOR's doorpoint event too, until 2026-12-03)
+                self._wp_door = self._wp_front_sent and any(      # WAYPOINT FRONTIER past a door (2026-11-25)
+                    e.get("event") == "frontierpoint" and e.get("door", -1) >= 0 for e in events)
                 self._door_wp[0] += self._wp_door
                 self._wp_retry = 0
                 # WAYPOINT FRONTIER (2026-11-25): reached by touch only -- within
@@ -1087,7 +1075,6 @@ class DiabloDoomEnv(gym.Env):
                     self._wp, self._wp_door, self._wp_touch, self._wp_retry, self._wp_clear = None, False, False, 35, True
             else:
                 self._wp = None
-                self._wp_view_miss = self._wp_view_sent
                 self._wp_retry = 35 if self._wp_front_sent else 0   # no path: try again in a second
         wp = self._wp                     # the waypoint this step ran toward
 
@@ -1105,8 +1092,8 @@ class DiabloDoomEnv(gym.Env):
                 add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
                 self._wp_last = wp
             self._wp, self._wp_tic, self._wp_door, self._wp_touch = None, self._tics, False, False
-        # A waypoint past a door (WAYPOINT DOOR): only the engine's touch (it is
-        # within waypoint_reach of the closed door); the door drill's too, until 2026-11-29.
+        # A waypoint past a door (WAYPOINT FRONTIER's; WAYPOINT DOOR's until 2026-12-03): only
+        # the engine's touch (it is within waypoint_reach of the closed door); the door drill's too, until 2026-11-29.
         elif (wp is not None and "x" in d and self.cfg.waypoint_reach > 0 and not self._wp_door
               and not self._wp_touch
               and np.hypot(d["x"] - wp[0], d["y"] - wp[1]) <= self.cfg.waypoint_reach):
@@ -1626,23 +1613,13 @@ class DiabloDoomEnv(gym.Env):
         place = (cfg.drill_waypoint_place if drill else cfg.mixed_waypoint_place if self._type == "mixed"
                  else cfg.waypoint_place)
         near = cfg.drill_waypoint_min if drill else cfg.waypoint_min
-        self._wp_view_sent = False
-        self._wp_door_sent = False
         self._wp_front_sent = False
         if place == "frontier":
             if self._wp is None and age < self._wp_retry:
                 return None
             self._wp_tic, self._wp_pending, self._wp_front_sent = self._tics, True, True
             return "WAYPOINT FRONTIER"
-        if place == "view" and not self._wp_view_miss:
-            self._wp_tic, self._wp_pending, self._wp_view_sent = self._tics, True, True
-            seed = int(self.np_random.integers(0, 2 ** 31))
-            if self.np_random.random() < cfg.drill_door_share:
-                self._wp_door_sent = True
-                return (f"WAYPOINT DOOR {seed} {cfg.drill_door_min} {cfg.drill_door_max} "
-                        f"{int(near)} {int(cfg.drill_waypoint_max)}")
-            return f"WAYPOINT VIEW {seed} {int(near)} {int(cfg.drill_waypoint_max)}"
-        self._wp_view_miss = False
+        # (place "view": WAYPOINT VIEW / WAYPOINT DOOR, a point in view, 2026-11-24 to 12-03)
         # if cfg.waypoint_place == "sector":   (before the drill's own placement, 2026-11-24)
         if place == "sector" or (drill and ahead is None):
             # The engine picks the point; the step reads it back.

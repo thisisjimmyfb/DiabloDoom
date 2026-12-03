@@ -89,7 +89,7 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   - *Waypoints* (`--waypoints`, on by default): the env stands in for the
     VLM, which sets the engine's `WAYPOINT` in production. The waypoint drill
     follows routes (`WAYPOINTS ROUTE`, as eval's below, 2026-11-29; in view,
-    `WAYPOINT VIEW`, before, `drill_waypoint_place` "view"); mixed
+    `WAYPOINT VIEW`, before, `drill_waypoint_place` "view", removed 2026-12-03); mixed
     rollouts down the walking path to the nearest unvisited room, just past
     the first door on it (`WAYPOINT FRONTIER`, 2026-11-25, endless). `eval.py`
     (2026-11-29, `--waypoint-mode corner`, the default; `random` the old

@@ -124,14 +124,9 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
   - `WAYPOINT RANDOM <seed> [min]`: a random standable point of a sector next
     to the player's that it can walk into (doors it can open), min or more
     units away (else any 96 or more).
-  - `WAYPOINT VIEW <seed> [min] [max]` (2026-11-24, `RL_ViewPoint`, the
-    waypoint drill's): a random path-grid cell the player can walk to and see,
-    min..max units away (default 0..512), its floor within the vertical view,
-    within the narrowest of 10, 20 or 40 degrees of the facing that has one,
-    the walk at most 1.5x the straight line.
-  - `WAYPOINT DOOR <seed> [min] [max] [vmin] [vmax]` (2026-11-24,
-    `RL_DoorPoint`): past a closed door in view the player can walk to and
-    open, else as `WAYPOINT VIEW`; a `doorpoint` event.
+  - (`WAYPOINT VIEW` / `WAYPOINT DOOR`, a point in view and one past a door
+    in view, the waypoint drill's 2026-11-24 to 11-29: removed 2026-12-03, the
+    waypoint is on the map.)
   - `WAYPOINT CORNER [max]` (2026-11-29, `RL_CornerPoint`, eval's): on the
     walking path to the nearest unvisited room, the next point where it turns
     -- the farthest path cell the player can walk to in a straight line,
@@ -306,7 +301,7 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   - `proj_end` (a player projectile removed: `hits`, the monsters it damaged,
     direct or splash, each once; `type`; `fired`, the gametic of its `shot`;
     `self`, 1 when it hurt the player who fired it);
-  - `waypoint_reached`, `mapshot`, `doorspot`, `doorpoint`, `frontierpoint`, `cornerpoint`, `route`,
+  - `waypoint_reached`, `mapshot`, `doorspot`, `frontierpoint`, `cornerpoint`, `route`,
     `openspace`, `drilldist`.
 - **World setup:**
   - `MONSTERS HIDE` / `SHOW`: every living map monster out of the world

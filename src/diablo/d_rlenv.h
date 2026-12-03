@@ -64,10 +64,6 @@ void RL_EmitState(const char *why, int tics);
 // sector (the part it can walk to within it), min_dist or more away.
 boolean RL_SectorPoint(unsigned seed, int min_dist, int *x, int *y);
 
-// WAYPOINT VIEW (2026-11-24): a random point the player can walk to and
-// see, min_dist..max_dist away, as near the centre of the view as there is one.
-boolean RL_ViewPoint(unsigned seed, int min_dist, int max_dist, int *x, int *y);
-
 // DOORSPOT (2026-11-24, the door drill): the player teleported in front of
 // a random closed door it can open, facing it, the waypoint behind it.
 boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter);
@@ -76,10 +72,6 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter);
 // or plain wall (RL_SpotKind: decor, door, dooropen, switch, wall); a spot event.
 boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter);
 int RL_SpotKind(const char *name);
-
-// WAYPOINT DOOR (2026-11-24): the waypoint past a closed door in view the
-// player can walk to and open, no teleport; *line the door line.
-boolean RL_DoorPoint(unsigned seed, int min_dist, int max_dist, int *x, int *y, int *line);
 
 // WAYPOINT FRONTIER (2026-11-25): on the walking path to the nearest
 // unvisited room, past its first door (*door the door sector), else the room.
