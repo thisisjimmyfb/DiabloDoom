@@ -11,9 +11,9 @@ from env.env import GUN_NAMES
 GUN = {v: k for k, v in GUN_NAMES.items()}
 
 
-def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None):
+def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1"):
     return [{"type": kind, "combat": [1, shots, hits, 0, 0], "gun": GUN[gun], "waypoints": list(wp),
-             "scenes": scenes or {}} for _ in range(n)]
+             "scenes": scenes or {}, "map": map} for _ in range(n)]
 
 
 def batch(aim=10, proj=10, melee=10):
@@ -27,10 +27,11 @@ def test_key_values():
     c = drill_counts(recs("aim", n=4, hits=6) + recs("proj", n=2, gun="rocket", shots=3)
                      + recs("waypoint", n=2, wp=(10, 4))
                      + recs("id", n=1, scenes={"door": [4, 4, 0], "wall": [4, 1, 0], "decor": [2, 0, 1]}))
-    assert key_values("aim", c["aim"]) == {"hits": (6.0, 4)}
-    assert key_values("proj", c["proj"]) == {"rocket": (3.0, 2)}
-    assert key_values("waypoint", c["waypoint"]) == {"reach": (pytest.approx(0.4), 2)}
-    (right, n), = key_values("id", c["id"]).values()
+    one = {t: next(iter(envs.values())) for t, envs in c.items()}
+    assert key_values("aim", one["aim"]) == {"hits": (6.0, 4)}
+    assert key_values("proj", one["proj"]) == {"rocket": (3.0, 2)}
+    assert key_values("waypoint", one["waypoint"]) == {"reach": (pytest.approx(0.4), 2)}
+    (right, n), = key_values("id", one["id"]).values()
     assert right == pytest.approx((1.0 + 0.75 + 1.0 + 0.5) / 4) and n == 1
 
 
@@ -69,6 +70,28 @@ def test_collapse_gets_groups():
     assert mix.health["aim"] == pytest.approx(0.2)
     assert sum(a["aim"] for a in low[2:]) / 8 > 1 + 5 / 3
     assert all(a["proj"] >= 1 and a["melee"] >= 1 for a in low)
+
+
+def test_health_per_environment():
+    """Each map (and gun) is judged against its own best: a hard map after an
+    easy one isn't a collapse, and a map back in the rotation meets its old
+    bar; the gun the drill plays splits environments too."""
+    mix = make()
+    for _ in range(4):
+        mix.observe(recs("aim", hits=10, map="easy"))
+    for _ in range(4):
+        mix.observe(recs("aim", hits=3, map="hard"))
+    assert mix.health["aim"] == 1.0
+    for _ in range(4):
+        mix.observe(recs("aim", hits=4, map="easy"))
+    assert mix.health["aim"] == pytest.approx(0.4)
+    mix = make()
+    for _ in range(4):
+        mix.observe(recs("aim", hits=10, gun="pistol"))
+    mix.observe(recs("aim", hits=2, gun="shotgun"))
+    assert mix.health["aim"] == 1.0
+    mix.observe(recs("aim", hits=2, gun="pistol") + recs("aim", hits=2, gun="shotgun"))
+    assert mix.health["aim"] == pytest.approx((8 * 0.2 + 16 * 1.0) / 24)
 
 
 def test_floor():

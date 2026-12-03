@@ -288,9 +288,13 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   a key metric, averaged over `--auto-mix-window` (20) updates: aim and melee
   hits a rollout, proj each projectile gun's shots a rollout (the worst gun
   counts), waypoint the share of waypoints reached, id the share of right
-  scene actions. Health is that against the drill's own best (which decays
-  0.5% an update; never counted below a floor -- 1 hit or shot a rollout,
-  10% reach -- so a value near zero reads as collapsed); a drill more than `--auto-mix-deadzone` (0.25) under its
+  scene actions. Health is that against the drill's own best per environment
+  (2026-12-03: the drill map, and the gun in aim, melee and proj; one drill-wide
+  best before, so a hard map after an easy one read as a collapse), averaged
+  over the environments by rollouts; an environment needs 16 rollouts in the
+  window to count. A best decays 0.5% an update while its environment is
+  played, and never counts below a floor -- 1 hit or shot a rollout,
+  10% reach -- so a value near zero reads as collapsed; a drill more than `--auto-mix-deadzone` (0.25) under its
   best is in need, need squared. Every `--auto-mix-every` (10) updates the
   auto groups are shared by need, a drill taking at most `--auto-mix-cap` (2)
   of them, the rest evenly; each update every drill gains its share as credit
@@ -414,15 +418,15 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   into `runs/<name>/replays/<IWAD>_<map>/` (e.g. `FREEDOOM1_E1M1/`; an env
   moving to another map records into that map's folder), and `train.py
   --capture-eval` records the held-out eval envs into `replays/eval<i>/`.
-  Each file is 15 s of game time at 35 fps, named
-  `diablodoom_YYYYMMDD_HHMMSS_mmm.mp4` by the wall-clock time it was queued.
-  Segments run across episode resets (a reset shows as a cut). Capture
-  doesn't change the game. A captured env produces roughly 5 game-minutes of
   Those first envs are the first groups (aim, proj, ...), so `--capture-types
   waypoint,id` (2026-12-03) records instead the first `--capture-envs` envs
   (1 when 0) of the first group of each listed type, into
   `replays/<type>/<IWAD>_<map>/`; that group keeps its type through
   `--mix auto=N`.
+  Each file is 15 s of game time at 35 fps, named
+  `diablodoom_YYYYMMDD_HHMMSS_mmm.mp4` by the wall-clock time it was queued.
+  Segments run across episode resets (a reset shows as a cut). Capture
+  doesn't change the game. A captured env produces roughly 5 game-minutes of
   footage per real minute, so watch disk use on long runs.
 - **No blit (`--noblit`, the default):** the games launch with `-noblit`,
   which skips the SDL blit nobody sees in a headless game: about 4x more

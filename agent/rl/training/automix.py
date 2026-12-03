@@ -5,7 +5,9 @@ groups go, update by update, to the drills that have slipped furthest below
 their own best.
 
 - Health: each drill has key metrics, averaged over the last `window`
-  updates: aim and melee hits a rollout; proj each projectile gun's shots a
+  updates per environment (2026-12-03: the drill map and, for aim, melee and
+  proj, the gun; a hard map read as a collapse against an easy map's best
+  before, and the auto groups chased the map rotation): aim and melee hits a rollout; proj each projectile gun's shots a
   rollout (the worst gun counts, so one collapsing gun shows); waypoint the
   share of waypoints reached; id the share of correct scene actions (USE at
   doors and switches, no USE at opening doors, walls and decorations, no fire
@@ -13,8 +15,11 @@ their own best.
   window doesn't set a bar that can never be met again. A best counts as at
   least the key's `FLOOR` (2026-12-01), so a value near zero reads as
   collapsed, not as noise against a best near zero. Health is
-  current / best, capped at 1; a key with fewer than `min_rollouts` rollouts in
-  the window isn't judged.
+  current / best, capped at 1, per environment against that environment's own
+  best (its decay only while it is played, so a map back in the rotation meets
+  its old bar), averaged over the environments weighted by rollouts; an
+  environment with fewer than `env_min` rollouts in the window, or a key with
+  fewer than `min_rollouts` in all, isn't judged.
 - Need: 1 - health, zero inside the `deadzone` (window noise), then
   squared, so a deep collapse outweighs mild dips.
 - Shares: every `every` updates, the auto groups are shared in proportion to
@@ -39,14 +44,21 @@ ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", 
             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))
 
 
-def drill_counts(recs: list[dict]) -> dict[str, dict[str, float]]:
-    """One update's counters per drill type from its rollout records."""
-    out: dict[str, dict[str, float]] = {}
+def env_key(r: dict) -> str:
+    """A rollout's environment for health (2026-12-03): its map, and its gun in the combat drills."""
+    gun = r.get("gun") if r.get("type") in ("aim", "melee", "proj") else None
+    return f"{r.get('map')}|{gun}"
+
+
+# def drill_counts(recs: list[dict]) -> dict[str, dict[str, float]]:   (per drill alone until 2026-12-03)
+def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
+    """One update's counters per drill type and environment from its rollout records."""
+    out: dict[str, dict[str, dict[str, float]]] = {}
     for r in recs:
         t = r.get("type")
         if t is None:
             continue
-        c = out.setdefault(t, {})
+        c = out.setdefault(t, {}).setdefault(env_key(r), {})
         c["n"] = c.get("n", 0) + 1
         combat = r.get("combat") or [0, 0, 0]
         if t in ("aim", "melee"):
@@ -90,7 +102,8 @@ def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
 
 class AutoMix:
     def __init__(self, base: dict[str, int], extras: int, window: int = 20, every: int = 10, decay: float = 0.995,
-                 deadzone: float = 0.25, cap: int = 2, min_rollouts: int = 30, warn_after: int = 50):
+                 deadzone: float = 0.25, cap: int = 2, min_rollouts: int = 30, warn_after: int = 50,
+                 env_min: int = 16):
         self.types = [t for t, k in base.items() if k > 0]
         if not self.types:
             raise ValueError("auto groups need a drill in --mix to go to")
@@ -98,6 +111,7 @@ class AutoMix:
         self.extras = extras
         self.window, self.every, self.decay = window, every, decay
         self.deadzone, self.cap, self.min_rollouts, self.warn_after = deadzone, cap, min_rollouts, warn_after
+        self.env_min = min(env_min, min_rollouts)   # an environment never needs more than a whole key
         # a drill's most auto groups; never so few that the caps can't take them all
         self.most = {t: min(extras, max(cap, -(-extras // len(self.types)))) for t in self.types}
         self.hist: list[dict] = []
@@ -120,22 +134,28 @@ class AutoMix:
         """Add an update's drill rollouts; health refreshed, shares every `every` updates."""
         self.hist = (self.hist + [drill_counts(recs)])[-self.window:]
         self.seen += 1
-        for k in self.best:
-            self.best[k] *= self.decay
+        # for k in self.best:   (every best decayed every update until 2026-12-03)
+        #     self.best[k] *= self.decay
         for t in self.types:
-            summed: dict[str, float] = {}
+            summed: dict[str, dict[str, float]] = {}
             for h in self.hist:
-                for name, v in h.get(t, {}).items():
-                    summed[name] = summed.get(name, 0) + v
-            hs = []
-            for key, (val, n) in key_values(t, summed).items():
-                if n < self.min_rollouts:
-                    continue
-                k = f"{t}:{key}"
-                self.best[k] = max(self.best.get(k, 0.0), val)
-                best = max(self.best[k], FLOOR.get(key, 0.0))
-                if best > 0:
-                    hs.append(min(1.0, val / best))
+                for env, cs in h.get(t, {}).items():
+                    s = summed.setdefault(env, {})
+                    for name, v in cs.items():
+                        s[name] = s.get(name, 0) + v
+            acc: dict[str, list[float]] = {}            # key -> [rollout-weighted health, rollouts]
+            for env, cs in summed.items():
+                for key, (val, n) in key_values(t, cs).items():
+                    if n < self.env_min:
+                        continue
+                    k = f"{t}:{key}:{env}"
+                    self.best[k] = max(self.best.get(k, 0.0) * self.decay, val)
+                    best = max(self.best[k], FLOOR.get(key, 0.0))
+                    if best > 0:
+                        a = acc.setdefault(key, [0.0, 0.0])
+                        a[0] += n * min(1.0, val / best)
+                        a[1] += n
+            hs = [h / n for h, n in acc.values() if n >= self.min_rollouts]
             self.health[t] = min(hs) if hs else 1.0
         if self.seen % self.every == 0:
             self._decide()
@@ -193,9 +213,12 @@ class AutoMix:
         if (s.get("base"), s.get("extras")) != (self.base, self.extras):
             print(f"[automix] the checkpoint's mix {s.get('base')} + auto={s.get('extras')} differs from --mix "
                   f"{self.base} + auto={self.extras}: bests kept, credit and shares start again")
-            self.best = dict(s.get("best", {}))
+            self.best = {k: v for k, v in s.get("best", {}).items() if "|" in k}
             return
-        self.hist, self.best = list(s["hist"]), dict(s["best"])
+        # a checkpoint from before 2026-12-03 keeps per-drill bests and counters: dropped, not compared per environment
+        self.best = {k: v for k, v in s["best"].items() if "|" in k}
+        old = any(not isinstance(v, dict) for h in s["hist"] for cs in h.values() for v in cs.values())
+        self.hist = [] if old else list(s["hist"])
         self.credit, self.shares = dict(s["credit"]), dict(s["shares"])
         self.health, self.seen, self.over = dict(s["health"]), int(s["seen"]), int(s["over"])
 
