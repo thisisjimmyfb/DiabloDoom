@@ -47,6 +47,8 @@ def test_resume(tmp_path):
     assert sorted(f.name for f in run_dir.glob("*.pt")) == ["doom-runner.pt"], "one checkpoint file"
     assert torch.load(run_dir / "doom-runner.pt", weights_only=False)["iteration"] == 1
     assert [r["iteration"] for r in metrics(run_dir, "train")] == [0, 1]
+    # --onnx (2026-12-03): the end of the run writes the policy as .onnx, or says why not (no export extra)
+    assert (run_dir / "doom-runner.onnx").exists() or "[onnx] not written" in o, o[-2000:]
     assert [r["iteration"] for r in metrics(run_dir, "eval")] == [0, 1, 2], \
         "a baseline eval, then one after every update"
     for r in metrics(run_dir, "eval"):              # --eval-type mixed (the default, 2026-12-03): waypoints set

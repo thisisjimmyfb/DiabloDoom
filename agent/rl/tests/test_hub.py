@@ -157,3 +157,20 @@ def test_hub_fetch_checkpoint(tmp_path, monkeypatch):
     assert hub_fetch_checkpoint("u/m", dest) is None
     monkeypatch.setenv("PATH", "/nonexistent")
     assert hub_fetch_checkpoint("u/m", dest) is None
+
+
+def test_hub_upload_carries_onnx(tmp_path, monkeypatch):
+    """A push stages the checkpoint's .onnx beside it (2026-12-03) when it is at
+    least as new as the checkpoint; one left from an older checkpoint stays behind."""
+    from hub import HubUploader
+    from model import ONNX_NAME
+    run = tmp_path / "run"
+    run.mkdir()
+    save_checkpoint(run / CKPT_NAME, {"iteration": 1})
+    (run / ONNX_NAME).write_bytes(b"onnx")
+    up = HubUploader.__new__(HubUploader)
+    up.dir = run / "hub"
+    assert (up._stage(run / CKPT_NAME) / ONNX_NAME).read_bytes() == b"onnx"
+    old = time.time() - 100
+    os.utime(run / ONNX_NAME, (old, old))
+    assert not (up._stage(run / CKPT_NAME) / ONNX_NAME).exists()

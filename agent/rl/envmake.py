@@ -23,6 +23,13 @@ DEFAULT_OBS_DEPTH = True
 # EnvConfig.map; an engine with the shm v3 map plane): new runs have it, a
 # checkpoint keeps its own (checkpoint_obs_map).
 DEFAULT_OBS_MAP = True
+# The run's one checkpoint, in --run-dir and in the Hub repo: replaced
+# (atomically) after every update. Its iteration is inside it ("iteration").
+# Here (2026-12-03, model.py's before) so hub.py and drive.py name it without torch.
+CKPT_NAME = "doom-runner.pt"
+# Its policy as ONNX (2026-12-03, export_onnx.py): the actor alone, written
+# beside it with each Hub push and at a run's end, for drive.py without torch.
+ONNX_NAME = "doom-runner.onnx"
 
 def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
              slots_dir: str | None, slots: list[int], capture_dir: str | None = None,

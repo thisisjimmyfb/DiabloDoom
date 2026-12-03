@@ -2,7 +2,9 @@
 the checkpoint is pulled before training (hub_pull) and pushed back while
 it runs (HubUploader), and eval.py downloads it (hub_fetch_checkpoint).
 Everything goes through the `hf` CLI (logged in with `hf auth login`), so
-the venv needs no extra package. Used by train.py and eval.py."""
+the venv needs no extra package. Used by train.py and eval.py, and
+(2026-12-03) drive.py, which fetches the .onnx policy (hub_fetch): torch is
+imported only where a checkpoint is read, so that needs none."""
 
 from __future__ import annotations
 
@@ -15,9 +17,9 @@ import sys
 import time
 from pathlib import Path
 
-import torch
-
-from model import CKPT_NAME, load_latest_checkpoint
+# import torch   (at the top until 2026-12-03; hub_pull's own now, so drive.py's hub_fetch needs no torch)
+# from model import CKPT_NAME, load_latest_checkpoint
+from envmake import CKPT_NAME, ONNX_NAME
 
 HUB_FILE = CKPT_NAME   # the same name in the repo (its history is the repo's commits)
 
@@ -66,26 +68,32 @@ def hub_files(repo: str) -> list[str]:
         sys.exit(f"[hub] {e}")
 
 
-def hub_fetch_checkpoint(repo: str, dest: Path) -> Path | None:
-    """Download just the repo's checkpoint into dest (for eval.py).
-    Returns its path, or None (with the reason printed) when the repo has
-    none or can't be reached (or the hf CLI isn't on PATH)."""
+def hub_fetch(repo: str, name: str, dest: Path) -> Path | None:
+    """Download one file of the repo into dest (2026-12-03; the checkpoint
+    alone before, hub_fetch_checkpoint). Returns its path, or None (with the
+    reason printed) when the repo has none or can't be reached (or the hf CLI
+    isn't on PATH). hf skips the download when dest's copy is current."""
     if shutil.which("hf") is None:
-        print("[hub] the hf CLI isn't on PATH")
+        print("[hub] the hf CLI isn't on PATH (pip install huggingface_hub)")
         return None
     try:
-        if HUB_FILE not in _hub_files(repo):
-            print(f"[hub] {repo} has no {HUB_FILE} yet")
+        if name not in _hub_files(repo):
+            print(f"[hub] {repo} has no {name} yet")
             return None
     except HubError as e:
         print(f"[hub] {e}")
         return None
-    out = subprocess.run([_hf(), "download", repo, HUB_FILE, "--local-dir", str(dest)],
+    out = subprocess.run([_hf(), "download", repo, name, "--local-dir", str(dest)],
                          capture_output=True, text=True)
     if out.returncode != 0:
-        print(f"[hub] cannot download {repo}/{HUB_FILE}: {(out.stderr or out.stdout).strip()[-500:]}")
+        print(f"[hub] cannot download {repo}/{name}: {(out.stderr or out.stdout).strip()[-500:]}")
         return None
-    return dest / HUB_FILE
+    return dest / name
+
+
+def hub_fetch_checkpoint(repo: str, dest: Path) -> Path | None:
+    """Download just the repo's checkpoint into dest (for eval.py)."""
+    return hub_fetch(repo, HUB_FILE, dest)
 
 
 # The repo holds just the checkpoint: a run on a fresh machine resumes the
@@ -101,6 +109,8 @@ def hub_pull(repo: str, run_dir: Path) -> Path | None:
     training resumes from it, unless run_dir's checkpoint is at that
     iteration or a newer one (then the local run wins). Returns the new
     checkpoint, or None."""
+    import torch
+    from model import load_latest_checkpoint
     files = hub_files(repo)
     if HUB_FILE not in files:
         print(f"[hub] {repo} has no {HUB_FILE} yet")
@@ -133,7 +143,8 @@ UPLOAD_TRIES = 3          # at the end of a run (finish); during it, the next sa
 
 
 class HubUploader:
-    """Pushes the checkpoint to the repo as HUB_FILE, in the background
+    """Pushes the checkpoint to the repo as HUB_FILE (and, 2026-12-03, its
+    ONNX_NAME beside it when that is at least as new), in the background
     (one upload at a time; a push while one is running is skipped). It is
     staged in run_dir/hub/upload first, so the next save can't change it
     mid-upload. The hf output goes to run_dir/hub_upload.log. A stuck
@@ -193,6 +204,9 @@ class HubUploader:
         shutil.rmtree(staged, ignore_errors=True)
         staged.mkdir(parents=True)
         shutil.copyfile(ckpt, staged / HUB_FILE)
+        onnx = ckpt.with_name(ONNX_NAME)       # one exported for an older checkpoint stays behind
+        if onnx.exists() and onnx.stat().st_mtime >= ckpt.stat().st_mtime:
+            shutil.copyfile(onnx, staged / ONNX_NAME)
         return staged
 
     def push(self, ckpt: Path, it: int) -> bool:

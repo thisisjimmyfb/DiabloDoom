@@ -8,6 +8,9 @@
   and the live drive below act through the same code.
 - load_policy / default_checkpoint: the policy from a checkpoint, at the
   observation size it was trained on.
+- OnnxPolicy (2026-12-03): the policy from its .onnx (export_onnx.py), run by
+  onnxruntime with numpy (pick_keys_np, keys_to_actions_np): no torch, so the
+  Muse VM installs only the `drive` extra. --hub-repo downloads it.
 - Observer: the live game's frame (and depth) -> the 4-frame stack the
   policy was trained on (env.obs, as DiabloDoomEnv builds it).
 - drive: one live game driven by the policy, decision by decision: a gun at
@@ -33,6 +36,7 @@ included), and an inbox SAVE or SAVE 0 goes there too.
 Usage (from agent/rl):
     .venv/bin/python drive.py --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --checkpoint runs/stage1/doom-runner.pt \\
         --savedir ~/doomfarm/save --inbox /tmp/doom_cmd.txt --capture-dir /tmp/doomshots
+    .venv/bin/python drive.py --iwad ... --hub-repo user/name     # the repo's doom-runner.onnx, no torch needed
 """
 
 from __future__ import annotations
@@ -51,14 +55,21 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
-import torch
 
-from model import (KEYS, Policy, avatar_args, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_size,
-                   get_privileged_info,
-                   key_logp, keys_to_actions, load_policy_weights, load_weights)
-from env import ACTIONS, Engine, EngineConfig, EngineError  # noqa: E402  (model.py put env on sys.path)
-from env.env import EXPLORE, EnvConfig  # noqa: E402
+from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
+from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
+from env.env import EXPLORE, USE, USE_PRESS, EnvConfig  # noqa: E402
 from env.obs import FrameStack, Preprocessor  # noqa: E402
+
+# torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
+try:
+    import torch
+    from model import (Policy, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_size,
+                       get_privileged_info, key_logp, keys_to_actions, load_policy_weights, load_weights)
+except ModuleNotFoundError as e:
+    if e.name != "torch":
+        raise
+    torch = None
 
 HERE = Path(__file__).resolve().parent
 MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_combat_steps)
@@ -109,14 +120,82 @@ def act(policy: Policy, obs, priv, device: torch.device,
         return keys, key_logp(logits, keys), keys_to_actions(keys)
 
 
+_K = {k: i for i, k in enumerate(KEYS)}
+
+
+def pick_keys_np(logits: np.ndarray, temperature: float, rng: np.random.Generator) -> np.ndarray:
+    """pick_keys in numpy (2026-12-03, the .onnx policy's): keys 0/1 at a temperature."""
+    if temperature <= 0:
+        return (logits > 0).astype(np.float32)
+    p = 1.0 / (1.0 + np.exp(-logits.astype(np.float64) / temperature))
+    return (rng.random(p.shape) < p).astype(np.float32)
+
+
+def keys_to_actions_np(keys: np.ndarray) -> np.ndarray:
+    """model.keys_to_actions in numpy (2026-12-03): [N, N_KEYS] 0/1 -> ACTIONS indices."""
+    k = keys.astype(bool)
+
+    def axis(a, b):
+        return (k[:, _K[a]] & ~k[:, _K[b]]).astype(np.int64) + 2 * (k[:, _K[b]] & ~k[:, _K[a]]).astype(np.int64)
+    press = 18 * axis("W", "S") + 6 * axis("A", "D") + 2 * axis("L", "R") + k[:, _K["CTRL"]].astype(np.int64)
+    use = np.where(press == 0, USE, press + (USE_PRESS - 1))
+    return np.where(k[:, _K["USE"]], use, press)
+
+
 # ---------------------------------------------------------------------------
 # The policy
 # ---------------------------------------------------------------------------
 
 def default_checkpoint() -> Path | None:
-    """The newest run checkpoint (runs/*/doom-runner.pt)."""
-    found = sorted(HERE.glob("runs/*/doom-runner.pt"), key=lambda p: p.stat().st_mtime)
+    """The newest run checkpoint (runs/*/doom-runner.pt; without torch, 2026-12-03, runs/*/doom-runner.onnx)."""
+    name = CKPT_NAME if torch is not None else ONNX_NAME
+    found = sorted(HERE.glob(f"runs/*/{name}"), key=lambda p: p.stat().st_mtime)
     return found[-1] if found else None
+
+
+class OnnxPolicy:
+    """The policy from its .onnx (2026-12-03, export_onnx.py): the keys' logits
+    on the CPU through onnxruntime; obs_size / obs_depth / obs_map from the
+    file's metadata, for Observer, as a Policy has them."""
+
+    def __init__(self, path: Path):
+        try:
+            import onnxruntime as ort
+        except ModuleNotFoundError:
+            raise SystemExit(f"{path}: a .onnx policy needs onnxruntime (install the drive extra: "
+                             f"uv pip install --python .venv/bin/python -e '.[drive]')")
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 3
+        self.sess = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+        meta = self.sess.get_modelmeta().custom_metadata_map
+        keys = json.loads(meta.get("keys", "[]"))
+        if keys != list(KEYS):
+            raise SystemExit(f"{path}: the policy's keys {keys} aren't this game's ({', '.join(KEYS)})")
+        self.obs_size = tuple(json.loads(meta["obs_size"]))
+        self.obs_depth, self.obs_map = meta["obs_depth"] == "1", meta["obs_map"] == "1"
+        self.iteration = int(meta["iteration"]) if "iteration" in meta else None
+
+    def logits(self, obs: np.ndarray) -> np.ndarray:
+        return self.sess.run(["logits"], {"obs": np.ascontiguousarray(obs, dtype=np.uint8)})[0]
+
+
+def decide(policy, obs: np.ndarray, d: dict, device, temperature: float, rng: np.random.Generator) -> int:
+    """One live decision's ACTIONS index, from a Policy (act) or an OnnxPolicy (numpy)."""
+    if isinstance(policy, OnnxPolicy):
+        return int(keys_to_actions_np(pick_keys_np(policy.logits(obs[None]), temperature, rng))[0])
+    _, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
+                    device, temperature)
+    return int(a_t[0])
+
+
+def open_policy(path: Path, device):
+    """A .onnx (OnnxPolicy) or a .pt checkpoint (load_policy, needs torch)."""
+    if path.suffix == ".onnx":
+        return OnnxPolicy(path)
+    if torch is None:
+        raise SystemExit(f"{path}: a .pt checkpoint needs torch; drive its .onnx instead "
+                         f"(--hub-repo, or export_onnx.py where torch is)")
+    return load_policy(path, device)
 
 
 def load_policy(path: Path, device: torch.device) -> Policy:
@@ -142,7 +221,7 @@ class Observer:
     jump: a start, a respawn, a LOAD), and the automap after it when the
     policy has the map (2026-12-03, as DiabloDoomEnv adds it)."""
 
-    def __init__(self, engine: Engine, policy: Policy):
+    def __init__(self, engine: Engine, policy):
         w, h = policy.obs_size
         self.engine, self.depth, self.map = engine, policy.obs_depth, policy.obs_map
         self.pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
@@ -399,7 +478,7 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
     return d, events
 
 
-def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: DriveConfig,
+def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
           log: Callable[[str], None] = print, stop: Callable[[], bool] | None = None) -> DriveResult:
     """Drive a started game (d: its first decision) until the exit, a death
     (on_death stop), combat (turn-based only), max_decisions, QUIT in the
@@ -416,6 +495,7 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
     # next point on reaching one, back on course after a fall, done once its room
     # is visited), a new one when none is active; random, WAYPOINT RANDOM.
     wcfg, wp_rng, wp_tic = EnvConfig(), np.random.default_rng(cfg.seed), -10 ** 9
+    act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
     route = cfg.waypoint_mode == "corner"
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
@@ -477,9 +557,9 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
                 if consult is not None:
                     consult.struggle.reset(res.tics, d)
                 continue
-            keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
-                               device, cfg.temperature)
-            a = int(a_t[0])
+            # keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
+            #                    device, cfg.temperature)   (a Policy alone until 2026-12-03)
+            a = decide(policy, obs, d, device, cfg.temperature, act_rng)
             if d.get("mode") != EXPLORE:
                 # Combat (turn-based only): in training every action is dropped here.
                 dropped += 1
@@ -593,8 +673,15 @@ def parse_args(argv=None):
     p.add_argument("--iwad", required=True, help="the IWAD file to play")
     p.add_argument("--warp", default="1 1", help="level, as -warp args (default: E1M1); a loaded save overrides it")
     p.add_argument("--skill", type=int, default=3)
-    p.add_argument("--checkpoint", default=None, help="policy checkpoint (default: the newest runs/*/doom-runner.pt)")
-    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--checkpoint", default=None,
+                   help="policy checkpoint, .pt or .onnx (default: the newest runs/*/doom-runner.pt; "
+                        "without torch, runs/*/doom-runner.onnx)")
+    p.add_argument("--hub-repo", default=None,
+                   help="Hugging Face model repo (e.g. user/name): drive its doom-runner.onnx, downloaded into "
+                        "--hub-dir (current copies aren't fetched again; uses the hf CLI)")
+    p.add_argument("--hub-dir", default=str(HERE / "runs" / "hub-drive"), help="where --hub-repo's policy lands")
+    p.add_argument("--device", default="cuda" if torch is not None and torch.cuda.is_available() else "cpu",
+                   help="a .pt policy's device (a .onnx runs on the CPU)")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--savedir", default=None,
                    help="where the saves live across runs: copied into the game at launch (SAVE_SLOT, else slot 0, "
@@ -628,12 +715,22 @@ def parse_args(argv=None):
 def main(argv=None) -> int:
     args = parse_args(argv)
     seed = args.seed if args.seed is not None else int(time.time()) % 2 ** 31
-    torch.manual_seed(seed)
-    ckpt = Path(args.checkpoint) if args.checkpoint else default_checkpoint()
+    if torch is not None:
+        torch.manual_seed(seed)
+    if args.hub_repo:
+        sys.path.insert(0, str(HERE / "training"))
+        from hub import hub_fetch
+        ckpt = hub_fetch(args.hub_repo, ONNX_NAME, Path(args.hub_dir))
+        if ckpt is None:
+            raise SystemExit(f"no policy from {args.hub_repo} (see above)")
+    else:
+        ckpt = Path(args.checkpoint) if args.checkpoint else default_checkpoint()
     if ckpt is None or not ckpt.exists():
-        raise SystemExit("no checkpoint: pass --checkpoint, or train first (./train.sh)")
-    device = torch.device(args.device)
-    policy = load_policy(ckpt, device)
+        raise SystemExit("no checkpoint: pass --checkpoint or --hub-repo, or train first (./train.sh)")
+    device = torch.device(args.device) if torch is not None else None
+    policy = open_policy(ckpt, device)
+    if isinstance(policy, OnnxPolicy):
+        device = "cpu (onnxruntime" + (f", iteration {policy.iteration})" if policy.iteration is not None else ")")
     savedir = Path(args.savedir).expanduser().resolve() if args.savedir else None
     if savedir is not None:
         savedir.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,12 @@ dependencies = [
 # train.py. On the RTX 5080 (Blackwell) install the CUDA 12.8 build:
 #   uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu128
 train = ["torch>=2.7"]
+# Writing the policy as doom-runner.onnx (export_onnx.py; train.py with each Hub
+# push and at a run's end): torch.onnx needs both. The training machine's.
+export = ["onnx>=1.16", "onnxscript>=0.2"]
+# drive.py with a .onnx policy and no torch (the Muse VM): onnxruntime runs it,
+# huggingface_hub's hf CLI downloads it (--hub-repo).
+drive = ["onnxruntime>=1.18", "huggingface_hub>=0.34"]
 # tests/ (./test.sh installs it when missing). The trainer tests also need torch.
 test = ["pytest>=8"]
 

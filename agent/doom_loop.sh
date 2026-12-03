@@ -132,6 +132,10 @@ fi
 RL_DIR="${RL_DIR:-$REPO/agent/rl}"
 RL_PY="${RL_PY:-$RL_DIR/.venv/bin/python}"
 POLICY_CKPT="${POLICY_CKPT:-}"            # empty: drive.py's default, the newest agent/rl/runs/*/doom-runner.pt
+# A Hugging Face model repo (2026-12-03, e.g. user/name): each driver launch
+# drives its doom-runner.onnx, fetched when the repo's is newer (drive.py
+# --hub-repo; the drive extra, no torch). Wins over POLICY_CKPT.
+POLICY_HUB="${POLICY_HUB:-}"
 POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"
 POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5 --save-every 30"
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
@@ -470,7 +474,11 @@ launch_driver() {
     local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
                 --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY"
                 --consult-stuck "$CONSULT_STUCK")
-    [ -n "$POLICY_CKPT" ] && args+=(--checkpoint "$POLICY_CKPT")
+    if [ -n "$POLICY_HUB" ]; then
+        args+=(--hub-repo "$POLICY_HUB")
+    elif [ -n "$POLICY_CKPT" ]; then
+        args+=(--checkpoint "$POLICY_CKPT")
+    fi
     [ "$HEADLESS" = 1 ] || args+=(--no-headless)
     [ "$CAPTURE" = 1 ] && args+=(--capture-dir "$SHOTDIR")
     # shellcheck disable=SC2206

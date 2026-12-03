@@ -50,6 +50,7 @@ from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, ca
                    save_checkpoint, load_latest_checkpoint, CKPT_NAME)
 from automix import AutoMix, reassign
 from hub import HubUploader, add_hub_args, hub_pull
+from export_onnx import try_export_checkpoint  # noqa: E402  (agent/rl, 2026-12-03)
 from env import cleanup_stale  # noqa: E402  (model.py put env on sys.path)
 from env.vector import GroupVecEnv  # noqa: E402
 from rollout import (heldout_eval, make_heldout_vec, nvtx, print_eval, print_eval_delta, run_rollouts, sample_group_options,
@@ -87,6 +88,9 @@ def parse_args():
                    help="the held-out eval's rollout type (2026-12-03): mixed, the map's monsters and waypoints "
                         "(the mixed rollouts' frontier placement), or maze, monsters hidden and no waypoints "
                         "(every eval before 2026-12-03)")
+    p.add_argument("--onnx", action=argparse.BooleanOptionalAction, default=True,
+                   help="write the policy as doom-runner.onnx beside the checkpoint with each Hub push and at the "
+                        "end, uploaded with it (export_onnx.py; skipped with a warning without the export extra)")
     p.add_argument("--capture-eval", action="store_true",
                    help="also record the eval envs (<run-dir>/replays/eval<i>/)")
     p.add_argument("--auto-mix-every", type=int, default=10,
@@ -261,6 +265,7 @@ def main():
             automix.load_state_dict(ck["automix"])
         del ck
     hub = HubUploader(args.hub_repo, run_dir) if args.hub_repo and args.hub_upload else None
+    onnx_warned: list = []                  # --onnx: the missing-extra warning once
     if args.hub_repo and not args.hub_upload:
         print(f"[hub] --no-hub-upload: not pushing to {args.hub_repo}")
     saved_it = None                         # the last iteration saved by this run
@@ -549,6 +554,8 @@ def main():
             })
             saved_it = it
             if hub is not None and args.hub_every > 0 and (it + 1) % args.hub_every == 0:
+                if args.onnx and not hub.busy():    # the .onnx of this checkpoint goes up with it
+                    try_export_checkpoint(ckpt_path, onnx_warned)
                 if not hub.push(ckpt_path, it):
                     print(f"[hub] iteration {hub.it} is still uploading; skipped iteration {it}")
 
@@ -587,6 +594,8 @@ def main():
         vec.close()
         if eval_vec is not None:
             eval_vec.close()
+        if args.onnx and saved_it is not None and not unhealthy:
+            try_export_checkpoint(run_dir / CKPT_NAME, onnx_warned)
         if hub is not None:
             if unhealthy:
                 hub.finish(None, None)      # wait for a running upload; start none

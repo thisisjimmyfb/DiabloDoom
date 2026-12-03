@@ -37,7 +37,8 @@ N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, 
 # workers don't import torch; re-exported here under the same names.
 # ---------------------------------------------------------------------------
 
-from envmake import AVATAR_PWAD, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, avatar_args, make_env  # noqa: E402,F401
+from envmake import (AVATAR_PWAD, CKPT_NAME, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE,  # noqa: E402,F401
+                     ONNX_NAME, avatar_args, make_env)
 
 
 def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: str | None = None,
@@ -237,18 +238,29 @@ class Policy(nn.Module):
                 layer_init(nn.Linear(16 * conv_w * conv_h, 512), std=0.0),   # zero: no effect at the start
             )
 
-    def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
+    def features(self, obs: torch.Tensor) -> torch.Tensor:
         x = obs.float() / 255.0
         if self.obs_map:
             x, m = x[:, :-1], x[:, -1:]
-            h = self.trunk[-1](self.trunk[:-1](x) + self.map_enc(m))    # the trunk's last ReLU over both
-        else:
-            h = self.trunk(x)
+            return self.trunk[-1](self.trunk[:-1](x) + self.map_enc(m))    # the trunk's last ReLU over both
+        return self.trunk(x)
+
+    def head_logits(self, h: torch.Tensor) -> torch.Tensor:
         logits = self.policy_head(h)
         if MASKED_KEYS and logits.shape[-1] == N_KEYS:
             mask = torch.zeros(N_KEYS, dtype=torch.bool, device=logits.device)
             mask[[_K[k] for k in MASKED_KEYS]] = True
             logits = logits.masked_fill(mask, MASK_LOGIT)
+        return logits
+
+    def actor_logits(self, obs: torch.Tensor) -> torch.Tensor:
+        """The keys' logits alone (2026-12-03): what acting needs, and all the
+        .onnx export holds (export_onnx.py)."""
+        return self.head_logits(self.features(obs))
+
+    def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
+        h = self.features(obs)
+        logits = self.head_logits(h)
         value = self.value_head(torch.cat([h.detach(), priv], dim=1)).squeeze(1)
         if aux:
             return logits, value, self.gun_head(h)
@@ -928,9 +940,7 @@ def atomic_torch_save(obj, path: Path) -> None:
     _fsync_dir(path.parent)
 
 
-# The run's one checkpoint, in --run-dir and in the Hub repo: replaced
-# (atomically) after every update. Its iteration is inside it ("iteration").
-CKPT_NAME = "doom-runner.pt"
+# CKPT_NAME = "doom-runner.pt"   (here until 2026-12-03; envmake.py's now, imported above)
 
 
 def save_checkpoint(path: Path, state: dict) -> None:

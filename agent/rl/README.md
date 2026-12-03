@@ -11,6 +11,16 @@ cd agent/rl
 uv venv .venv && uv pip install --python .venv/bin/python -e .
 ```
 
+Extras (2026-12-03, `pyproject.toml`): `train` (torch), `export` (onnx and
+onnxscript: training writes the policy as `doom-runner.onnx`), `drive`
+(onnxruntime and huggingface_hub's `hf`: `drive.py` with a `.onnx` policy and
+no torch, the Muse VM's) and `test`. A Muse VM driving a policy needs only:
+
+```sh
+uv venv .venv && uv pip install --python .venv/bin/python -e '.[drive]'
+.venv/bin/python drive.py --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --hub-repo thisisjimmy/DoomRunner
+```
+
 The env finds the game at `build/src/chocolate-doom` and the IWAD at
 `wad/FreedoomPhase1/FREEDOOM1.WAD` by default (`EngineConfig.game`,
 `EngineConfig.iwad`).
@@ -404,8 +414,17 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   newer one. While training, the newest checkpoint is uploaded as
   `doom-runner.pt` every `--hub-every` (200) updates and at the end, in the
   background, one upload at a time, so the repo's commit history ("iteration
-  N") is the checkpoint history. Only the checkpoint goes up; metrics and
-  logs stay local. Uses the `hf` CLI (`hf auth login` once, with a write
+  N") is the checkpoint history. Only the checkpoint goes up, with its
+  policy as `doom-runner.onnx` (2026-12-03, `--onnx`, on by default:
+  `export_onnx.py`, written before each push and at the end; the actor alone,
+  observation in, the keys' logits out, its observation settings and
+  iteration in the file's metadata; skipped with a warning without the
+  `export` extra, and one older than the checkpoint is never uploaded with
+  it); metrics and logs stay local. `export_onnx.py <checkpoint> [out]`
+  converts any checkpoint by hand. `drive.py --hub-repo user/name` drives the
+  repo's `.onnx` with onnxruntime, no torch (`--hub-dir`, default
+  `runs/hub-drive`; `hf download` skips a current copy), and `--checkpoint`
+  takes a `.onnx` too; the farm's `POLICY_HUB` passes it. Uses the `hf` CLI (`hf auth login` once, with a write
   token); its output goes to `<run-dir>/hub_upload.log`. An upload that
   prints no progress for 5 minutes, or runs over 30, is killed (logged as
   `killed`): during training the next save retries, and at the end the
@@ -535,7 +554,10 @@ this directory works the same. One file per module, plus shared fixtures
   `--maps all`, progress saves (frontier), tic budgets, checkpoints, RNG
   restore and `--obs-size`.
 - `test_hub.py`: the Hub pull and push, stuck uploads and `eval.py`'s
-  download (with a fake `hf`).
+  download (with a fake `hf`); a push carries a current `.onnx`, never a stale one.
+- `test_onnx.py`: the numpy acting matches torch's; the exported actor gives
+  PyTorch's logits and drives the same (skipped without the export and drive
+  extras).
 - `test_rollout.py`: group starts, warm-up actions and the key-to-action
   mapping.
 - `test_learn.py`: advantages (chain decay too), value targets, the update
