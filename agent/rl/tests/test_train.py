@@ -17,9 +17,11 @@ pytestmark = pytest.mark.game
 HERE = Path(__file__).resolve().parents[1]
 WAD = HERE.parents[1] / "wad"
 PY = sys.executable
-# Small and fast: one group of two short rollouts, one held-out map.
+# Small and fast: one group of two short rollouts, one held-out map, short
+# held-out evals (2026-12-02: the default 4200 tics made each eval about 16 s,
+# most of the file's time; the iterations are 3 s).
 TINY = ["--groups", "1", "--mix", "mixed=1", "--group-size", "2", "--max-tics", "300",
-        "--eval-maps", "1 5", "--eval-episodes", "1"]
+        "--eval-maps", "1 5", "--eval-episodes", "1", "--eval-max-tics", "140"]
 
 
 def train(run_dir: Path, *args: str) -> str:
