@@ -170,6 +170,8 @@ static patch_t *WP_Patch(void)
     return lump >= 0 ? W_CacheLumpNum(lump, PU_CACHE) : NULL;
 }
 
+static pixel_t *wp_dest;     // the buffer WP_DrawAt draws into (2026-12-03: the replay's copy)
+
 static void WP_DrawAt(fixed_t wx, fixed_t wy, const byte *trans)
 {
     subsector_t *ss;
@@ -212,8 +214,10 @@ static void WP_DrawAt(fixed_t wx, fixed_t wy, const byte *trans)
             for (; y < end; y++)
                 if (y >= viewwindowy && y < viewwindowy + viewheight)
                 {
-                    I_VideoBuffer[y * SCREENWIDTH + x] = trans[src[(y - stop) * ph / h - col->topdelta]];
-                    RL_DepthPixel(x, y, depth);     // 2026-11-24: in the depth input too, at its own distance
+                    // I_VideoBuffer[y * SCREENWIDTH + x] = trans[src[(y - stop) * ph / h - col->topdelta]];
+                    wp_dest[y * SCREENWIDTH + x] = trans[src[(y - stop) * ph / h - col->topdelta]];
+                    if (wp_dest == I_VideoBuffer)
+                        RL_DepthPixel(x, y, depth);     // 2026-11-24: in the depth input too, at its own distance
                 }
             col = (column_t *) ((byte *) col + col->length + 4);
         }
@@ -228,8 +232,21 @@ void D_WaypointDraw(void)
         return;
     if (!wp_trans_ok)
         WP_BuildTrans();
+    wp_dest = I_VideoBuffer;
     if (wp_next_on)
         WP_DrawAt(wp_nx, wp_ny, wp_trans_next);     // under the current where they overlap
     if (wp_on)
         WP_DrawAt(wp_x, wp_y, wp_trans);
+}
+
+// The replay's copy of a frame (2026-12-03, D_ReplayTick): the current point's skull,
+// never the screen, so the policy's frame and depth stay without it.
+void D_WaypointDrawTo(pixel_t *buf)
+{
+    if (!wp_on || players[consoleplayer].mo == NULL || gamestate != GS_LEVEL || automapactive)
+        return;
+    if (!wp_trans_ok)
+        WP_BuildTrans();
+    wp_dest = buf;
+    WP_DrawAt(wp_x, wp_y, wp_trans);
 }

@@ -112,7 +112,9 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
   (`DC_WP_CORE`, gray 101, apart from the map's walls; a 7x7 bright green
   square with a black edge before), nothing while off the map. The scene's
   menu skull (`M_SKULL1`/`2` on the green ramp, blinking, standing on the
-  floor, shown through walls) is no longer drawn.
+  floor, shown through walls; the current point only) is drawn in the replay
+  video alone (`D_WaypointDrawTo` on the replay's copy of each frame, in
+  `D_ReplayTick`): never on the screen, the policy's frame or its depth.
   Touched as a pickup is (the player's box and a 20-radius thing overlap,
   its floor within the player's height), it is cleared with a
   `waypoint_reached` event. The state line carries `waypoint` [x, y] while

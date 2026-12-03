@@ -46,6 +46,7 @@
 #include "../tables.h"
 #include "m_argv.h"
 #include "d_rlenv.h"
+#include "d_waypoint.h"
 
 // Declared here once (their definitions' headers aren't included).
 boolean D_OnMuseVM(void);   // d_progress.c
@@ -271,6 +272,9 @@ void D_ReplayTick(void)
     replay_frame_audio[replay_head] = replay_audio_write;
     memcpy(replay_buffer + (replay_head * REPLAY_FRAME_SIZE),
            I_VideoBuffer, REPLAY_FRAME_SIZE);
+    // The waypoint skull, in the video only (2026-12-03): the scene the
+    // policy sees has none.
+    D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
     replay_head = (replay_head + 1) % REPLAY_MAXFRAMES;
     if (replay_count < REPLAY_MAXFRAMES) replay_count++;
 

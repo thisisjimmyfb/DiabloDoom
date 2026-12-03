@@ -23,7 +23,9 @@ boolean D_WaypointGetNext(int *x, int *y);
 // "waypoint_reached" event.
 void D_WaypointTick(void);
 
-// From HU_Drawer: the marker.
+// From HU_Drawer: the marker (not called since 2026-12-03; the automap draws the waypoint).
 void D_WaypointDraw(void);
+// The current point's skull into a copy of the frame: the replay's (2026-12-03).
+void D_WaypointDrawTo(pixel_t *buf);
 
 #endif
