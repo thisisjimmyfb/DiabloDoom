@@ -1503,10 +1503,20 @@ void AM_drawMarks(void)
 
 }
 
-// The WAYPOINT (2026-11-18): a black-outlined square in the marker colour (DC_WP_CORE).
+// The WAYPOINT (2026-11-18): a black-outlined square in the marker colour (DC_WP_CORE);
+// 2026-12-03 a filled dark green square, WP_DISC_W x WP_DISC_H pixels at any zoom (square
+// on screen, whose pixels show 1.2 times as tall as wide; a circle at first, too small
+// to see in the policy's 128x80), written to fb
+// (V_DrawFilledBox writes the screen, never the offscreen map's buffer).
+// #define WP_DISC_W 8
+// #define WP_DISC_W 6
+#define WP_DISC_W 7
+// #define WP_DISC_H 7
+// #define WP_DISC_H 5
+#define WP_DISC_H 6
 static void AM_drawWaypoint(void)
 {
-    int wx, wy, fx, fy;
+    int wx, wy, fx, fy, i, j;
 
     fixed_t mx, my;
 
@@ -1517,10 +1527,18 @@ static void AM_drawWaypoint(void)
     AM_rotatePoint(&mx, &my);
     fx = CXMTOF(mx);
     fy = CYMTOF(my);
-    if (fx < f_x + 3 || fx > f_x + f_w - 4 || fy < f_y + 3 || fy > f_y + f_h - 4)
+    // if (fx < f_x + 3 || fx > f_x + f_w - 4 || fy < f_y + 3 || fy > f_y + f_h - 4)
+    fx -= WP_DISC_W / 2;
+    fy -= WP_DISC_H / 2;
+    if (fx < f_x || fx + WP_DISC_W > f_x + f_w || fy < f_y || fy + WP_DISC_H > f_y + f_h)
         return;
-    V_DrawFilledBox(fx - 3, fy - 3, 7, 7, D_Color(DC_WP_EDGE));
-    V_DrawFilledBox(fx - 2, fy - 2, 5, 5, D_Color(DC_WP_CORE));
+    for (j = 0; j < WP_DISC_H; j++)
+        for (i = 0; i < WP_DISC_W; i++)
+            fb[(fy + j) * f_w + fx + i] = D_Color(DC_WP_CORE);
+    // The circle's test, per pixel: dx = 2i+1-W, dy = 2j+1-H, drawn where
+    // dx*dx*H*H + dy*dy*W*W <= W*W*H*H.
+    // V_DrawFilledBox(fx - 3, fy - 3, 7, 7, D_Color(DC_WP_EDGE));
+    // V_DrawFilledBox(fx - 2, fy - 2, 5, 5, D_Color(DC_WP_CORE));
 }
 
 void AM_drawCrosshair(int color)

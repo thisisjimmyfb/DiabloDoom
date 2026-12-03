@@ -95,8 +95,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     (2026-11-29, `--waypoint-mode corner`, the default; `random` the old
     neighbouring-sector point): a route (`WAYPOINTS ROUTE`) -- the turns of the
     walking path to the nearest unvisited room, at most 384 units apart, past a
-    closed door blocking it, the current one drawn green and one ahead a
-    darker greenish yellow (the first point 96 or more units on) (2026-11-30, the state's `waypoint_next`); where the way turns
+    closed door blocking it, the current one drawn on the map as a dark green
+    square (2026-12-03; in the scene as a green skull, and one ahead a darker
+    greenish yellow, before); where the way turns
     more than 30 degrees from the way it came, swing points (2026-11-30) take the
     turn in steps of at most 30, so the next point is on screen where the last is
     reached. The engine draws the

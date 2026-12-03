@@ -452,7 +452,7 @@ void HU_Drawer(void)
 
     T_DrawHUD();  // turn-based mode indicator (no-op in real-time)
     T_DrawHealthBars();  // enemy health bars (both modes, 10 s fade)
-    D_WaypointDraw();    // WAYPOINT: the menu-skull marker
+    // D_WaypointDraw();    // WAYPOINT: the menu-skull marker (in the scene until 2026-12-03; the automap's square alone now)
     T_DrawFloatText();  // floating hit damage text, above the health bar
     ST_DrawLootBorder();  // magic+ picked up: tier-coloured border around the avatar (3.5 s)
 }
