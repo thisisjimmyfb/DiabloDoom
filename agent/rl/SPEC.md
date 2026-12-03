@@ -169,7 +169,7 @@ The train line shows `kills`, the hitscan hit rate, `proj` (monsters hit per pro
 - **mixed**: the rotating maps, map monsters and waypoints (production).
 - Removed: **combat** (2026-11-24, its groups to aim, proj and melee) and **door** (2026-11-24 to 2026-11-29: teleported in front of a closed door, the waypoint behind it; the policy opened doors in the other drills without it; the engine keeps `DOORSPOT`).
 
-maze and mixed rotate over the IWAD/map pairs with the frontier and the tic budget. Held-out eval runs `mixed` since 2026-12-03 (`--eval-type`; `maze` before): the map's monsters and the mixed rollouts' frontier waypoints, its rows adding `eval_waypoints` [set, reached], `eval_death_rate` and `eval_kills`. Each row of `rollouts.jsonl` carries its `type`.
+maze and mixed rotate over the IWAD/map pairs with the frontier and the tic budget. Held-out eval runs `mixed` since 2026-12-03 (`--eval-type`; `maze` before): the map's monsters and the mixed rollouts' frontier waypoints, its rows adding `eval_waypoints` [set, reached], `eval_death_rate` and `eval_kills`. Eval env i plays seed 6i (2026-12-03, `EVAL_SEED_STRIDE`; seed 0 for all before, so every eval rollout had GIVEGUN's same gun, the plasma rifle): fixed across evals, and the 8 envs cover every gun. Each row of `rollouts.jsonl` carries its `type`.
 
 #### How a rollout ends
 

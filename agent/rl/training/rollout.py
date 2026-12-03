@@ -213,17 +213,27 @@ def make_heldout_vec(iwads, eval_maps, args, slots, capture_root: Path | None):
     return vec, labels
 
 
+# Eval env i's seed is EVAL_SEED_STRIDE * i (2026-12-03): GIVEGUN's hash over
+# consecutive seeds repeats (seeds 0-7: 4 guns); stride 6 gives 8 envs every gun
+# (plasma, rocket, chaingun, shotgun twice, pistol, fists, BFG; probed on both IWADs).
+EVAL_SEED_STRIDE = 6
+
+
 def heldout_eval(vec: GroupVecEnv, labels: list[str], policy: Policy, device: torch.device,
                  eval_type: str = "maze") -> dict:
-    # Fixed starts (seed 0, no warm-up) and a fixed action-sampling seed,
+    # Fixed starts (env i seed EVAL_SEED_STRIDE * i, no warm-up) and a fixed action-sampling seed,
     # so evals are comparable over time: the same weights play the same
     # games. The RNG is forked, so training's own RNG stream is untouched.
+    # Seed 0 for every env until 2026-12-03: every eval rollout drew the same
+    # gun (GIVEGUN 3, the plasma rifle); a seed each spreads them over the guns.
     with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
         torch.manual_seed(0)
         # type maze (2026-11-20; untyped seed 0 drew the same: monsters hidden, no waypoints);
         # eval_type (train.py --eval-type, 2026-12-03): mixed plays the map's monsters and its waypoints
-        recs = run_rollouts(vec, policy, device, [{"seed": 0, "group": -1, "warmup": [], "type": eval_type}
-                                                 for _ in labels])
+        # recs = run_rollouts(vec, policy, device, [{"seed": 0, "group": -1, "warmup": [], "type": eval_type}
+        #                                          for _ in labels])
+        recs = run_rollouts(vec, policy, device, [{"seed": EVAL_SEED_STRIDE * i, "group": -1, "warmup": [],
+                                                   "type": eval_type} for i in range(len(labels))])
     per_map: dict[str, list[dict]] = {}
     for m, r in zip(labels, recs):
         per_map.setdefault(m, []).append(r)

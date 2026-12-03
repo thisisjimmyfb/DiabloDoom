@@ -113,3 +113,22 @@ def test_keys_to_actions():
     k = torch.bernoulli(torch.full((64, len(KEYS)), 0.5))
     assert torch.equal(unpack_keys(pack_keys(k)), k)
     assert pick_keys(torch.tensor([[2.0, -2.0] * 4 + [0.5]]), 0).tolist() == [[1.0, 0.0] * 4 + [1.0]]
+
+
+def test_heldout_eval_seeds(monkeypatch):
+    """Held-out eval (2026-12-03): each env its own fixed seed, the same every
+    eval -- seed 0 for all gave every rollout the same gun (GIVEGUN's seed)."""
+    import torch
+    import rollout
+    got = []
+
+    def fake(vec, policy, device, opts):
+        got.append([o["seed"] for o in opts])
+        return [{"sectors_gained": 0, "waypoints": [0, 0], "death": 0, "combat": [0, 0, 0, 0, 0], "exit": 0,
+                 "ret": 0.0} for _ in opts]
+    monkeypatch.setattr(rollout, "run_rollouts", fake)
+    labels = ["A 1 1", "A 1 1", "B 1 2", "B 1 2"]
+    for _ in range(2):
+        rollout.heldout_eval(None, labels, None, torch.device("cpu"), "mixed")
+    assert got[0] == got[1], "the same seeds every eval: comparable over time"
+    assert len(set(got[0])) == len(labels), "a seed each"
