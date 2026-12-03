@@ -2021,6 +2021,27 @@ def test_depth_preprocess():
     assert st.reset(out).shape == (8, 80, 128) and (st.push(out)[6:] == out).all()
 
 
+@pytest.mark.game
+def test_map_channel():
+    """The map (2026-12-03, EnvConfig.map): one more channel after the frame
+    stack, the engine's egocentric automap in grayscale -- the seen walls
+    drawn, and turning turns it (the player's own spot stays put at the
+    centre); a dropped action keeps it with the stack."""
+    e = make_env(map=True, engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        obs, _ = e.reset(seed=0)
+        n = e.cfg.frame_stack * (2 if e.cfg.depth else 1)
+        assert obs.shape == (n + 1, e.cfg.height, e.cfg.width) == e.observation_space.shape
+        before = obs[-1].copy()
+        assert (before > 0).sum() > 50, "the seen walls"
+        turn = ACTIONS.index("PRESS L")
+        for _ in range(8):
+            obs, *_ = e.step(turn)
+        assert (obs[-1] != before).sum() > 50, "it turns with the facing"
+    finally:
+        e.close()
+
+
 def test_shot_aim_by_pellet():
     """Aim by pellet (2026-11-28): a shot pays aim for its share of pellets
     that hit, aim_off for each missed pellet by how far beside the monster

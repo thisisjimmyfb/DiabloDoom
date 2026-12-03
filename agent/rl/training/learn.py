@@ -16,7 +16,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth, checkpoint_obs_size,
+from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
+                   checkpoint_obs_map, checkpoint_obs_size,
                    MAX_ENT, key_dist, key_entropy, key_logp, load_latest_checkpoint, load_optimizer_state,
                    load_policy_weights, unpack_keys,
                    load_weights, make_optimizer, restore_rng)
@@ -259,7 +260,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
         nonlocal alive
         fired = (out.detach() > 0).any(0)
         alive = fired if alive is None else alive | fired
-    hook = policy.trunk.register_forward_hook(watch)
+    hook = policy.trunk[-1].register_forward_hook(watch)     # the features' ReLU (the map's added before it)
     try:
         nonfinite = _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act,
                                    old_lp, adv, ret, stats, gun)
@@ -659,10 +660,16 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
         if args.obs_depth != DEFAULT_OBS_DEPTH:
             print(f"[ckpt] {run_dir} was trained {'with' if args.obs_depth else 'without'} depth: it keeps that "
                   f"(new runs: {'with' if DEFAULT_OBS_DEPTH else 'without'}; start a new --run-dir for those)")
+        # The map too (2026-12-03).
+        args.obs_map = checkpoint_obs_map(ckpt)
+        if args.obs_map != DEFAULT_OBS_MAP:
+            print(f"[ckpt] {run_dir} was trained {'with' if args.obs_map else 'without'} the map: it keeps that "
+                  f"(new runs: {'with' if DEFAULT_OBS_MAP else 'without'}; start a new --run-dir for those)")
     else:
         args.obs_size = tuple(asked) if asked is not None else DEFAULT_OBS_SIZE
         args.obs_depth = DEFAULT_OBS_DEPTH
-    policy = Policy(obs_size=args.obs_size, depth=args.obs_depth).to(device)
+        args.obs_map = DEFAULT_OBS_MAP
+    policy = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map).to(device)
     # optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)   (one group, before 2026-11-28)
     optimizer = make_optimizer(policy, args.lr)
     random.seed(args.seed)
@@ -688,7 +695,7 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
     ref = None
     if args.ref:
         require_obs_size(args.ref, args.obs_size, "--ref", args.obs_depth)
-        ref = Policy(obs_size=args.obs_size, depth=args.obs_depth).to(device)
+        ref = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map).to(device)
         load_policy_weights(ref, load_weights(args.ref))
         ref.eval()
         for prm in ref.parameters():

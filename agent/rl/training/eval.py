@@ -294,6 +294,7 @@ def main():
         print(f"[eval] --obs-size ignored: {ckpt} was trained at {policy.obs_size[0]}x{policy.obs_size[1]}")
     args.obs_size = policy.obs_size          # the env frames match the checkpoint
     args.obs_depth = policy.obs_depth
+    args.obs_map = policy.obs_map
     if args.iwad:
         watch(args, ckpt, policy, device)
     else:

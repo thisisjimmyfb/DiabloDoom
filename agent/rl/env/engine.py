@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[3]
-DEFAULT_GAME = REPO / "build" / "src" / "chocolate-doom"
+DEFAULT_GAME = Path(os.environ.get("DIABLODOOM_GAME") or REPO / "build" / "src" / "chocolate-doom")   # the env var: another build (2026-12-03)
 DEFAULT_IWAD = REPO / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
 
 SHM_MAGIC = 0x42464444  # 'DDFB'

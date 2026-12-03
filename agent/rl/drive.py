@@ -53,7 +53,8 @@ from typing import Callable
 import numpy as np
 import torch
 
-from model import (KEYS, Policy, avatar_args, checkpoint_obs_depth, checkpoint_obs_size, get_privileged_info,
+from model import (KEYS, Policy, avatar_args, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_size,
+                   get_privileged_info,
                    key_logp, keys_to_actions, load_policy_weights, load_weights)
 from env import ACTIONS, Engine, EngineConfig, EngineError  # noqa: E402  (model.py put env on sys.path)
 from env.env import EXPLORE, EnvConfig  # noqa: E402
@@ -129,7 +130,8 @@ def load_policy(path: Path, device: torch.device) -> Policy:
         raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
                          f"{len(KEYS)} ({', '.join(KEYS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
-    policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt)).to(device)
+    policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt),
+                    map=checkpoint_obs_map(ckpt)).to(device)
     load_policy_weights(policy, weights)
     policy.eval()
     return policy
@@ -137,23 +139,34 @@ def load_policy(path: Path, device: torch.device) -> Policy:
 
 class Observer:
     """A live game's frames as the policy's 4-frame stack (reset after a
-    jump: a start, a respawn, a LOAD)."""
+    jump: a start, a respawn, a LOAD), and the automap after it when the
+    policy has the map (2026-12-03, as DiabloDoomEnv adds it)."""
 
     def __init__(self, engine: Engine, policy: Policy):
         w, h = policy.obs_size
-        self.engine, self.depth = engine, policy.obs_depth
+        self.engine, self.depth, self.map = engine, policy.obs_depth, policy.obs_map
         self.pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
+        self.map_pre = Preprocessor(engine.width, engine.height, w, h) if self.map else None
         self.stack = FrameStack(4, h, w)
 
     def _screen(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()
+        self._pal = pal
         return self.pre(pix, pal, self.engine.depth() if self.depth else None)
 
+    def _with_map(self, obs: np.ndarray) -> np.ndarray:
+        if not self.map:
+            return obs
+        m = self.engine.automap()
+        if m is None:
+            raise SystemExit("the policy sees the automap; this engine has none (shm before v3): rebuild it")
+        return np.concatenate([obs, self.map_pre(m, self._pal)[None]])
+
     def reset(self) -> np.ndarray:
-        return self.stack.reset(self._screen())
+        return self._with_map(self.stack.reset(self._screen()))
 
     def push(self) -> np.ndarray:
-        return self.stack.push(self._screen())
+        return self._with_map(self.stack.push(self._screen()))
 
 
 # ---------------------------------------------------------------------------

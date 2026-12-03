@@ -19,6 +19,10 @@ DEFAULT_OBS_SIZE = (128, 80)     # (W, H): width, height of each observation fra
 # A depth channel beside each grayscale frame (2026-11-22, EnvConfig.depth):
 # 8 input channels for 4 frames. A checkpoint keeps its own (checkpoint_obs_depth).
 DEFAULT_OBS_DEPTH = True
+# The egocentric automap as one more channel after the stack (2026-12-03,
+# EnvConfig.map; an engine with the shm v3 map plane): new runs have it, a
+# checkpoint keeps its own (checkpoint_obs_map).
+DEFAULT_OBS_MAP = True
 
 def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
              slots_dir: str | None, slots: list[int], capture_dir: str | None = None,
@@ -26,7 +30,7 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
              portal_goal: int = 0, time_penalty: float = 0.0, key_goal: bool = False,
              waypoints: bool = False, combat: float = 0.5, waypoint_place: str | None = None,
              headless: bool = True, obs_size: tuple[int, int] = DEFAULT_OBS_SIZE,
-             obs_depth: bool = DEFAULT_OBS_DEPTH):
+             obs_depth: bool = DEFAULT_OBS_DEPTH, obs_map: bool = False):
     """time_penalty: reward per game second (negative pays, e.g. 1/3
     costs a point every 3 s), with portal_goal n > 0 ending a rollout
     once it reaches n new sectors, and key_goal ending it on a new key."""
@@ -64,7 +68,7 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
         engine.iwad = iwad
     return DiabloDoomEnv(EnvConfig(
         engine=engine,
-        width=obs_size[0], height=obs_size[1], depth=obs_depth,
+        width=obs_size[0], height=obs_size[1], depth=obs_depth, map=obs_map,
         max_tics=max_tics,
         start_slots=list(slots),
         portal_goal=portal_goal,

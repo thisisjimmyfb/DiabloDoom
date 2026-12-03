@@ -37,7 +37,7 @@ N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, 
 # workers don't import torch; re-exported here under the same names.
 # ---------------------------------------------------------------------------
 
-from envmake import AVATAR_PWAD, DEFAULT_OBS_DEPTH, DEFAULT_OBS_SIZE, avatar_args, make_env  # noqa: E402,F401
+from envmake import AVATAR_PWAD, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, avatar_args, make_env  # noqa: E402,F401
 
 
 def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: str | None = None,
@@ -59,7 +59,8 @@ def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: st
                              combat=getattr(args, "combat", 0.5),
                              headless=getattr(args, "headless", True),
                              obs_size=getattr(args, "obs_size", None) or DEFAULT_OBS_SIZE,
-                             obs_depth=getattr(args, "obs_depth", DEFAULT_OBS_DEPTH), **rules)
+                             obs_depth=getattr(args, "obs_depth", DEFAULT_OBS_DEPTH),
+                             obs_map=getattr(args, "obs_map", False), **rules)
 
 
 def get_privileged_info(info: dict) -> list[float]:
@@ -115,6 +116,12 @@ def checkpoint_obs_depth(ckpt: dict) -> bool:
     """Whether a checkpoint's policy sees depth; one from before 2026-11-22
     (no obs_depth) saw grayscale only."""
     return bool(ckpt.get("obs_depth", False))
+
+
+def checkpoint_obs_map(ckpt: dict) -> bool:
+    """Whether the checkpoint's policy sees the automap (2026-12-03); one
+    from before (no obs_map) doesn't."""
+    return bool(ckpt.get("obs_map", False))
 
 
 FIRE_PRIOR = 0.1
@@ -182,13 +189,21 @@ def head_prior() -> torch.Tensor:
 
 class Policy(nn.Module):
     """Nature CNN -> 512 features -> action logits; value head on
-    detached features plus privileged inputs (critic, training only)."""
+    detached features plus privileged inputs (critic, training only).
+
+    Map (2026-12-03, obs_map): the observation's last channel is the
+    egocentric automap (Engine.automap), read by its own small CNN (map_enc)
+    whose output is added to the trunk's 512 before their ReLU. Its last layer
+    starts at zero, so a policy initialised from one without the map acts the
+    same until training moves it."""
 
     def __init__(self, n_actions: int = N_KEYS, frames: int = 4,
-                 obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH):
+                 obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH,
+                 map: bool = False):
         super().__init__()
         self.obs_size = tuple(obs_size)          # (W, H) of each frame
         self.obs_depth = depth
+        self.obs_map = map
         channels = frames * (2 if depth else 1)  # [gray, depth] a frame (2026-11-22)
         w, h = self.obs_size
         conv_w, conv_h = conv_out(w), conv_out(h)
@@ -213,9 +228,22 @@ class Policy(nn.Module):
         # from the features, supervised by the state line's weapon, so the
         # trunk encodes which gun is up (the policy still acts on frames alone).
         self.gun_head = layer_init(nn.Linear(512, N_GUNS), std=0.01)
+        if map:
+            self.map_enc = nn.Sequential(
+                layer_init(nn.Conv2d(1, 8, 8, stride=4)), nn.ReLU(),
+                layer_init(nn.Conv2d(8, 16, 4, stride=2)), nn.ReLU(),
+                layer_init(nn.Conv2d(16, 16, 3, stride=1)), nn.ReLU(),
+                nn.Flatten(),
+                layer_init(nn.Linear(16 * conv_w * conv_h, 512), std=0.0),   # zero: no effect at the start
+            )
 
     def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
-        h = self.trunk(obs.float() / 255.0)
+        x = obs.float() / 255.0
+        if self.obs_map:
+            x, m = x[:, :-1], x[:, -1:]
+            h = self.trunk[-1](self.trunk[:-1](x) + self.map_enc(m))    # the trunk's last ReLU over both
+        else:
+            h = self.trunk(x)
         logits = self.policy_head(h)
         if MASKED_KEYS and logits.shape[-1] == N_KEYS:
             mask = torch.zeros(N_KEYS, dtype=torch.bool, device=logits.device)
@@ -228,17 +256,19 @@ class Policy(nn.Module):
 
 
 AUX_PREFIX = "gun_head."
+MAP_PREFIX = "map_enc."
 
 
 def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
     """Load weights. From a checkpoint before 2026-11-28, what doesn't fit
     starts fresh: the gun head (missing) and the policy head (a softmax
-    over len(ACTIONS), now N_KEYS logits). Returns the fresh parameters."""
+    over len(ACTIONS), now N_KEYS logits); into a policy with the map, from
+    one without it (2026-12-03), the map encoder. Returns the fresh parameters."""
     own = policy.state_dict()
     fresh = [k for k, v in weights.items()
              if k.startswith("policy_head.") and k in own and v.shape != own[k].shape]
     res = policy.load_state_dict({k: v for k, v in weights.items() if k not in fresh}, strict=False)
-    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, "policy_head."))]
+    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, "policy_head."))]
     if bad or res.unexpected_keys:
         raise RuntimeError(f"policy weights don't match: missing {bad}, unexpected {res.unexpected_keys}")
     return list(res.missing_keys)

@@ -3,7 +3,8 @@
 The policy sees the rendered view only: per frame grayscale and
 (2026-11-22, EnvConfig.depth) the engine's depth buffer, 2 x height x
 width, over the last frame_stack decisions (8 x 80 x 128; 4 x 80 x 128
-grayscale before). Engine state from the STATE line drives rewards,
+grayscale before), and (2026-12-03, EnvConfig.map) the egocentric automap
+as one more grayscale channel after them, the current one only (9 x 80 x 128). Engine state from the STATE line drives rewards,
 and episode ends, and is exposed in `info["state"]` for
 logging and the critic, never in the observation.
 """
@@ -552,6 +553,7 @@ class EnvConfig:
     max_tics: int = 2100              # rollout length in game tics (60 s)
     frame_stack: int = 4
     depth: bool = True                # a depth channel per frame (2026-11-22; grayscale only before)
+    map: bool = False                 # the automap as a last channel (2026-12-03; an engine with shm v3)
     width: int = 128                   # observation size (--obs-size WxH)
     height: int = 80
     # Reset start states: save slots (3-5 manual, 0-2 auto) in the
@@ -720,9 +722,11 @@ class DiabloDoomEnv(gym.Env):
             cfg.engine.extra_args = [*cfg.engine.extra_args, "-rlfast", str(cfg.rewards.fast_speed)]
         DiabloDoomEnv._instances += 1
         self.engine = Engine(cfg.engine, tag=str(DiabloDoomEnv._instances))
-        self.observation_space = spaces.Box(0, 255, (cfg.frame_stack * (2 if cfg.depth else 1), cfg.height, cfg.width), np.uint8)
+        self.observation_space = spaces.Box(0, 255, (cfg.frame_stack * (2 if cfg.depth else 1) + (1 if cfg.map else 0),
+                                                     cfg.height, cfg.width), np.uint8)
         self.action_space = spaces.Discrete(len(ACTIONS))
         self._pre: Preprocessor | None = None
+        self._map_pre: Preprocessor | None = None
         self._stack = FrameStack(cfg.frame_stack, cfg.height, cfg.width)
         self._map_start: bytes | None = None    # the warp start, saved in bootstrap_slot
         # Per-env reset request for vector envs:
@@ -849,6 +853,10 @@ class DiabloDoomEnv(gym.Env):
                 self._write_installed(slot)
             self._pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height,
                                      depth=self.cfg.depth)
+            if self.cfg.map:
+                if not self.engine.map_ofs:
+                    raise EngineError("EnvConfig.map: this engine has no automap plane (shm before v3): rebuild it")
+                self._map_pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height)
 
         slot = opts.get("slot")
         if slot is None and self.cfg.start_slots:
@@ -1002,7 +1010,7 @@ class DiabloDoomEnv(gym.Env):
         self._route_asked, self._route_retry = False, 0
         self._wp_touch, self._wp_last = False, None
         self._wp_clear = False
-        obs = self._stack.reset(self._frame())
+        obs = self._with_map(self._stack.reset(self._frame()))
         return obs, self._info(0, d)
 
     def step(self, action):
@@ -1419,7 +1427,7 @@ class DiabloDoomEnv(gym.Env):
             add("waypoint", rc.waypoint * max(self._wp_count - self._wp_stats[1], 0))
         reward = sum(terms.values())
 
-        obs = self._stack.push(self._frame()) if sent else self._stack.get()
+        obs = self._with_map(self._stack.push(self._frame()) if sent else self._stack.get())
         info = self._info(tics, d)
         info["exit"] = exited
         info["portal"] = portal
@@ -1791,6 +1799,14 @@ class DiabloDoomEnv(gym.Env):
     def _frame(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()
         return self._pre(pix, pal, self.engine.depth() if self.cfg.depth else None)
+
+    def _with_map(self, obs: np.ndarray) -> np.ndarray:
+        """The stack, and the automap after it (EnvConfig.map): the current
+        one only, grayscale through the frame's palette."""
+        if not self.cfg.map:
+            return obs
+        _, pal, _ = self.engine.frame()
+        return np.concatenate([obs, self._map_pre(self.engine.automap(), pal)[None]])
 
     # Absolute counters that keep running across resets; left out of
     # info["state"] so identical rollouts give identical infos (they

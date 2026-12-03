@@ -415,7 +415,7 @@ def test_obs_size(tmp_path):
     save_checkpoint(run / CKPT_NAME, {"policy": policy.state_dict(), "optimizer": opt.state_dict(),
                                       "iteration": 0, "total_steps": 0, "total_tics": 0,
                                       "rng": rng_state(), "run_id": "x", "ref": None,
-                                      "obs_size": [160, 100], "obs_depth": True})
+                                      "obs_size": [160, 100], "obs_depth": True, "obs_map": a.obs_map})
     a = args()
     policy, *_ = setup_learner(a, run, torch.device("cpu"))
     assert a.obs_size == (160, 100) and policy.obs_size == (160, 100), "a resumed run keeps its size"
@@ -430,12 +430,40 @@ def test_obs_size(tmp_path):
     a = args()
     policy, *_ = setup_learner(a, old, torch.device("cpu"))
     assert not a.obs_depth and not policy.obs_depth, "an old run stays grayscale"
+    assert not a.obs_map and not policy.obs_map, "and without the map"
     with pytest.raises(SystemExit, match="trained at 160x100"):
         setup_learner(args((84, 84)), run, torch.device("cpu"))
     a = args()
     (tmp_path / "fresh").mkdir()
     setup_learner(a, tmp_path / "fresh", torch.device("cpu"))
     assert a.obs_size == DEFAULT_OBS_SIZE
+    from model import DEFAULT_OBS_MAP
+    assert a.obs_map == DEFAULT_OBS_MAP
+
+
+def test_policy_map():
+    """The map (2026-12-03): the observation's last channel goes to its own
+    encoder, added before the trunk's last ReLU; its last layer starts at
+    zero, so weights from a policy without the map act the same whatever the
+    map shows, and only the map encoder starts fresh. A checkpoint without
+    obs_map has no map."""
+    from model import N_PRIV, checkpoint_obs_map, load_policy_weights
+    torch.manual_seed(0)
+    plain, mapped = Policy(), Policy(map=True)
+    assert not plain.obs_map and mapped.obs_map
+    fresh = load_policy_weights(mapped, plain.state_dict())
+    assert fresh and all(k.startswith("map_enc.") for k in fresh)
+    w, h = plain.obs_size
+    obs = torch.randint(0, 256, (3, 8, h, w), dtype=torch.uint8)
+    m = torch.randint(0, 256, (3, 1, h, w), dtype=torch.uint8)
+    priv = torch.rand(3, N_PRIV)
+    a, b = plain(obs, priv), mapped(torch.cat([obs, m], 1), priv)
+    assert torch.allclose(a[0], b[0]) and torch.allclose(a[1], b[1]), "the map has no effect at the start"
+    with torch.no_grad():
+        mapped.map_enc[-1].weight.normal_()
+    assert not torch.allclose(mapped(torch.cat([obs, m], 1), priv)[0],
+                              mapped(torch.cat([obs, 255 - m], 1), priv)[0]), "trained, the map matters"
+    assert not checkpoint_obs_map({}) and checkpoint_obs_map({"obs_map": True})
 
 
 def test_parse_mix():
