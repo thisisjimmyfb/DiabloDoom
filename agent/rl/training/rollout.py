@@ -213,19 +213,25 @@ def make_heldout_vec(iwads, eval_maps, args, slots, capture_root: Path | None):
     return vec, labels
 
 
-def heldout_eval(vec: GroupVecEnv, labels: list[str], policy: Policy, device: torch.device) -> dict:
+def heldout_eval(vec: GroupVecEnv, labels: list[str], policy: Policy, device: torch.device,
+                 eval_type: str = "maze") -> dict:
     # Fixed starts (seed 0, no warm-up) and a fixed action-sampling seed,
     # so evals are comparable over time: the same weights play the same
     # games. The RNG is forked, so training's own RNG stream is untouched.
     with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
         torch.manual_seed(0)
-        # type maze (2026-11-20; untyped seed 0 drew the same: monsters hidden, no waypoints)
-        recs = run_rollouts(vec, policy, device, [{"seed": 0, "group": -1, "warmup": [], "type": "maze"}
+        # type maze (2026-11-20; untyped seed 0 drew the same: monsters hidden, no waypoints);
+        # eval_type (train.py --eval-type, 2026-12-03): mixed plays the map's monsters and its waypoints
+        recs = run_rollouts(vec, policy, device, [{"seed": 0, "group": -1, "warmup": [], "type": eval_type}
                                                  for _ in labels])
     per_map: dict[str, list[dict]] = {}
     for m, r in zip(labels, recs):
         per_map.setdefault(m, []).append(r)
-    return {"eval_sectors": float(np.mean([r["sectors_gained"] for r in recs])),
+    return {"eval_type": eval_type,
+            "eval_sectors": float(np.mean([r["sectors_gained"] for r in recs])),
+            "eval_waypoints": [int(sum(r["waypoints"][0] for r in recs)), int(sum(r["waypoints"][1] for r in recs))],
+            "eval_death_rate": float(np.mean([r["death"] for r in recs])),
+            "eval_kills": float(np.mean([r["combat"][3] for r in recs])),
             "eval_exit_rate": float(np.mean([r["exit"] for r in recs])),
             "eval_return": float(np.mean([r["ret"] for r in recs])),
             "eval_per_map": {m: float(np.mean([r["sectors_gained"] for r in rs]))
@@ -264,7 +270,12 @@ def print_eval_delta(first: dict, last: dict) -> None:
 
 
 def print_eval(version: int, out: dict) -> None:
-    print(f"[eval {version:5d}] sectors {out['eval_sectors']:.2f} exit {out['eval_exit_rate']:.2f} "
-          f"return {out['eval_return']:.2f} per map {out['eval_per_map']}")
+    extra = ""
+    if out.get("eval_type", "maze") != "maze":     # waypoints and monsters (2026-12-03)
+        wp = out.get("eval_waypoints", [0, 0])
+        extra = (f" waypoints {wp[1]}/{wp[0]} deaths {out.get('eval_death_rate', 0.0):.2f} "
+                 f"kills {out.get('eval_kills', 0.0):.1f}")
+    print(f"[eval {version:5d}] {out.get('eval_type', 'maze')} sectors {out['eval_sectors']:.2f} "
+          f"exit {out['eval_exit_rate']:.2f} return {out['eval_return']:.2f}{extra} per map {out['eval_per_map']}")
 
 

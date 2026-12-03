@@ -49,6 +49,8 @@ def test_resume(tmp_path):
     assert [r["iteration"] for r in metrics(run_dir, "train")] == [0, 1]
     assert [r["iteration"] for r in metrics(run_dir, "eval")] == [0, 1, 2], \
         "a baseline eval, then one after every update"
+    for r in metrics(run_dir, "eval"):              # --eval-type mixed (the default, 2026-12-03): waypoints set
+        assert r["eval_type"] == "mixed" and r["eval_waypoints"][0] > 0, r
     rows = [json.loads(l) for l in (run_dir / "rollouts.jsonl").read_text().splitlines()]
     assert [(r["iteration"], r["env"]) for r in rows] == [(0, 0), (0, 1), (1, 0), (1, 1)], \
         "one row per training rollout"

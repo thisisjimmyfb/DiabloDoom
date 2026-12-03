@@ -42,7 +42,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, proj_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs,
                    load_policy_weights, parse_mix,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -79,6 +79,14 @@ def parse_args():
                    help="training envs per IWAD (the first of each) that record continuous replay "
                         "segments into <run-dir>/replays/env<i>_<IWAD>/ (default 0: none; "
                         "train.sh --capture sets 1)")
+    p.add_argument("--capture-types", default="",
+                   help="comma-separated rollout types (e.g. waypoint,id) whose first group records instead: "
+                        "--capture-envs of its envs (1 when 0) into <run-dir>/replays/<type>/<IWAD>_<map>/ "
+                        "(2026-12-03; --capture-envs alone takes the first envs of each IWAD, the first groups)")
+    p.add_argument("--eval-type", choices=("maze", "mixed"), default="mixed",
+                   help="the held-out eval's rollout type (2026-12-03): mixed, the map's monsters and waypoints "
+                        "(the mixed rollouts' frontier placement), or maze, monsters hidden and no waypoints "
+                        "(every eval before 2026-12-03)")
     p.add_argument("--capture-eval", action="store_true",
                    help="also record the eval envs (<run-dir>/replays/eval<i>/)")
     p.add_argument("--auto-mix-every", type=int, default=10,
@@ -281,7 +289,11 @@ def main():
     pair_sets = {t: set(v) for t, v in pairs_of.items()}
     env_pairs = [group_pairs[i // G] for i in range(n_reg)] + [drill_now[i // G] for i in range(n_envs - n_reg)]
     replays = run_dir / "replays"
-    captures = capture_dirs(env_pairs, args.capture_envs, replays)
+    if args.capture_types:
+        captures = capture_group_dirs(env_pairs, group_types, G, [t for t in args.capture_types.split(",") if t],
+                                      args.capture_envs or 1, replays)
+    else:
+        captures = capture_dirs(env_pairs, args.capture_envs, replays)
     vec = GroupVecEnv([run_env(args, slots, w, m, captures[i]) for i, (w, m) in enumerate(env_pairs)])
     eval_vec = None
     if eval_maps and start_it < args.iterations:
@@ -305,7 +317,7 @@ def main():
     def evaluate(it: int):
         nonlocal eval_busy
         eval_busy = True
-        out = {"iteration": it, "kind": "eval", **heldout_eval(eval_vec, eval_labels, policy, device)}
+        out = {"iteration": it, "kind": "eval", **heldout_eval(eval_vec, eval_labels, policy, device, args.eval_type)}
         eval_busy = False
         metrics_f.write(json.dumps(out) + "\n")
         metrics_f.flush()

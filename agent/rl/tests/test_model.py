@@ -12,7 +12,7 @@ import pytest
 import numpy as np
 import torch
 
-from model import (FRONTIER_SLOT, SAVE_SLOT, Frontier, Policy, allocate_groups, capture_dirs,
+from model import (FRONTIER_SLOT, SAVE_SLOT, Frontier, Policy, allocate_groups, capture_dirs, capture_group_dirs,
                    CKPT_NAME, load_latest_checkpoint, restore_rng, rng_state, save_checkpoint)
 
 MAPS = ["1 1", "1 2", "1 3", "1 4"]
@@ -366,6 +366,20 @@ def test_capture_dirs():
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", capture_dir="/r/DOOM_E1M1")))
     assert e.set_map("/w/FREEDOOM1.WAD", "4 3") and e.cfg.engine.capture_dir == "/r/FREEDOOM1_E4M3"
 
+
+
+def test_capture_group_dirs():
+    """--capture-types records the first n envs of the first group of each
+    listed type into root/<type>/<IWAD>_<map>/; a type not in the mix stops."""
+    G = 4
+    types = ["aim", "proj", "waypoint", "waypoint", "id"]
+    pairs = [("/w/DOOM.WAD", f"1 {g + 1}") for g in range(len(types)) for _ in range(G)]
+    dirs = capture_group_dirs(pairs, types, G, ["waypoint", "id"], 2, Path("/r"))
+    on = [i for i, d in enumerate(dirs) if d is not None]
+    assert on == [2 * G, 2 * G + 1, 4 * G, 4 * G + 1]
+    assert dirs[2 * G] == "/r/waypoint/DOOM_E1M3" and dirs[4 * G] == "/r/id/DOOM_E1M5"
+    with pytest.raises(SystemExit):
+        capture_group_dirs(pairs, types, G, ["melee"], 1, Path("/r"))
 
 def test_default_groups_leave_two_cores():
     """The default group count is one per IWAD/map pair, at most the

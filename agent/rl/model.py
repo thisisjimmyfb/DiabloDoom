@@ -361,6 +361,24 @@ def capture_dirs(env_pairs: list, n: int, root: Path) -> list[str | None]:
     return out
 
 
+def capture_group_dirs(env_pairs: list, group_types: list[str], group_size: int, types: list[str], n: int,
+                       root: Path) -> list[str | None]:
+    """Replay directories for --capture-types (2026-12-03): the first n envs of
+    the first group of each listed type, into root/<type>/<IWAD>_<map>/ (the
+    map's folder follows the env, set_map). A type's first group keeps that
+    type through --mix auto=N: automix.reassign frees a type's last groups."""
+    from env.env import replay_dir_name
+    out: list[str | None] = [None] * len(env_pairs)
+    for t in types:
+        if t not in group_types:
+            raise SystemExit(f"--capture-types: no {t} group in this run's mix")
+        g = group_types.index(t)
+        for i in range(g * group_size, min(g * group_size + n, (g + 1) * group_size)):
+            w, m = env_pairs[i]
+            out[i] = str(root / t / replay_dir_name(w, m))
+    return out
+
+
 def all_pairs(iwads: list[str | None], maps: list[str]) -> list[tuple[str | None, str]]:
     """Every IWAD/map pair, map by map with every IWAD on each: E1M1 on
     each IWAD, then E1M2 on each, ..."""

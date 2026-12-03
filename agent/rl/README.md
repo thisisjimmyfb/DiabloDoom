@@ -347,7 +347,10 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `--eval-every N` iterations as well when N > 0 (default 0); the end prints
   the change per IWAD and map (`[eval delta]`). A run stopped with Ctrl-C (or
   SIGTERM) still evals the last saved checkpoint at the end; a second Ctrl-C
-  skips it. `--eval-maps ''` turns evals off. The default `--eval-maps
+  skips it. `--eval-type mixed` (the default, 2026-12-03) plays the map's
+  monsters and the mixed rollouts' waypoints (the eval line adds waypoints
+  reached / set, deaths and kills); `--eval-type maze`, every eval before,
+  hides the monsters and sets no waypoints. `--eval-maps ''` turns evals off. The default `--eval-maps
   random` draws `--eval-count` (2) held-out maps fresh each session (from the
   map seed); a comma-separated list fixes them instead. Each eval plays
   `--eval-episodes` rollouts on each eval map from a fixed start, scored with
@@ -415,6 +418,11 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `diablodoom_YYYYMMDD_HHMMSS_mmm.mp4` by the wall-clock time it was queued.
   Segments run across episode resets (a reset shows as a cut). Capture
   doesn't change the game. A captured env produces roughly 5 game-minutes of
+  Those first envs are the first groups (aim, proj, ...), so `--capture-types
+  waypoint,id` (2026-12-03) records instead the first `--capture-envs` envs
+  (1 when 0) of the first group of each listed type, into
+  `replays/<type>/<IWAD>_<map>/`; that group keeps its type through
+  `--mix auto=N`.
   footage per real minute, so watch disk use on long runs.
 - **No blit (`--noblit`, the default):** the games launch with `-noblit`,
   which skips the SDL blit nobody sees in a headless game: about 4x more
