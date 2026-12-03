@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import SAVE_SLOT, Consult, DriveResult, Inbox, act, pick_keys, write_png
+from drive import SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, write_png
 from env.engine import DEFAULT_IWAD
 from model import DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -69,8 +69,9 @@ def test_png(tmp_path):
 
 def test_consult_folder(tmp_path):
     """Consult: requests an earlier driver left are marked answered (stale)
-    and numbering goes on after them; the timer is the only trigger, never by
-    default, none while a request is pending; answering marks the request."""
+    and numbering goes on after them; the timer and the struggle meter
+    trigger, never by default, none while a request is pending; answering
+    marks the request."""
     (tmp_path / "request-4.json").write_text("{}")
     c = Consult(tmp_path)
     assert (tmp_path / "request-4.answered").exists() and c.n == 5
@@ -81,6 +82,33 @@ def test_consult_folder(tmp_path):
     c.pending = 5
     assert c.due({}, [], res) is None, "one pending at a time"
     assert c.answer() == 5 and (tmp_path / "request-5.answered").exists() and c.pending is None
+    c = Consult(tmp_path, stuck=2)
+    assert c.due({"sectors": 1}, [], DriveResult(tics=69)) is None and c.due({"sectors": 1}, [], DriveResult(tics=70)) == "stuck"
+
+
+def test_struggle():
+    """The struggle meter: seconds since the last record. A new room, a
+    nearer approach to the waypoint and reaching it are records; walking in
+    circles, a new waypoint and a LOAD's smaller sector count are not."""
+    g = Struggle.WP_GAIN
+    s = Struggle()
+    at = lambda x, sectors=1, wp=(1000, 0): {"x": x, "y": 0, "sectors": sectors, "waypoint": list(wp) if wp else None}
+    s.update(at(0), [], 0)
+    s.update(at(2 * g), [], 35)
+    assert s.seconds(35) == 0, "nearer the waypoint"
+    for t in range(2, 6):             # circling: back and forth, never nearer than the best
+        s.update(at(0 if t % 2 else 2 * g), [], 35 * t)
+    assert s.seconds(35 * 5) == 4
+    s.update(at(0, wp=(0, 1000)), [], 35 * 6)
+    assert s.seconds(35 * 6) == 5, "a new waypoint isn't progress"
+    s.update(at(0, sectors=2, wp=(0, 1000)), [], 35 * 7)
+    assert s.seconds(35 * 7) == 0, "a new room"
+    s.update(at(0, wp=None), [{"event": "waypoint_reached"}], 35 * 8)
+    assert s.seconds(35 * 8) == 0 and s.sectors == 1, "reached; a LOAD's smaller count isn't a record"
+    s.update(at(0, sectors=2, wp=None), [], 35 * 9)
+    assert s.seconds(35 * 9) == 0, "back up past the LOAD's count is a new room"
+    s.reset(35 * 20, at(0, sectors=5))
+    assert s.seconds(35 * 21) == 1 and s.sectors == 5
 
 
 @pytest.mark.game

@@ -15,7 +15,7 @@
   of outside commands (SAVE, LOAD, REPLAY, SCREENSHOT, QUIT, ...) put in front
   of the policy's next action, and periodic saves.
 - Consult (2026-12-02): asking the VLM. When a trigger fires (never by
-  default; --consult-every a timer), the screen and the automap (MAPSHOT) are
+  default; --consult-stuck the struggle meter, --consult-every a timer), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
   before it. doom_loop.sh --subagent drive_loop hands requests to the VLM and
@@ -210,17 +210,66 @@ MAP_VIEW_RULE = ("scale the mapshot to 320x200; its pixel (px, py) is the map po
                  "(x0 + px * upp, y0 + (h - py) * upp)")
 
 
+class Struggle:
+    """The struggle meter (2026-12-03): game seconds since the last record --
+    a new room (the visited-sector count grows), or the nearest the player has
+    been to the current waypoint beaten by WP_GAIN units (or the waypoint
+    reached). Blocked and going in circles both stop setting records. A new
+    waypoint restarts its best distance without counting as one. Only what
+    the player could know: its own position, rooms it has been in, the VLM's
+    waypoint (no path or exit distances)."""
+
+    WP_GAIN = 16.0
+
+    def __init__(self):
+        self.reset(0)
+
+    def reset(self, tics: int, d: dict | None = None) -> None:
+        """Start over (a LOAD, a respawn, a consult answered)."""
+        self.room_tic = self.wp_tic = tics
+        self.sectors = d.get("sectors", 0) if d else None
+        self.wp, self.wp_best = None, None
+
+    def update(self, d: dict, events: list[dict], tics: int) -> None:
+        sectors = d.get("sectors", 0)
+        if self.sectors is None or sectors < self.sectors:
+            self.sectors = sectors
+        elif sectors > self.sectors:
+            self.sectors, self.room_tic = sectors, tics
+        if any(ev.get("event") == "waypoint_reached" for ev in events):
+            self.wp_tic = tics
+        wp = tuple(d["waypoint"]) if d.get("waypoint") is not None else None
+        if wp is None or None in (d.get("x"), d.get("y")):
+            self.wp, self.wp_best = wp, None
+            return
+        dist = float(np.hypot(wp[0] - d["x"], wp[1] - d["y"]))
+        if wp != self.wp or self.wp_best is None:
+            self.wp, self.wp_best = wp, dist
+        elif dist < self.wp_best - self.WP_GAIN:
+            self.wp_best, self.wp_tic = dist, tics
+
+    def seconds(self, tics: int) -> float:
+        return (tics - max(self.room_tic, self.wp_tic)) / 35
+
+    def report(self, tics: int) -> dict:
+        return {"seconds": round(self.seconds(tics), 1), "since_room": round((tics - self.room_tic) / 35, 1),
+                "since_waypoint_gain": round((tics - self.wp_tic) / 35, 1),
+                "waypoint_best": None if self.wp_best is None else round(self.wp_best)}
+
+
 class Consult:
     """The VLM's requests in a folder: request-<n>.json (why, the screenshot
-    shot-<n>.png, the automap map-<n>.png and its view, the state), answered
-    when request-<n>.answered appears. One pending at a time; while it is,
-    the driver is frozen. Requests left by an earlier driver are marked
-    answered (stale) at start."""
+    shot-<n>.png, the automap map-<n>.png and its view, the state, the
+    struggle meter), answered when request-<n>.answered appears. One pending
+    at a time; while it is, the driver is frozen. Requests left by an earlier
+    driver are marked answered (stale) at start."""
 
-    def __init__(self, folder: str | Path, every: float = 0.0):
+    def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0):
         self.dir = Path(folder)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.every = every            # game seconds between timer requests (0: never)
+        self.stuck = stuck            # struggle meter seconds that ask (0: never)
+        self.struggle = Struggle()
         ids = [int(p.stem.split("-")[1]) for p in self.dir.glob("request-*.json")]
         for n in ids:
             done = self.dir / f"request-{n}.answered"
@@ -231,9 +280,13 @@ class Consult:
         self.last_tic = 0
 
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
-        """Why to ask now, or None. Triggers: the timer (every > 0) only, for now."""
+        """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
+        the timer (every > 0)."""
+        self.struggle.update(d, events, res.tics)
         if self.pending is not None:
             return None
+        if self.stuck > 0 and self.struggle.seconds(res.tics) >= self.stuck:
+            return "stuck"
         if self.every > 0 and res.tics - self.last_tic >= self.every * 35:
             return "timer"
         return None
@@ -261,11 +314,13 @@ class Consult:
                       "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),
                       "mode": d2.get("mode"), "deaths": res.deaths, "decisions": res.n,
                       "game_seconds": round(res.tics / 35, 1)},
+            "struggle": self.struggle.report(res.tics),
         }
         tmp = self.dir / f"request-{n}.json.tmp"
         tmp.write_text(json.dumps(req, indent=1))
         os.replace(tmp, self.dir / f"request-{n}.json")
         self.pending, self.last_tic = n, res.tics
+        self.struggle.reset(res.tics, d2)     # the VLM's answer is a fresh start
         return d2
 
     def answer(self) -> int | None:
@@ -298,6 +353,7 @@ class DriveConfig:
     save_hook: Callable[[], None] | None = None   # after every SAVE's decision (the farm copies the saves out)
     consult_dir: str | None = None    # the VLM's requests (Consult); None: never asks
     consult_every: float = 0.0        # game seconds between timer requests (0: never)
+    consult_stuck: float = 0.0        # struggle meter seconds that ask (0: never)
     verbose: bool = False             # a line a decision
 
 
@@ -347,7 +403,7 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
     save_tic = 0
-    consult = Consult(cfg.consult_dir, cfg.consult_every) if cfg.consult_dir else None
+    consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     try:
@@ -377,6 +433,8 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
                 if line.split()[0] == "LOAD":
                     obs = obs_maker.reset()
                     give_gun = False
+                    if consult is not None:
+                        consult.struggle.reset(res.tics, d)
                 elif line.split()[0] == "SAVE":
                     res.saves += 1
                     if cfg.save_hook:
@@ -399,6 +457,8 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
                 d, _ = _latest(engine, *engine.wait_decision())
                 obs = obs_maker.reset()
                 give_gun = cfg.give_gun and again == "RESPAWN"
+                if consult is not None:
+                    consult.struggle.reset(res.tics, d)
                 continue
             keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
                                device, cfg.temperature)
@@ -475,7 +535,8 @@ def drive(engine: Engine, d: dict, policy: Policy, device: torch.device, cfg: Dr
                     f"sectors {d.get('sectors', 0) - start_sectors:+d} tics {d.get('tics')}")
             elif res.tics // 350 != (res.tics - step_tics) // 350:      # every 10 s of game time
                 log(f"[drive] {res.tics / 35:6.0f} s  decisions {res.n}  sectors {d.get('sectors', 0) - start_sectors:+d}  "
-                    f"hp {d.get('hp')}  deaths {res.deaths}  waypoints {res.wp_stats[1]}/{res.wp_stats[0]}")
+                    f"hp {d.get('hp')}  deaths {res.deaths}  waypoints {res.wp_stats[1]}/{res.wp_stats[0]}"
+                    + (f"  struggle {consult.struggle.seconds(res.tics):.0f} s" if consult is not None else ""))
             if any(ev.get("event") == "exit" for ev in events):
                 res.why = "reached the exit"
                 break
@@ -527,7 +588,10 @@ def parse_args(argv=None):
                    help="the VLM's requests (request-<n>.json, shot-<n>.png, map-<n>.png); the driver freezes on one "
                         "until RESUME arrives in the inbox")
     p.add_argument("--consult-every", type=float, default=0.0,
-                   help="game seconds between timer requests (default 0: never; no other trigger yet)")
+                   help="game seconds between timer requests (default 0: never)")
+    p.add_argument("--consult-stuck", type=float, default=0.0,
+                   help="ask when the struggle meter reaches this many game seconds with no new room and no "
+                        "waypoint progress (default 0: never)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     p.add_argument("--waypoints", action=argparse.BooleanOptionalAction, default=True,
@@ -573,7 +637,8 @@ def main(argv=None) -> int:
     dcfg = DriveConfig(temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep,
                        on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed, waypoints=args.waypoints,
                        seed=seed, inbox=args.inbox, save_every=args.save_every, save_hook=save_hook,
-                       consult_dir=args.consult_dir, consult_every=args.consult_every, verbose=args.verbose)
+                       consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
+                       verbose=args.verbose)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "

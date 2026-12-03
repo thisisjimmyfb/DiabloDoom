@@ -138,13 +138,15 @@ HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under
 CAPTURE="${CAPTURE:-0}"                   # 1: continuous 15 s replay segments into $SHOTDIR
 DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
 # The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
-# CONSULT_EVERY game seconds between timer requests, 0 never (no other trigger yet).
+# CONSULT_STUCK struggle meter seconds (no new room, no waypoint progress) that ask,
+# CONSULT_EVERY game seconds between timer requests; 0 never.
 if [ "$ON_MUSE_VM" = true ]; then
     CONSULT_DIR="${CONSULT_DIR:-/tmp/doom_consult}"
 else
     CONSULT_DIR="${CONSULT_DIR:-$LOCAL_STATE/consult}"
 fi
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
+CONSULT_STUCK="${CONSULT_STUCK:-0}"
 DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 
@@ -466,7 +468,8 @@ launch_driver() {
         exit 1
     fi
     local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
-                --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY")
+                --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY"
+                --consult-stuck "$CONSULT_STUCK")
     [ -n "$POLICY_CKPT" ] && args+=(--checkpoint "$POLICY_CKPT")
     [ "$HEADLESS" = 1 ] || args+=(--no-headless)
     [ "$CAPTURE" = 1 ] && args+=(--capture-dir "$SHOTDIR")
