@@ -204,9 +204,15 @@ void D_ReplayRestartCapture(void)
 static int16_t *replay_audio_buf = NULL;
 static volatile int replay_audio_write = 0; // write position (samples, mono count)
 
+// -replaywaypoint (2026-12-03): the waypoint skull drawn into the video
+// (training's games); production captures (the farm's driver, a normal game)
+// have none.
+static boolean replay_waypoint = false;
+
 void D_ReplayInit(void)
 {
     int p = M_CheckParmWithArgs("-capturedir", 1);
+    replay_waypoint = M_CheckParm("-replaywaypoint") > 0;
     if (p > 0)
         replay_capture_dir = myargv[p + 1];
     D_EnsureDoomshotsDir();
@@ -273,8 +279,10 @@ void D_ReplayTick(void)
     memcpy(replay_buffer + (replay_head * REPLAY_FRAME_SIZE),
            I_VideoBuffer, REPLAY_FRAME_SIZE);
     // The waypoint skull, in the video only (2026-12-03): the scene the
-    // policy sees has none.
-    D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
+    // policy sees has none. Only with -replaywaypoint (training's games).
+    // D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));   (every game's video, until 2026-12-03)
+    if (replay_waypoint)
+        D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
     replay_head = (replay_head + 1) % REPLAY_MAXFRAMES;
     if (replay_count < REPLAY_MAXFRAMES) replay_count++;
 

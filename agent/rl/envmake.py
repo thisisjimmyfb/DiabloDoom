@@ -67,6 +67,9 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
         # still, but the frame is never drawn and replays are off.
         extra.append("-nodraw")
     extra += avatar_args()
+    # The waypoint skull in the replay video (2026-12-03): training's and its
+    # eval's captures; the farm's driver (drive.py) and a normal game show none.
+    extra.append("-replaywaypoint")
     if not headless:
         extra.append("-window")      # a window each, never the user config's fullscreen
     engine = EngineConfig(warp=warp, skill=skill, extra_args=extra,

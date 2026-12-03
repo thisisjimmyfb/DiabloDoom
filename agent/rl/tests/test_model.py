@@ -550,3 +550,14 @@ def test_miss_scale():
     assert miss_scale(r // 2, r, k0) == pytest.approx((k0 + 1) / 2, abs=1e-2)
     assert miss_scale(r, r, k0) == miss_scale(10 * r, r, k0) == 1.0
     assert miss_scale(0, 0, k0) == 1.0
+
+
+def test_training_replays_draw_waypoint():
+    """Training's games (make_env) launch with -replaywaypoint (2026-12-03): the
+    skull in their replay videos; the farm's driver builds its own EngineConfig without it."""
+    from model import make_env
+    e = make_env(None, "1 1", 1, 3, 100, None, [])
+    try:
+        assert "-replaywaypoint" in e.cfg.engine.extra_args
+    finally:
+        e.close()
