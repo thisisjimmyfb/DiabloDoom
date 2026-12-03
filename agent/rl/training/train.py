@@ -16,13 +16,13 @@ This runs rollouts and updates in one process, strictly alternating
 (--overlap plays the next batch during the update); rollout.py has the
 rollout and held-out eval pieces, learn.py the update.
 
-Usage (from agent/training):
-    .venv/bin/python train.py --run-dir runs/stage1                # stage 1
-    .venv/bin/python train.py --run-dir runs/stage1                # resumes; 100 more updates each run (--more)
-    .venv/bin/python train.py --stage 2 --run-dir runs/stage2 \\
+Usage (from agent/rl):
+    .venv/bin/python training/train.py --run-dir runs/stage1                # stage 1
+    .venv/bin/python training/train.py --run-dir runs/stage1                # resumes; 100 more updates each run (--more)
+    .venv/bin/python training/train.py --stage 2 --run-dir runs/stage2 \\
         --init runs/stage1/doom-runner.pt
-    .venv/bin/python train.py --iwads FREEDOOM1.WAD DOOM.WAD --groups 8   # two IWADs
-    .venv/bin/python train.py --run-dir runs/stage1 --hub-repo user/name  # resume from / push to the Hub
+    .venv/bin/python training/train.py --iwads FREEDOOM1.WAD DOOM.WAD --groups 8   # two IWADs
+    .venv/bin/python training/train.py --run-dir runs/stage1 --hub-repo user/name  # resume from / push to the Hub
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from pathlib import Path
 
 import numpy as np
 import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
 from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, check_slots, proj_pairs,
                    load_policy_weights, parse_mix,

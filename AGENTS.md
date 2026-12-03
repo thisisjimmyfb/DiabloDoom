@@ -198,7 +198,7 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
 
 ### RL environment mode (`-rlenv`)
 
-Design in `agent/training/SPEC.md`, code in `src/diablo/d_rlenv.c`. It
+Design in `agent/rl/SPEC.md`, code in `src/diablo/d_rlenv.c`. It
 enables the same driver anywhere, on a per-instance `-cmdpipe <path>`, with
 JSON event lines on `-statepipe <path>` and the frame in a `-shm <name>`
 segment. It runs `singletics` (as fast as possible) and turns off wipes,

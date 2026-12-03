@@ -29,7 +29,7 @@ def checkpoint(tmp_path) -> Path:
 
 def play(*args: str, timeout: float = 300) -> subprocess.CompletedProcess:
     """eval.py watching the policy play (--iwad: Freedoom Phase 1)."""
-    return subprocess.run([PY, "eval.py", "--iwad", str(DEFAULT_IWAD), *args], cwd=HERE,
+    return subprocess.run([PY, "training/eval.py", "--iwad", str(DEFAULT_IWAD), *args], cwd=HERE,
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -63,7 +63,7 @@ def test_eval_rollouts(checkpoint):
     """eval.py, the training-style eval: every IWAD/map pair plays
     --group-size rollouts with training's rules, --groups pairs at a time,
     and prints one line per pair and an overall one."""
-    p = subprocess.run([PY, "eval.py", "--checkpoint", str(checkpoint), "--maps", "1 1,1 2", "--group-size", "2",
+    p = subprocess.run([PY, "training/eval.py", "--checkpoint", str(checkpoint), "--maps", "1 1,1 2", "--group-size", "2",
                         "--groups", "1", "--max-tics", "70", "--device", "cpu", "--headless"],
                        cwd=HERE, capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]

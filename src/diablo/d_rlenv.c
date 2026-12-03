@@ -1,5 +1,5 @@
 // d_rlenv.c - RL environment mode (-rlenv). See d_rlenv.h and
-// agent/training/SPEC.md.
+// agent/rl/SPEC.md.
 
 #include <errno.h>
 #include <math.h>

@@ -23,7 +23,7 @@ TINY = ["--groups", "1", "--mix", "mixed=1", "--group-size", "2", "--max-tics", 
 
 
 def train(run_dir: Path, *args: str) -> str:
-    p = subprocess.run([PY, "train.py", "--run-dir", str(run_dir), *TINY, *args], cwd=HERE,
+    p = subprocess.run([PY, "training/train.py", "--run-dir", str(run_dir), *TINY, *args], cwd=HERE,
                        capture_output=True, text=True, timeout=600)
     assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
     return p.stdout
@@ -75,7 +75,7 @@ def test_interrupt_eval(tmp_path):
     import signal
     import time
     run_dir = tmp_path / "run"
-    p = subprocess.Popen([PY, "train.py", "--run-dir", str(run_dir), *TINY, "--iterations", "50",
+    p = subprocess.Popen([PY, "training/train.py", "--run-dir", str(run_dir), *TINY, "--iterations", "50",
                           "--capture-envs", "0"], cwd=HERE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, start_new_session=True)
     try:
@@ -228,7 +228,7 @@ def test_health_stop(tmp_path):
            "--capture-envs", "0", "--iterations", "1"]
 
     def run(run_dir, *args):
-        return subprocess.run([PY, "train.py", "--run-dir", str(run_dir), *TINY, *hub, *args], cwd=HERE,
+        return subprocess.run([PY, "training/train.py", "--run-dir", str(run_dir), *TINY, *hub, *args], cwd=HERE,
                               capture_output=True, text=True, timeout=600, env=env)
 
     ok = run(tmp_path / "ok")

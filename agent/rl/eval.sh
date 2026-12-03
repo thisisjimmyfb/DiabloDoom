@@ -104,11 +104,11 @@ if [[ -z "$IWAD" ]]; then
         pre+=(--iwads "${IWADS[@]}")
         echo "[eval.sh] training-style eval on: ${IWADS[*]#"$WAD_DIR/"} (--iwad <path> watches one play instead)"
     fi
-    exec "$PY" eval.py "${pre[@]}" ${args[@]+"${args[@]}"}
+    exec "$PY" training/eval.py "${pre[@]}" ${args[@]+"${args[@]}"}
 fi
 
 echo "[eval.sh] watching it play $IWAD"
 if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
     echo "[eval.sh] warning: no DISPLAY or WAYLAND_DISPLAY; the game window can't open" >&2
 fi
-exec "$PY" eval.py --iwad "$IWAD" "${pre[@]}" ${args[@]+"${args[@]}"}
+exec "$PY" training/eval.py --iwad "$IWAD" "${pre[@]}" ${args[@]+"${args[@]}"}

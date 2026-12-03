@@ -7,13 +7,19 @@ Gymnasium wrapper around DiabloDoom running under `-rlenv`. Design:
 
 ```sh
 scripts/build.sh                                  # from the repo root
-cd agent/training
+cd agent/rl
 uv venv .venv && uv pip install --python .venv/bin/python -e .
 ```
 
 The env finds the game at `build/src/chocolate-doom` and the IWAD at
 `wad/FreedoomPhase1/FREEDOOM1.WAD` by default (`EngineConfig.game`,
 `EngineConfig.iwad`).
+
+Layout (2026-12-02): `drive.py` (driving a game with the policy, and the
+acting that rollouts share), `model.py`, `envmake.py` and the
+`env/` package here; the training and eval code in `training/` (`train.py`,
+`learn.py`, `rollout.py`, `eval.py`, `automix.py`, `hub.py`). Run everything
+from this directory: `.venv/bin/python training/train.py`, `./train.sh`.
 
 ## Use
 
@@ -179,9 +185,9 @@ GRPO pretraining of the level runner (SPEC.md §6, §7.1, §7.4).
 
 ```sh
 uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu128
-.venv/bin/python train.py --run-dir runs/stage1          # stage 1
-.venv/bin/python train.py --run-dir runs/stage1          # same command resumes
-.venv/bin/python train.py --stage 2 --run-dir runs/stage2 --init runs/stage1/doom-runner.pt
+.venv/bin/python training/train.py --run-dir runs/stage1          # stage 1
+.venv/bin/python training/train.py --run-dir runs/stage1          # same command resumes
+.venv/bin/python training/train.py --stage 2 --run-dir runs/stage2 --init runs/stage1/doom-runner.pt
 ```
 
 - **Length:** each run of `train.py` (and `./train.sh`) trains `--more`
@@ -493,7 +499,7 @@ missing). Tests that launch the game are marked `game`.
 
 GitHub Actions (`.github/workflows/training-tests.yml`) runs
 `pytest -m "not game"` on every push and pull request to `master` that
-touches `agent/training/`, on CPU torch with no game build: the `game`
+touches `agent/rl/`, on CPU torch with no game build: the `game`
 tests need an IWAD, and IWADs aren't in the repository. Run the full suite
 locally before pushing.
 

@@ -14,11 +14,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from model import (WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info, key_logp,
-                   keys_to_actions, pack_keys, run_env)
+from model import (WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info,
+                   pack_keys, run_env)
 from env import ACTIONS, goal_dist  # noqa: E402  (model.py put env on sys.path)
 from env.env import GUN_NAMES  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
+from drive import act, pick_actions, pick_keys  # noqa: E402,F401  (pick_*: drive.py's since 2026-12-02)
 
 
 # ---------------------------------------------------------------------------
@@ -29,23 +30,6 @@ def nvtx(name: str):
     """An NVTX range for nsys timelines (`nsys stats --report nvtx_sum`);
     a no-op without CUDA."""
     return torch.cuda.nvtx.range(name) if torch.cuda.is_available() else contextlib.nullcontext()
-
-
-def pick_keys(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
-    """Keys (env.KEYS, 0/1) sampled at a temperature, each on with p^(1/T)
-    / (p^(1/T) + (1-p)^(1/T)) (2026-11-28, the per-key head: the keys are
-    independent, so no chain rule): at 1 the policy as trained, toward 0
-    each key on when p > 1/2; 0 (or less) is that limit."""
-    if temperature <= 0:
-        return (logits > 0).float()
-    return torch.bernoulli(torch.sigmoid(logits.float() / temperature))
-
-
-def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
-    """ACTIONS indices from keys picked at a temperature (pick_keys). Before
-    2026-11-28 (one softmax over ACTIONS) it sampled key by key with the
-    chain rule: move / USE / CONSULT (removed 2026-11-30), forward, strafe given it, turn, fire."""
-    return keys_to_actions(pick_keys(logits, temperature))
 
 
 def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
@@ -71,14 +55,8 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     policy.eval()
     while active:
         t0 = time.perf_counter()
-        with nvtx("policy"), torch.no_grad():
-            o = torch.as_tensor(cur_obs[active], device=device)
-            p = torch.as_tensor(cur_priv[active], device=device)
-            logits, _ = policy(o, p)
-            # per key (2026-11-28; one Categorical over ACTIONS before)
-            keys = pick_keys(logits, temperature)
-            lp = key_logp(logits, keys)
-            a = keys_to_actions(keys)
+        with nvtx("policy"):
+            keys, lp, a = act(policy, cur_obs[active], cur_priv[active], device, temperature)   # drive.py
             a_np, lp_np, k_np = a.cpu().numpy(), lp.cpu().numpy(), pack_keys(keys).cpu().numpy()   # waits for the GPU
         t1 = time.perf_counter()
         with nvtx("env_step"):

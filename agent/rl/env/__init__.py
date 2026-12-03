@@ -4,7 +4,7 @@
     import env
     env = gym.make("DiabloDoom-v0")
 
-See agent/training/SPEC.md for the design and README.md for usage.
+See agent/rl/SPEC.md for the design and README.md for usage.
 """
 
 from gymnasium.envs.registration import register

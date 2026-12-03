@@ -1,22 +1,22 @@
 name: Training tests
 
-# The RL training code under agent/training (env package, model.py,
+# The RL training code under agent/rl (env package, model.py,
 # eval.py, learn.py, train.py). Runs only the tests that need no game:
 # tests marked `game` launch DiabloDoom with an IWAD, and IWADs are not in
-# the repository. Run the full suite locally with agent/training/test.sh.
+# the repository. Run the full suite locally with agent/rl/test.sh.
 
 on:
   push:
     branches:
       - "master"
     paths:
-      - "agent/training/**"
+      - "agent/rl/**"
       - ".github/workflows/training-tests.yml"
   pull_request:
     branches:
       - "master"
     paths:
-      - "agent/training/**"
+      - "agent/rl/**"
       - ".github/workflows/training-tests.yml"
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: agent/training
+        working-directory: agent/rl
 
     steps:
       - uses: actions/checkout@v6
@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: agent/training/pyproject.toml
+          cache-dependency-path: agent/rl/pyproject.toml
 
       - name: Install dependencies
         run: |

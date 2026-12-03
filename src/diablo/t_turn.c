@@ -1495,7 +1495,7 @@ static void cmd_ingest(void)
 }
 
 // ------------------------------------------------------------------
-// -rlenv decision points (agent/training/SPEC.md). A decision is due
+// -rlenv decision points (agent/rl/SPEC.md). A decision is due
 // when the driver is idle and the game is waiting on its next input:
 // - EXPLORE: every tic (2026-11-15: the policy's input is per tic,
 //   PRESS), unless a multi-tic command still runs -- a WAIT/turn/
@@ -2685,7 +2685,7 @@ static void cmd_dispatch_one(const char *cmd)
     else if (!strcmp(cmd, "CONSULT"))
     {
         // CONSULT (-rlenv only): the training stand-in for the hand-off
-        // to Muse's VLM (agent/training/SPEC.md §5.4) -- removes what
+        // to Muse's VLM (agent/rl/SPEC.md §5.4) -- removes what
         // the policy consulted about. See RL_Consult. On the farm
         // CONSULT never reaches the game: doom_loop.sh hands off instead.
         // Anywhere else (-rldrive: play.py, 2026-11-16) it does nothing

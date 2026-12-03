@@ -35,34 +35,35 @@ you to play on or close, unless --quit-at-end.
 Nothing is trained, saved or uploaded. The policy: --checkpoint, else
 --hub-repo's doom-runner.pt, else the newest local runs/*/doom-runner.pt.
 
-Usage (from agent/training; ./eval.sh does the setup):
-    .venv/bin/python eval.py --checkpoint runs/stage1/doom-runner.pt --iwads ../../wad/*/*.WAD
-    .venv/bin/python eval.py --hub-repo user/name --max-tics 2100 --headless
-    .venv/bin/python eval.py --iwad ../../wad/UltimateDoom/DOOM.WAD --warp "1 2" --temperature 0.5
+Usage (from agent/rl; ./eval.sh does the setup):
+    .venv/bin/python training/eval.py --checkpoint runs/stage1/doom-runner.pt --iwads ../../wad/*/*.WAD
+    .venv/bin/python training/eval.py --hub-repo user/name --max-tics 2100 --headless
+    .venv/bin/python training/eval.py --iwad ../../wad/UltimateDoom/DOOM.WAD --warp "1 2" --temperature 0.5
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from model import (Policy, add_env_args, avatar_args, check_slots, checkpoint_obs_depth, checkpoint_obs_size, default_groups, env_label,
-                   load_policy_weights, load_weights, get_privileged_info, resolve_iwads, resolve_maps, run_env)
-from hub import add_hub_args, hub_fetch_checkpoint
-from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError, cleanup_stale  # noqa: E402
-from env.env import USES, action_fires, held_keys  # noqa: E402
-from env.env import EXPLORE, EnvConfig  # noqa: E402
-from env.obs import FrameStack, Preprocessor  # noqa: E402
-from env.vector import GroupVecEnv  # noqa: E402
-from rollout import pick_actions, run_rollouts, sample_group_options  # noqa: E402
+import sys
 
-HERE = Path(__file__).resolve().parent
-MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_combat_steps)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
+
+from model import (Policy, add_env_args, avatar_args, check_slots, default_groups, env_label,
+                   resolve_iwads, resolve_maps, run_env)
+from hub import add_hub_args, hub_fetch_checkpoint
+from env import ACTIONS, Engine, EngineConfig, cleanup_stale  # noqa: E402
+from env.env import USES, action_fires, held_keys  # noqa: E402
+from env.vector import GroupVecEnv  # noqa: E402
+from rollout import run_rollouts, sample_group_options  # noqa: E402
+from drive import DriveConfig, default_checkpoint, drive, load_policy  # noqa: E402  (drive.py, 2026-12-02)
+
+HERE = Path(__file__).resolve().parents[1]     # agent/rl (eval.py in training/, 2026-12-02)
 
 
 def parse_args():
@@ -125,29 +126,6 @@ def parse_args():
 # ---------------------------------------------------------------------------
 # The policy
 # ---------------------------------------------------------------------------
-
-def default_checkpoint() -> Path | None:
-    """The newest run checkpoint (runs/*/doom-runner.pt)."""
-    found = sorted(HERE.glob("runs/*/doom-runner.pt"), key=lambda p: p.stat().st_mtime)
-    return found[-1] if found else None
-
-
-def load_policy(path: Path, device: torch.device) -> Policy:
-    """The checkpoint's policy, at the observation size it was trained on
-    (policy.obs_size)."""
-    weights = load_weights(str(path))
-    n = weights["policy_head.weight"].shape[0]
-    if n != len(KEYS):
-        why = (" (one softmax over the actions: from before the per-key head, 2026-11-28)" if n > 20
-               else " (CONSULT was a 9th key until 2026-11-30)" if n == 9 else "")
-        raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
-                         f"{len(KEYS)} ({', '.join(KEYS)})")
-    ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
-    policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt)).to(device)
-    load_policy_weights(policy, weights)
-    policy.eval()
-    return policy
-
 
 def find_checkpoint(args) -> Path:
     ckpt = Path(args.checkpoint) if args.checkpoint else None
@@ -283,137 +261,19 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
           f"({'map monsters' if args.monsters else 'no monsters'}), "
           f"actions at temperature {args.temperature:g}")
     d = engine.start()
-    w, h = policy.obs_size
-    pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
-    stack = FrameStack(4, h, w)
-
-    def screen() -> np.ndarray:
-        pix, pal, _ = engine.frame()
-        return pre(pix, pal, engine.depth() if policy.obs_depth else None)
-
-    obs = stack.reset(screen())
-    n, dropped, why = 0, 0, "max decisions"
-    start_sectors = d.get("sectors", 0)
-    first, counts, tics, dist = d, np.zeros(len(ACTIONS), dtype=np.int64), 0, 0.0
-    # Practice spawns: sightings (monstervis coming on), items, uniques.
-    practice = dict(seen=0, spawned=0, picked=0, uniques=0)
-    seeing = False
-    # Waypoints (--waypoints), on the training env's schedule (EnvConfig):
-    # --waypoint-mode corner (2026-11-29, the default): a route (WAYPOINTS ROUTE),
-    # run by the engine (RL_RouteTick: the next point on reaching one, back on
-    # course after a fall, done once its room is visited), a new one when none
-    # is active; random: WAYPOINT RANDOM, a random point of a neighbouring sector.
-    wcfg, wp_rng, wp_tic, wp_stats = EnvConfig(), np.random.default_rng(args.seed), -10 ** 9, [0, 0]
-    route = args.waypoint_mode == "corner"
-    wp_cur = None                     # the waypoint counted as set and not yet reached
-    deaths, give_gun = 0, args.give_gun
-    gun_seed = args.gun_seed if args.gun_seed is not None else args.seed
-    t_start = time.monotonic()
-    try:
-        while not args.max_decisions or n < args.max_decisions:
-            if d.get("dead"):
-                deaths += 1
-                if args.on_death == "stop":
-                    why = "the player died"
-                    break
-                # Respawn and play on (2026-11-18), with a new gun.
-                print(f"[watch] the player died ({deaths}); respawning")
-                engine.send("RESPAWN")
-                d, _ = engine.wait_decision()
-                for ev in engine.poll():
-                    if ev.get("event") == "decision":
-                        d = ev
-                obs = stack.reset(screen())
-                give_gun = args.give_gun
-                continue
-            with torch.no_grad():
-                logits, _ = policy(torch.as_tensor(obs[None], device=device),
-                                   torch.as_tensor([get_privileged_info({"state": d})], device=device))
-                a = int(pick_actions(logits, args.temperature)[0])
-            if d.get("mode") != EXPLORE:
-                # Combat (turn-based only): in training every action is dropped here.
-                dropped += 1
-                if dropped >= MAX_DROPPED:
-                    why = "combat started"
-                    break
-                continue
-            dropped = 0
-            if args.delay:
-                time.sleep(args.delay)
-            line, wp_asked = ACTIONS[a], False
-            if give_gun:
-                # A random gun, as every training rollout starts with
-                # (GIVEGUN; --gun-seed, else --seed, and a new one each
-                # respawn).
-                kit = " KIT" if args.gun_kit else ""
-                line = f"GIVEGUN {(gun_seed + deaths) % 2 ** 28 * 7 + 3}{kit};{line}"
-                give_gun = False
-            if route and args.waypoints and d.get("route") is None and d.get("waypoint") is None and tics >= wp_tic:
-                line = f"WAYPOINTS ROUTE {int(wcfg.waypoint_corner_max)};{line}"
-                wp_tic = tics + wcfg.waypoint_gap             # none built: try again in a second
-            elif not route and args.waypoints and (d.get("waypoint") is None or wcfg.waypoint_every > 0) \
-                    and tics - wp_tic >= (wcfg.waypoint_gap if d.get("waypoint") is None else wcfg.waypoint_every):
-                line = f"WAYPOINT RANDOM {int(wp_rng.integers(0, 2 ** 31))} {int(wcfg.waypoint_min)};{line}"
-                wp_tic, wp_asked = tics, True
-            engine.send(line)
-            counts[a] += 1
-            prev = d
-            d, events = engine.wait_decision()
-            # A decision can also arrive unprompted (combat, death, level
-            # end); the newest one is the screen to act on.
-            for ev in engine.poll():
-                events.append(ev)
-                if ev.get("event") == "decision":
-                    d = ev
-            obs = stack.push(screen())
-            n += 1
-            step_tics = max(int(d.get("tics") or 0), 0)
-            tics += step_tics
-            if args.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
-                time.sleep(max(0.0, tics / 35.0 - (time.monotonic() - t_start)))
-            # Reached: only the waypoint counted as set (wp_cur), once.
-            if wp_cur is not None and any(ev.get("event") == "waypoint_reached" for ev in events):
-                wp_stats[1] += 1
-                wp_tic, wp_cur = tics, None
-            # Set: RANDOM's point, or each new point a route draws (the next, a switch back on course).
-            cur = tuple(d["waypoint"]) if d.get("waypoint") is not None else None
-            if cur is not None and cur != wp_cur and (route or wp_asked):
-                wp_stats[0] += 1
-                wp_cur = cur
-            elif cur is None:
-                wp_cur = None
-            wp_asked = False
-            for ev in events:
-                if ev.get("event") == "item":
-                    practice["spawned"] += 1
-                elif ev.get("event") == "pickup" and ev.get("practice"):
-                    practice["picked"] += 1
-                if ev.get("event") == "pickup" and ev.get("tier") == 4:
-                    practice["uniques"] += 1
-            vis = bool(d.get("monstervis"))
-            if vis and not seeing:
-                practice["seen"] += 1
-            seeing = vis
-            if None not in (prev.get("x"), prev.get("y"), d.get("x"), d.get("y")):
-                moved = float(np.hypot(d["x"] - prev["x"], d["y"] - prev["y"]))
-                if moved <= 64 * max(step_tics, 1):     # a jump is a teleport, not movement
-                    dist += moved
-            print(f"[watch {n:4d}] {ACTIONS[a]:<8s} -> {d.get('mode', '?'):<8s} at ({d.get('x')},{d.get('y')}) "
-                  f"sectors {d.get('sectors', 0) - start_sectors:+d} tics {d.get('tics')}")
-            if any(ev.get("event") == "exit" for ev in events):
-                why = "reached the exit"
-                break
-    except KeyboardInterrupt:
-        why = "interrupted"
-    except EngineError as e:
-        print(f"[watch] game error: {e}", file=sys.stderr)
-        why = "game error"
-    print(f"[watch] stopped after {n} decisions: {why}" + (f", {deaths} deaths" if deaths else "")
-          + (f" (waypoints set {wp_stats[0]}, reached {wp_stats[1]})" if args.waypoints else ""))
-    print("\n".join(drive_summary(ckpt, f"{Path(cfg.iwad).stem} {args.warp}", why, n, counts, tics,
-                                   dist, first, d,
-                                   practice if args.spawn_tics > 0 or args.item_tics > 0 else None)))
-    if args.quit_at_end or why == "game error" or args.lockstep:   # -rlenv waits for commands: no playing on
+    # The drive loop is drive.py's (2026-12-02), shared with the farm.
+    res = drive(engine, d, policy, device, DriveConfig(
+        temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep, delay=args.delay,
+        on_death=args.on_death, give_gun=args.give_gun, gun_kit=args.gun_kit,
+        gun_seed=args.gun_seed if args.gun_seed is not None else args.seed,
+        waypoints=args.waypoints, waypoint_mode=args.waypoint_mode, seed=args.seed, verbose=True),
+        log=lambda s: print(s.replace("[drive]", "[watch]")))
+    print(f"[watch] stopped after {res.n} decisions: {res.why}" + (f", {res.deaths} deaths" if res.deaths else "")
+          + (f" (waypoints set {res.wp_stats[0]}, reached {res.wp_stats[1]})" if args.waypoints else ""))
+    print("\n".join(drive_summary(ckpt, f"{Path(cfg.iwad).stem} {args.warp}", res.why, res.n, res.counts, res.tics,
+                                   res.dist, res.first, res.last,
+                                   res.practice if args.spawn_tics > 0 or args.item_tics > 0 else None)))
+    if args.quit_at_end or res.why == "game error" or args.lockstep:   # -rlenv waits for commands: no playing on
         engine.close()
     else:
         pid = engine.proc.pid if engine.proc else None
