@@ -233,10 +233,7 @@ class RewardConfig:
     waypoint_facing_min: float = 0.25
     # waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
     waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
-    # The same toward the route's next waypoint (2026-11-30, the engine's
-    # waypoint_next, the darker marker), so heading and looking so both are
-    # ahead pays; judged only while the next one stays the same over the step.
-    waypoint_next_approach: float = 0.015   # half of 0.03 from the start (2026-11-30, with the others)
+    # waypoint_next_approach: float = 0.015   # toward the route's next waypoint, the darker marker (2026-11-30); removed 2026-12-03, the next is no longer drawn
     waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost)
     # Every term is in points, the one-off terms (immediate, below) too (late
     # 2026-11-21: the learner keeps rewards in points, one scale per group;
@@ -1152,9 +1149,6 @@ class DiabloDoomEnv(gym.Env):
             if foe and appr > 0:
                 appr *= rc.waypoint_foe       # closing in with an enemy on screen; ground lost costs as ever
             add("waypoint_look_approach", rc.waypoint_look_approach * appr)
-            nx0, nx1 = prev.get("waypoint_next"), d.get("waypoint_next")
-            if rc.waypoint_next_approach and nx0 is not None and nx1 is not None and list(nx0) == list(nx1):
-                add("waypoint_next_approach", rc.waypoint_next_approach * self._wp_approach(prev, d, nx0))
         elif tics > 0 and rc.time and not self._wp_on:
             known = [g for g in (self._goal, goal) if g is not None]
             dist = sum(known) / len(known) if known else 0.0
@@ -1676,7 +1670,7 @@ class DiabloDoomEnv(gym.Env):
         """Map units closed toward pt over the step, times cos a, a the angle from
         the facing at the step's start to it (signed, 2026-11-24: backing in
         costs); ground lost counts in full whatever the facing; a jump of more
-        than 64 (a teleport) is 0. waypoint_look_approach, waypoint_next_approach."""
+        than 64 (a teleport) is 0. waypoint_look_approach."""
         closed = np.hypot(prev["x"] - pt[0], prev["y"] - pt[1]) - np.hypot(d["x"] - pt[0], d["y"] - pt[1])
         if abs(closed) > 64:              # a jump (teleport) is not walking
             return 0.0

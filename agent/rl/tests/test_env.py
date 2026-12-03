@@ -1456,46 +1456,6 @@ def test_mechanism_shut():
     assert [t.get("use_miss", 0.0) for t in got] == [0.0, 0.0, 0.0, -1.0]
 
 
-def test_waypoint_next_approach():
-    """waypoint_next_approach (2026-11-30): the route's next waypoint (the
-    state's waypoint_next) pays as the current one does, closed * cos a;
-    nothing on a step where the next one changed or there is none. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
-                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0, waypoint=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
-                 waypoint_min=0.0, waypoint_place="path")
-    script = iter([
-        {"x": 10, "y": 0, "angle": 0, "waypoint_next": [0, 100]},     # next due left: 100 -> ~100.5, a little lost
-        {"x": 10, "y": 10, "angle": 90, "waypoint_next": [0, 100]},   # closing (judged by the step's start facing, 0)
-        {"x": 10, "y": 20, "angle": 90, "waypoint_next": [50, 100]},  # a new next: nothing
-        {"x": 10, "y": 30, "angle": 90},                              # none: nothing
-    ])
-
-    last = {}
-
-    def command(line):                    # only the policy's PRESS steps the script
-        if "PRESS" in line:
-            last.clear()
-            last.update(next(script))
-        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "path_ahead": [100, 0], "waypoint": [100, 0]},
-                    **last), []
-    e.engine.command = command
-    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "path_ahead": [100, 0], "waypoint_next": [0, 100]}
-    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-    e._best_sectors = e._start_sectors = 0
-    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._wp_on = True
-    e._stack.reset(e._frame())
-    k = RewardConfig().waypoint_next_approach
-    got = [e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint_next_approach", 0.0) for _ in range(4)]
-    # Step 2 closes in but faced 0 at its start, the next point ~96 degrees off: cos < 0, a small cost.
-    cos2 = np.cos(np.arctan2(100, -10))
-    want = [k * (100 - np.hypot(10, 100)), k * (np.hypot(10, 100) - np.hypot(10, 90)) * cos2, 0.0, 0.0]
-    assert got == pytest.approx(want, abs=1e-9)
-
-
 def test_waypoint_foe():
     """waypoint_foe (2026-12-01): with a monster on screen (monstervis) at
     either end of the step, ground closed toward the waypoint and reaching it
@@ -1503,7 +1463,7 @@ def test_waypoint_foe():
     as ever; with none on screen they pay as usual. Engine faked."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0, waypoint_next_approach=0)
+                        fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
                  waypoint_min=0.0, waypoint_place="path")
     script = iter([
