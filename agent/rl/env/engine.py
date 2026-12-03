@@ -265,12 +265,15 @@ class Engine:
         finally:
             os.close(fd)
         magic, ver, w, h = struct.unpack_from("<4I", self._shm, 0)
-        if magic != SHM_MAGIC or ver not in (1, 2):
+        if magic != SHM_MAGIC or ver not in (1, 2, 3):
             raise EngineError(f"bad shm header {magic:#x} v{ver}")
         self.width, self.height = w, h
         # Version 2 (2026-11-22): a depth buffer after the palette, at the
         # offset in header word 24; version 1 has none.
         self.depth_ofs = struct.unpack_from("<I", self._shm, 24)[0] if ver >= 2 else 0
+        # Version 3 (2026-12-03): the automap drawn offscreen every frame, at the
+        # offset in header word 28, word 32 its map units a pixel; earlier ones have none.
+        self.map_ofs, self.map_upp = struct.unpack_from("<2I", self._shm, 28) if ver >= 3 else (0, 0)
 
     def frame(self) -> tuple[np.ndarray, np.ndarray, int]:
         """(indices HxW uint8, palette 256x3 uint8, gametic). Safe to call
@@ -292,6 +295,17 @@ class Engine:
             return None
         w, h = self.width, self.height
         return np.frombuffer(self._shm, dtype=np.uint16, count=w * h, offset=self.depth_ofs).reshape(h, w).copy()
+
+    def automap(self) -> np.ndarray | None:
+        """The frame's automap, HxW palette indices (the frame's palette):
+        the seen walls, the player's arrow (centre, pointing up) and the
+        waypoint, egocentric (turned so the facing points up), map_upp map
+        units a pixel, drawn whether or not Tab's map is
+        open; None from an engine without it (shm before v3)."""
+        if not self.map_ofs:
+            return None
+        w, h = self.width, self.height
+        return np.frombuffer(self._shm, dtype=np.uint8, count=w * h, offset=self.map_ofs).reshape(h, w).copy()
 
     def frame_rgb(self) -> np.ndarray:
         pix, pal, _ = self.frame()

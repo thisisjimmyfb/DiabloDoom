@@ -2429,7 +2429,7 @@ static void cmd_dispatch_one(const char *cmd)
         {
             boolean was_open = automapactive;
             char name[128];
-            double x0, y0, upp;
+            double x0, y0, upp, rot, rcx, rcy;
             int w, h;
             time_t now = time(NULL);
             struct tm *tm = localtime(&now);
@@ -2447,14 +2447,16 @@ static void cmd_dispatch_one(const char *cmd)
                      tm->tm_hour, tm->tm_min, tm->tm_sec, gametic);
             V_ScreenShotFile(name);
             AM_ViewInfo(&x0, &y0, &upp, &w, &h);
+            AM_ViewRotation(&rot, &rcx, &rcy);
             AM_SetScale(scale);      // Tab's map keeps its own zoom
             if (!was_open)
                 AM_Stop();
             printf("[MAPSHOT] %s\n", name);
             RL_Emit("{\"event\":\"mapshot\",\"file\":\"%s\",\"gametic\":%d,"
                     "\"x0\":%.3f,\"y0\":%.3f,\"upp\":%.5f,\"w\":%d,\"h\":%d,"
+                    "\"rot\":%.3f,\"cx\":%.3f,\"cy\":%.3f,"
                     "\"x\":%d,\"y\":%d,\"angle\":%d}",
-                    name, gametic, x0, y0, upp, w, h,
+                    name, gametic, x0, y0, upp, w, h, rot, rcx, rcy,
                     mo->x >> FRACBITS, mo->y >> FRACBITS,
                     (int) ((double) mo->angle * 360.0 / 4294967296.0));
         }

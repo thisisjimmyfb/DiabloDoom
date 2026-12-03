@@ -94,10 +94,17 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
 - `MAPSHOT`: draws the automap and saves `doomshots/mapshot_<ts>_<gametic>.png`
   within one tic, then closes it, so the published frame never shows the
   map. The `mapshot` event carries the file, the player's position and
-  facing, and the map view: a 320x200 frame pixel (px, py) is the map point
-  (x0 + px * upp, y0 + (h - py) * upp) (scale the PNG to 320x200 first). The
-  shot is zoomed to fit the player's sector (lines within 1024 units, at
-  least 256 units each way) and shows the waypoint as a green square.
+  facing, and the map view. Every automap is egocentric (2026-12-03: Tab's,
+  MAPSHOT's, the policy's; north up before): turned `rot` degrees
+  counterclockwise about the player (`cx`, `cy`) so its facing points up, the
+  player a small filled triangle (7x6 pixels at any zoom; `AM_drawFilledArrow`,
+  the line arrow before; a netgame keeps the line arrows). A 320x200 frame
+  pixel (px, py) (scale the PNG to 320x200 first) gives u = x0 + px * upp - cx,
+  v = y0 + (h - py) * upp - cy, and with r = -rot the map point is
+  (cx + u cos r - v sin r, cy + u sin r + v cos r). The shot is zoomed to fit
+  the player's sector (lines within 1024 units, at least 256 units each way,
+  the same reach every way since it turns) and shows the waypoint as a green
+  square.
 - `WAYPOINT <x> <y>` / `WAYPOINT` (`src/diablo/d_waypoint.c`): set / clear one
   point in map units, drawn as the menu skull (the IWAD's `M_SKULL1`/`2`,
   blinking) recoloured onto the palette's green ramp, 1 map unit a pixel,
@@ -226,7 +233,13 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   skull writes its own distance, depth-tested, so its colour shows through
   walls but its depth doesn't). The depth buffer is a policy input beside
   the grayscale frame (2026-11-22, the user's call): rendered with the
-  frame, it shows what is on screen, not hidden state.
+  frame, it shows what is on screen, not hidden state. Version 3
+  (2026-12-03): then the automap, 320x200 palette indices drawn offscreen
+  every published frame whether or not Tab's map is open
+  (`AM_DrawOffscreen`: the seen walls, the waypoint, the player's small
+  triangle at the centre pointing up; egocentric like every automap, 8 map
+  units a pixel, header words 28 / 32 its offset and scale), for the policy's
+  map input; only what Tab shows, no oracle.
 - **State line fields** -- reward shaping only, never a policy input, so the
   no-oracle ruling for the farm agent stands:
   - progress: `sector` (current index), `keys` (1 blue, 2 yellow, 4 red),

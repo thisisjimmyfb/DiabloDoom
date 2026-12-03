@@ -33,6 +33,7 @@
 
 #include "d_rlenv.h"
 #include "d_waypoint.h"
+#include "am_map.h"
 
 boolean rlenv = false;
 static int rl_attack_tic = -1;          // the last tic a monster began an attack on the player
@@ -55,10 +56,15 @@ static int rl_statefd = -1;     // -1 = stdout with "[RL] " prefix
 //  64+w*h  palette, 256 RGB triples (768 bytes), as displayed
 //  64+w*h+768  depth, width*height uint16 (version 2, 2026-11-22;
 //      header word 24 holds this offset): RL_DepthBegin
+//  then the map, width*height palette indices (version 3, 2026-12-03;
+//      header word 28 holds this offset, word 32 its map units a pixel):
+//      the automap drawn offscreen every published frame (AM_DrawOffscreen)
 #define RL_SHM_HDR   64
 #define RL_SHM_PIX   (SCREENWIDTH * SCREENHEIGHT)
 #define RL_SHM_DEPTH_OFS (RL_SHM_HDR + RL_SHM_PIX + 768)
-#define RL_SHM_SIZE  (RL_SHM_DEPTH_OFS + RL_SHM_PIX * 2)    // RL_SHM_HDR + RL_SHM_PIX + 768 before (version 1)
+#define RL_SHM_MAP_OFS (RL_SHM_DEPTH_OFS + RL_SHM_PIX * 2)
+#define RL_SHM_SIZE  (RL_SHM_MAP_OFS + RL_SHM_PIX)    // RL_SHM_MAP_OFS before (version 2)
+#define RL_MAP_UPP   8                                // the map's map units a pixel: 2560 x 1600 units
 static byte *rl_shm = NULL;
 static uint16_t rl_depth[SCREENWIDTH * SCREENHEIGHT];
 boolean rl_depth_on = false;
@@ -127,10 +133,12 @@ void RL_Init(void)
                 rl_shm = (byte *) m;
                 memset(rl_shm, 0, RL_SHM_HDR);
                 h[0] = 0x42464444;      // 'DDFB'
-                h[1] = 2;               // 1 before 2026-11-22 (no depth)
+                h[1] = 3;               // 2 before 2026-12-03 (no map), 1 before 2026-11-22 (no depth)
                 h[2] = SCREENWIDTH;
                 h[3] = SCREENHEIGHT;
                 h[6] = RL_SHM_DEPTH_OFS;
+                h[7] = RL_SHM_MAP_OFS;
+                h[8] = RL_MAP_UPP;
                 rl_depth_on = true;
             }
         }
@@ -259,6 +267,10 @@ void RL_PublishFrame(void)
     memcpy(rl_shm + RL_SHM_HDR, I_VideoBuffer, RL_SHM_PIX);
     I_GetPaletteRGB(rl_shm + RL_SHM_HDR + RL_SHM_PIX);
     memcpy(rl_shm + RL_SHM_DEPTH_OFS, rl_depth, sizeof(rl_depth));
+    if (gamestate == GS_LEVEL)
+        AM_DrawOffscreen((pixel_t *) (rl_shm + RL_SHM_MAP_OFS), SCREENWIDTH, SCREENHEIGHT, RL_MAP_UPP);
+    else
+        memset(rl_shm + RL_SHM_MAP_OFS, 0, RL_SHM_PIX);
     h[5] = (uint32_t) gametic;
     __sync_synchronize();
     h[4] = ++rl_frame_seq;              // even: complete

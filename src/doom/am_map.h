@@ -51,6 +51,8 @@ void AM_ZoomToSector(void);
 
 // The view the last AM_Drawer drew (MAPSHOT's pixel-to-map numbers).
 void AM_ViewInfo(double *x0, double *y0, double *upp, int *w, int *h);
+void AM_ViewRotation(double *rot, double *cx, double *cy);   // the egocentric turn (degrees, counterclockwise) and its centre
+void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp);   // the policy's map (RL_PublishFrame)
 
 
 extern cheatseq_t cheat_amap;

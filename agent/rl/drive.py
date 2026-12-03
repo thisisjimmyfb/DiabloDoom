@@ -206,8 +206,12 @@ def write_png(path: Path, rgb: np.ndarray, scale: int = 1) -> None:
     os.replace(tmp, path)
 
 
-MAP_VIEW_RULE = ("scale the mapshot to 320x200; its pixel (px, py) is the map point "
-                 "(x0 + px * upp, y0 + (h - py) * upp)")
+# The automap is egocentric (2026-12-03): turned rot degrees counterclockwise
+# about the player (cx, cy) so its facing points up; north up before, the rule
+# then just (x0 + px * upp, y0 + (h - py) * upp).
+MAP_VIEW_RULE = ("the map is turned so the player's facing points up. Scale the mapshot to 320x200; for its "
+                 "pixel (px, py) take u = x0 + px * upp - cx, v = y0 + (h - py) * upp - cy and r = -rot in "
+                 "radians: the map point is (cx + u cos r - v sin r, cy + u sin r + v cos r)")
 
 
 class Struggle:
@@ -304,7 +308,7 @@ class Consult:
         if ev is not None and (engine.workdir / ev["file"]).exists():
             mapshot = self.dir / f"map-{n}.png"
             shutil.move(str(engine.workdir / ev["file"]), mapshot)
-            view = {k: ev[k] for k in ("x0", "y0", "upp", "w", "h")}
+            view = {k: ev[k] for k in ("x0", "y0", "upp", "w", "h", "rot", "cx", "cy")}
             view["rule"] = MAP_VIEW_RULE
         req = {
             "id": n, "why": why, "frozen": True,

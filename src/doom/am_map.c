@@ -17,6 +17,7 @@
 //
 
 
+#include <math.h>
 #include <stdio.h>
 
 #include "deh_main.h"
@@ -259,6 +260,27 @@ static fixed_t scale_mtof = (fixed_t)INITSCALEMTOF;
 static fixed_t scale_ftom;
 
 static player_t *plr; // the player represented by an arrow
+
+// Egocentric maps (2026-12-03): every map -- Tab's, MAPSHOT's, the policy's --
+// is turned about the player so its facing points up; am_rot is the turn
+// (ANG90 - facing), set each draw by AM_setRotation. North up before.
+static angle_t am_rot;
+static fixed_t am_rcx, am_rcy;        // the turn's centre: the player
+void AM_rotate(fixed_t *x, fixed_t *y, angle_t a);
+static void AM_setRotation(void)
+{
+    am_rot = ANG90 - plr->mo->angle;
+    am_rcx = plr->mo->x;
+    am_rcy = plr->mo->y;
+}
+static void AM_rotatePoint(fixed_t *x, fixed_t *y)
+{
+    fixed_t dx = *x - am_rcx, dy = *y - am_rcy;
+
+    AM_rotate(&dx, &dy, am_rot);
+    *x = am_rcx + dx;
+    *y = am_rcy + dy;
+}
 
 static patch_t *marknums[10]; // numbers used for marking by the automap
 static mpoint_t markpoints[AM_NUMMARKPOINTS]; // where the points are
@@ -613,6 +635,8 @@ void AM_ZoomToSector(void)
         if (d > hy) hy = d;
         if (u > hy) hy = u;
     }
+    if (hx < hy) hx = hy;             // 2026-12-03: the map turns with the facing, so
+    hy = hx;                          // the same reach every way
     hx = hx * 1.25 + 64;
     hy = hy * 1.25 + 64;
     if (hx < 256)
@@ -628,6 +652,13 @@ void AM_ZoomToSector(void)
 // coordinates of the window's lower left corner, map units per pixel,
 // and the window size in pixels. A pixel (px, py) is the map point
 // (x0 + px * upp, y0 + (h - py) * upp).
+void AM_ViewRotation(double *rot, double *cx, double *cy)
+{
+    *rot = (double) am_rot * 360.0 / 4294967296.0;
+    *cx = (double) am_rcx / FRACUNIT;
+    *cy = (double) am_rcy / FRACUNIT;
+}
+
 void AM_ViewInfo(double *x0, double *y0, double *upp, int *w, int *h)
 {
     *x0 = (double) m_x / FRACUNIT;
@@ -1155,8 +1186,11 @@ AM_drawMline
   int		color )
 {
     static fline_t fl;
+    mline_t r = *ml;                  // 2026-12-03: turned to the player's facing (AM_rotatePoint)
 
-    if (AM_clipMline(ml, &fl))
+    AM_rotatePoint(&r.a.x, &r.a.y);
+    AM_rotatePoint(&r.b.x, &r.b.y);
+    if (AM_clipMline(&r, &fl))
 	AM_drawFline(&fl, color); // draws it on frame buffer using fb coords
 }
 
@@ -1334,6 +1368,57 @@ AM_drawLineCharacter
     }
 }
 
+// The player on the map (2026-12-03): a filled triangle along the facing, len
+// pixels nose to tail and 2 * half wide at any zoom, its centroid on the player
+// -- solid, so it survives the policy's area resize where the 1-pixel line
+// arrow doesn't. Every map draws it at 7 x 6 (the policy's at 24 x 18 and
+// Tab's at 10 x 8 before); on the egocentric maps it always points up.
+static void AM_drawFilledArrow(fixed_t x, fixed_t y, angle_t angle, int color, int len, int half)
+{
+    double a, cx, cy, fx, fy;
+    double vx[3], vy[3], minx, maxx, miny, maxy;
+    int i, px, py;
+
+    AM_rotatePoint(&x, &y);
+    a = (double) (angle_t) (angle + am_rot) * (2 * 3.14159265358979 / 4294967296.0);
+    cx = CXMTOF(x);
+    cy = CYMTOF(y);
+    fx = cos(a);
+    fy = -sin(a);                     // fb y grows down
+
+    vx[0] = cx + fx * len * 2 / 3;                 // the nose
+    vy[0] = cy + fy * len * 2 / 3;
+    vx[1] = cx - fx * len / 3 - fy * half;
+    vy[1] = cy - fy * len / 3 + fx * half;
+    vx[2] = cx - fx * len / 3 + fy * half;
+    vy[2] = cy - fy * len / 3 - fx * half;
+    minx = maxx = vx[0];
+    miny = maxy = vy[0];
+    for (i = 1; i < 3; i++)
+    {
+        if (vx[i] < minx) minx = vx[i];
+        if (vx[i] > maxx) maxx = vx[i];
+        if (vy[i] < miny) miny = vy[i];
+        if (vy[i] > maxy) maxy = vy[i];
+    }
+    for (py = (int) floor(miny); py <= (int) ceil(maxy); py++)
+    {
+        if (py < f_y || py >= f_y + f_h)
+            continue;
+        for (px = (int) floor(minx); px <= (int) ceil(maxx); px++)
+        {
+            double sx = px + 0.5, sy = py + 0.5;            // the pixel's centre in all three edges' half planes
+            double e0 = (vx[1] - vx[0]) * (sy - vy[0]) - (vy[1] - vy[0]) * (sx - vx[0]);
+            double e1 = (vx[2] - vx[1]) * (sy - vy[1]) - (vy[2] - vy[1]) * (sx - vx[1]);
+            double e2 = (vx[0] - vx[2]) * (sy - vy[2]) - (vy[0] - vy[2]) * (sx - vx[2]);
+            if (px < f_x || px >= f_x + f_w)
+                continue;
+            if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
+                fb[py * f_w + px] = color;
+        }
+    }
+}
+
 void AM_drawPlayers(void)
 {
     int		i;
@@ -1344,14 +1429,10 @@ void AM_drawPlayers(void)
 
     if (!netgame)
     {
-	if (cheating)
-	    AM_drawLineCharacter
-		(cheat_player_arrow, arrlen(cheat_player_arrow), 0,
-		 plr->mo->angle, WHITE, plr->mo->x, plr->mo->y);
-	else
-	    AM_drawLineCharacter
-		(player_arrow, arrlen(player_arrow), 0, plr->mo->angle,
-		 WHITE, plr->mo->x, plr->mo->y);
+	// 2026-12-03: the filled arrow, as the policy's map draws it
+	// (AM_drawFilledArrow); the line arrow (cheat_player_arrow under
+	// IDDT, player_arrow otherwise) before. A netgame keeps the line arrows.
+	AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 10, 4 before; 16, 6 before that
 	return;
     }
 
@@ -1407,12 +1488,14 @@ void AM_drawMarks(void)
     {
 	if (markpoints[i].x != -1)
 	{
+	    fixed_t mx = markpoints[i].x, my = markpoints[i].y;
 	    //      w = SHORT(marknums[i]->width);
 	    //      h = SHORT(marknums[i]->height);
 	    w = 5; // because something's wrong with the wad, i guess
 	    h = 6; // because something's wrong with the wad, i guess
-	    fx = CXMTOF(markpoints[i].x);
-	    fy = CYMTOF(markpoints[i].y);
+	    AM_rotatePoint(&mx, &my);
+	    fx = CXMTOF(mx);
+	    fy = CYMTOF(my);
 	    if (fx >= f_x && fx <= f_w - w && fy >= f_y && fy <= f_h - h)
 		V_DrawPatch(fx, fy, marknums[i]);
 	}
@@ -1425,10 +1508,15 @@ static void AM_drawWaypoint(void)
 {
     int wx, wy, fx, fy;
 
+    fixed_t mx, my;
+
     if (!D_WaypointGet(&wx, &wy))
         return;
-    fx = CXMTOF(wx << FRACBITS);
-    fy = CYMTOF(wy << FRACBITS);
+    mx = wx << FRACBITS;
+    my = wy << FRACBITS;
+    AM_rotatePoint(&mx, &my);
+    fx = CXMTOF(mx);
+    fy = CYMTOF(my);
     if (fx < f_x + 3 || fx > f_x + f_w - 4 || fy < f_y + 3 || fy > f_y + f_h - 4)
         return;
     V_DrawFilledBox(fx - 3, fy - 3, 7, 7, D_Color(DC_WP_EDGE));
@@ -1441,10 +1529,60 @@ void AM_drawCrosshair(int color)
 
 }
 
+// The policy's map (2026-12-03, RL_PublishFrame): the automap as Tab draws it
+// -- the seen walls, the waypoint, the player as a filled arrow -- into buf, w x h at
+// upp map units a pixel, centred on the player, egocentric (facing up), every published
+// frame whether or not Tab's map is open; the Tab map's own view is kept.
+void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
+{
+    pixel_t *old_fb = fb;
+    player_t *old_plr = plr;
+    int old_f[4] = { f_x, f_y, f_w, f_h };
+    fixed_t old_m[6] = { m_x, m_y, m_w, m_h, m_x2, m_y2 };
+    fixed_t old_scale[2] = { scale_mtof, scale_ftom };
+    int old_light = lightlev;
+
+    if (!playeringame[consoleplayer] || players[consoleplayer].mo == NULL)
+    {
+        memset(buf, BACKGROUND, w * h * sizeof(*buf));
+        return;
+    }
+    fb = buf;
+    plr = &players[consoleplayer];
+    f_x = f_y = 0;
+    f_w = w;
+    f_h = h;
+    lightlev = 0;
+    scale_ftom = upp << FRACBITS;
+    scale_mtof = FixedDiv(FRACUNIT, scale_ftom);
+    m_w = FTOM(f_w);
+    m_h = FTOM(f_h);
+    m_x = plr->mo->x - m_w / 2;
+    m_y = plr->mo->y - m_h / 2;
+    m_x2 = m_x + m_w;
+    m_y2 = m_y + m_h;
+    V_UseBuffer(buf);
+
+    AM_setRotation();
+    AM_clearFB(BACKGROUND);
+    AM_drawWalls();
+    AM_drawWaypoint();
+    AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before
+
+    V_RestoreBuffer();
+    fb = old_fb;
+    plr = old_plr;
+    f_x = old_f[0]; f_y = old_f[1]; f_w = old_f[2]; f_h = old_f[3];
+    m_x = old_m[0]; m_y = old_m[1]; m_w = old_m[2]; m_h = old_m[3]; m_x2 = old_m[4]; m_y2 = old_m[5];
+    scale_mtof = old_scale[0]; scale_ftom = old_scale[1];
+    lightlev = old_light;
+}
+
 void AM_Drawer (void)
 {
     if (!automapactive) return;
 
+    AM_setRotation();
     AM_clearFB(BACKGROUND);
     if (grid)
 	AM_drawGrid(GRIDCOLORS);
