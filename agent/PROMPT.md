@@ -1,6 +1,6 @@
 # How to Play DiabloDoom (Agent Strategy Guide)
 
-This is the public strategy guide for teaching our AI agent to play DiabloDoom — a turn-based Diablo-style mod of Doom. If you have ideas for better tactics, we want to hear them!
+This is the public strategy guide for teaching our AI agent to play DiabloDoom — a Diablo-style mod of Doom. If you have ideas for better tactics, we want to hear them!
 
 ## Exploration Strategy
 
@@ -19,20 +19,20 @@ When in EXPLORE mode (not in combat), priority order:
    - Don't hoard upgrades in the backpack — equip them
    - **Salvage the clearly inferior to make room.** After equipping, scrap backpack items that are clearly worse than what's equipped in their slot: a weapon with lower damage and none of the priority rolls (crit / crit damage / damage % / attack speed), armor with lower Defense and no roll feeding your gun, jewelry whose stats don't feed your gun's type. Salvaging pays Essence and frees grid space for future loot — a pack full of junk is loot left on the ground later. Read item indices off the inventory screenshot; INSPECT an item to read its exact stats, then salvage by its index; never guess an index. Always INSPECT before equipping or salvaging an item. Don't salvage: equipped items, anything for a slot that's currently empty, a near-tie you can't confidently judge, a piece that would become your best if you switched gun types and it completes that package — or, while your total life leech is under 10%, any piece carrying leech (it's not junk, it's your sustain until the threshold is met). If a pickup fails because the backpack is full, salvage the clearly-inferior items first, then collect again — don't walk away from loot over a pack full of scrap.
 
-3. **Pickup on ground** → GOTO onto it to pick it up. Every item on the ground can be picked up, whatever it is — don't leave one behind because of its type. Exception: health items can be conserved — leave them on the ground until health is below maximum, rather than picking them up at full health.
+3. **Pickup on ground** → Put a waypoint onto it to pick it up. Every item on the ground can be picked up, whatever it is — don't leave one behind because of its type. Exception: health items can be conserved — leave them on the ground until health is below maximum, rather than picking them up at full health.
 
-4. **Key visible** (small red/blue/yellow card on ground or pedestal) → GOTO toward it immediately. Walk over it to pick up. This is high priority.
-   - You don't need a precise estimate. Add your rough distance to your current stamp: facing east with the key ~150 ahead → GOTO (your x + 150) (your y). Close ~50, medium ~150, far ~300.
-   - The game will clamp if you overshoot into a wall. After moving, take a new screenshot: if the key is still visible, send another GOTO to get closer. Repeat until you walk over it. Iterative correction beats one-shot precision.
+4. **Key visible** (small red/blue/yellow card on ground or pedestal) → Put a waypoint onto it immediately; passing over it picks it up. This is high priority.
+   - You don't need a precise estimate. Add your rough distance to your current position: facing east with the key ~150 ahead → WAYPOINT (your x + 150) (your y). Close ~50, medium ~150, far ~300.
+   - A point inside a wall only stalls the policy short of it. At the next request, if the key is still there, correct the point from your new position. Repeat until it walks over it. Iterative correction beats one-shot precision.
 
-5. **Enemy visible in distance** → GOTO toward it to engage
+5. **Enemy visible** → The policy fights on its own. Don't route it into a crowd of enemies, and point it back to your goal once the fight is over.
 
    - **Fists and the chainsaw are melee — they only hit a foe right next to you.** Close to melee range before attacking with them; an attack from farther away can't land.
    - **Don't attack barrels with melee — they explode.** At melee range you take the full splash, so leave them alone up close.
 
-6. **Facing wall** → Work it, don't flee it: scan the stretch in front of you for geometry that looks different from its neighbors and `USE` any piece vision nominates. Move along the wall in short hops, scanning as you go. Turn away only once the stretch is checked up close and holds nothing that looks different from its neighbors — then turn toward an opening or an unchecked wall, never just away from this one. Do not GOTO into the wall repeatedly.
+6. **Facing wall** → Work it, don't flee it: scan the stretch in front of you for geometry that looks different from its neighbors and send a trial waypoint (see SYSTEM_PROMPT.md) at any piece vision nominates. Move along the wall in short hops, scanning as you go. Turn away only once the stretch is checked up close and holds nothing that looks different from its neighbors — then turn toward an opening or an unchecked wall, never just away from this one. Do not keep sending the policy into the wall.
 
-7. **Open area** → GOTO forward into it, explore
+7. **Open area** → Set a waypoint into it, explore
 
 ## Weapons
 
@@ -54,7 +54,7 @@ When you change gun types, re-check your gear (see the gearing rules above): the
 
 - When you die, review the segment video covering your death before you respawn — its frames show what killed you and where your corpse fell, which is what you navigate back to.
 - **After respawning, recovering your corpse is the #1 priority.** Your inventory and equipment are on the corpse at the death location.
-- GOTO back to it immediately. Do NOT engage in new combat or explore for loot until you've recovered your corpse.
+- Route back to it immediately with waypoints. Do NOT steer toward new fights or loot until you've recovered your corpse.
 - **Corpse pose check:** when your corpse first comes into view on the approach, note its pose in your report — prone (lying flat) or standing. A one-line observation; the corpse-fall fix (45b3da2c) still awaits visual confirmation in production footage.
 - **Swap back after combat.** If you swap to a different weapon for any reason, swap back to your best weapon after combat ended.
 - **Exception:** If the corpse is unreachable (blocked by enemies you can't bypass, or in an area you can't safely reach) and there are no visible weapons or loot to pick up, you may engage nearby enemies with your fists. Killing an enemy may drop the weapon you need. Don't wander aimlessly — if you fight, fight to get gear.
@@ -63,8 +63,6 @@ When you change gun types, re-check your gear (see the gearing rules above): the
 
 - If health is low (<30%) and no enemy nearby, keep exploring for health pickups.
 - Equip upgrades immediately — don't save them for later.
-- In combat, always end your turn after queueing actions.
-- Count your points before queueing: a step costs 1 point, an attack costs 4. When you're out of points, end your turn instead of trying to act — the game refuses actions you can't afford.
 
 ## Damage avoidance without regen
 

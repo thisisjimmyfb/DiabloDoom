@@ -150,7 +150,8 @@ else
     CONSULT_DIR="${CONSULT_DIR:-$LOCAL_STATE/consult}"
 fi
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
-CONSULT_STUCK="${CONSULT_STUCK:-0}"
+# CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
+CONSULT_STUCK="${CONSULT_STUCK:-20}"      # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
 DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 
