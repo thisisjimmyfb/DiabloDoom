@@ -81,6 +81,20 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 - **First waypoint of a run: keep it short.** The run's first call is its spawn: you have the position, but you have seen nothing of the level yet; a far point is a blind guess, and one outside the map (or behind a door you haven't crossed) only stalls the policy. Start with a point toward something visible, with a straight walk to it; every request stamps your position. Pick a point two ways: (a) return to a stamped point verbatim — your corpse's position, a doorway you stood at earlier; (b) head somewhere new by adding your visual estimate to your current position — facing east, a doorway ~200 units ahead is your position + (200, 0); facing north +y, south −y, east +x, west −x. Estimate distances from what you SEE (close ~50, medium ~150, far ~300+). Precision isn't required: read the next stamped position and correct the point.
 - To explore a direction, set a waypoint toward the opening you want; the policy turns and walks there itself.
 
+**Building a route.** A route is how you hand the policy a whole path in one answer: it remembers nothing of your plan between legs, so every turn of the path has to be a point in the route. Build it like this:
+1. Start from the player: `state.x`, `state.y`.
+2. Trace the path to the destination on the mapshot (and the screenshot and survey frames for what lies on the floor), keeping to safe, walkable floor, around obstacles and drops.
+3. Mark a point at every place the path turns, at each door (one in front, one past it), at the foot and the top of stairs or a ramp, and on long straight stretches every 100 to 300 units.
+4. Convert each mapshot pixel to map coordinates with the `map_view` rule.
+5. Check every leg, player to the first point included, is a straight walk on floor it can walk.
+6. Send the points in walking order, the destination last, on one line.
+
+Example: the player stands at (1024, -512) in a hall; the door out is to its east past a pillar, and the room beyond turns north. Around the pillar, through the door, then north:
+`WAYPOINTS 1180 -420 1400 -420 1490 -420 1600 -420 1600 -200`
+(beside the pillar, in front of the door, past the door, the turn, the destination.)
+
+On the next call, `state.route` [index, count] shows how far it got: the point it was on when it stopped (index counts from 0) marks the leg that failed. `route` is null once the route is finished or dropped. Re-send the route from there with that leg fixed (another corner, a different way), not the same points again.
+
 **The trial waypoint: testing a candidate mechanism.** You can't activate anything yourself; the policy does, at a door, switch, or wall it walks into. To test a candidate, send a single `WAYPOINT` about 64 units past the candidate's face, on the line through its centre square to the face, when the player has a straight walk to that line (route it into the candidate's room first if not). A single `WAYPOINT` stays set even where it can't be reached; a route's point there would be dropped. The policy walks into the face and works it:
 - **It opens:** the policy goes through to your point, then explores on its own. The trial PROVED it; later requests, the segments, and `sectors_gained` show where it led.
 - **It doesn't:** the policy stays pressed against it, makes no progress, and asks you again within about 20 game seconds with `waypoint` still your point. That stand's trial failed. Check the screenshot: the face should fill the view square-on. At an angle it was not a clean trial — send the point again from a better line.
