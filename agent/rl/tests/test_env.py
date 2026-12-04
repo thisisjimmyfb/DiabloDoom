@@ -228,8 +228,7 @@ def test_press():
     """E1M1, a decision every tic: PRESS W runs (accelerating, facing
     unchanged), PRESS L turns about 7 degrees a tic in place, PRESS WL
     does both at once, PRESS alone lets the player coast to a stop. The
-    engine's multi-tic commands still run to their end (WALK 0, TURNL),
-    and the next decision is one tic later again."""
+    removed commands (WALK, TURNL, GOTO; 2026-12-03) do nothing."""
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), max_tics=100000)
     try:
         def hold(name, n):
@@ -249,10 +248,14 @@ def test_press():
         moved, turned = hold("PRESS WL", 10)
         assert moved > 40 and 55 <= turned <= 75, (moved, turned)
         hold("PRESS", 40)
-        d, _ = e.engine.command("TURNL")
-        assert d["tics"] == 10, "a legacy 45-degree turn runs to its end"
-        d, _ = e.engine.command("WALK 0")
-        assert d["tics"] > 10
+        # d, _ = e.engine.command("TURNL")
+        # assert d["tics"] == 10, "a legacy 45-degree turn runs to its end"
+        # d, _ = e.engine.command("WALK 0")
+        # assert d["tics"] > 10   (TURNL and WALK removed 2026-12-03)
+        x, y, a = e.state["x"], e.state["y"], e.state["angle"]
+        for cmd in ("TURNL", "WALK 0", "GOTO 0 0"):
+            d, _ = e.engine.command(cmd)
+            assert (d["x"], d["y"], d["angle"]) == (x, y, a), f"{cmd} is removed: it does nothing"
         hold("PRESS", 1)
     finally:
         e.close()
@@ -942,7 +945,8 @@ def test_map_tics():
             assert d["automap"] is True
             t = 0
             while d["automap"]:
-                d, _ = e.engine.command("TURNL")     # 10 tics each
+                # d, _ = e.engine.command("TURNL")     # 10 tics each   (TURNL removed 2026-12-03)
+                d, _ = e.engine.command("PRESS")
                 t += d["tics"]
             return t
         assert 10 < shown_for("MAP") <= 20, "plain MAP: 18 tics"

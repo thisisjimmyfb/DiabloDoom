@@ -17,9 +17,8 @@ is kept but off, and the launch flag `-turnbased` turns it back on
 cooldown/reload, magazines -- apply in both: real-time fire goes through the
 same `P_FireDiabloWeapon`, its hitscan hits taking Diablo damage too. Without
 `-turnbased` the game stays in explore mode, monsters are never frozen (only
-`-rlspawn` practice monsters are), Right Ctrl is the plain fire key, the
-driver's `ATTACK` does nothing in explore, and enemy health bars fade 10 s
-after the player's last attack.
+`-rlspawn` practice monsters are), Right Ctrl is the plain fire key, and
+enemy health bars fade 10 s after the player's last attack.
 
 ## Build & run
 
@@ -67,24 +66,18 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
 `agent/SYSTEM_PROMPT.md` (agent rules) and `agent/PROMPT.md` (strategy).
 
 **Movement and play**
-- `WALK` (persistent: keeps walking until an enemy, *reachable* loot -- once
-  per item -- or blocked); `WALK <angle>` turns by that relative angle first
-  (-90..+90 degrees, negative left) and walks a fixed 64 units.
-- `GOTO <x> <y>`: absolute map coordinates, grid-BFS pathfind, Z-aware (a
-  cell step up of more than 24 units doesn't exist to the pathfinder),
-  target clamped to the nearest walkable cell (floor division, so negative
-  coordinates land right); re-centres onto the current cell when stalled.
-  `COLLECT` rides on GOTO with loot positions as destinations.
-- `USE` (the door/switch ahead; explore), `TURNL`/`TURNR` (45°), `ATTACK`,
-  `UNDO`, `END` (turn mode), `KEYS`, `SECTORS` (visited-sector progress).
-- `WAIT`: holds every later queued command for one fixed 2-second beat
-  while the world keeps ticking (stacks, capped at 10 s), so a door crossing
-  can be one batch: `USE`, `WAIT`, `GOTO`.
+- The policy moves the player (`PRESS`, `USE`); the VLM only guides it with
+  waypoints. The other movement, turn and combat commands were removed
+  2026-12-03: the engine logs them as removed and does nothing.
+- `COLLECT`: walks to the loot it can reach (grid-BFS pathfind, Z-aware: a
+  cell step up of more than 24 units doesn't exist to the pathfinder).
+- `USE` (the door/switch ahead; explore), `KEYS`, `SECTORS` (visited-sector
+  progress).
 - `PRESS <keys>` holds keys for the next tic through the keyboard path
   (`G_BuildTiccmd` adds `T_DriverPress()` to the ticcmd): W/S run, A/D
   strafe, L/R turn at the run turn rate (about 7° a tic), `CTRL` the fire key
   (the ready weapon, fists when none); any combination, `PRESS` alone holds
-  nothing. Explore only; it cancels a running WALK/GOTO, every gameplay line
+  nothing. Explore only; it cancels a running COLLECT, every gameplay line
   starts by releasing the keys, and under `-rldrive` they stay held until
   the next line. Never logged or echoed. This is the RL policy's input.
 
@@ -218,8 +211,8 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   the encoder rather than dropping frames, and QUIT flushes the partial last
   segment.
 - **Stepping:** decision-driven. When the driver is idle and the game is
-  waiting for input (explore: every tic, unless a multi-tic command -- WAIT,
-  a 45° turn, SURVEY, WALK, GOTO, COLLECT -- still runs; planning, dead, or
+  waiting for input (explore: every tic, unless a multi-tic command -- SURVEY,
+  COLLECT -- still runs; planning, dead, or
   between levels), the engine publishes the frame, sends one `decision` line
   and blocks on the pipe until the next command. `STATE` sends a state line
   on demand; `SEED n` sets `prndindex` (send it after `LOAD`; saves don't
@@ -247,7 +240,7 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     sector), `portal_rel` (angle, positive left, to its nearest portal into an
     unvisited sector; doors and lifts first), `path_dist` / `path_rel` (the
     walking distance and direction to the nearest unvisited room on a 32-unit
-    grid built per level load by the GOTO pathfinder's rules, doors passable
+    grid built per level load by the pathfinder's rules, doors passable
     when the player can open them; 2026-11-29, a cost for standing next to a
     drop of more than 24 units -- +96 beside it, +32 one cell in -- and +160 on
     a lift or moving-platform sector (lift specials and the perpetual platforms
@@ -450,7 +443,7 @@ save. `-rlenv` implies it.
    trigger combat but stay in the Tab target list. Passive damage is a
    separate planning entry: a health drop in explore mode enters mini-combat
    planning with no attack queued, no autosave and no spotter message; it
-   pauses (does not cancel) a running GOTO/WALK.
+   pauses (does not cancel) a running COLLECT.
    `--eval` (vanilla's `-nomonsters`; the `eval_mode` variable) means no map
    monsters and turns turn-based combat off entirely (no passive-damage
    planning, no explore mini-combat, `T_EnterCombat` returns at once), and

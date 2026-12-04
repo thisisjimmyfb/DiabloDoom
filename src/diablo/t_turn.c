@@ -178,8 +178,9 @@ static void T_ForceMapParse(void)
 
 static void T_ForceMapNoteCommand(const char *cmd)
 {
-    static const char *acts[] = { "WALK", "TURNL", "TURNR", "STRAFE_L", "STRAFE_R",
-                                  "PRESS", "USE", "CONSULT", NULL };
+    // static const char *acts[] = { "WALK", "TURNL", "TURNR", "STRAFE_L", "STRAFE_R",
+    //                               "PRESS", "USE", "CONSULT", NULL };   (the first five removed 2026-12-03)
+    static const char *acts[] = { "PRESS", "USE", "CONSULT", NULL };
     int i;
     if (!strncmp(cmd, "LOAD", 4) && (cmd[4] == '\0' || cmd[4] == ' '))
     {
@@ -1835,6 +1836,7 @@ static boolean T_UseRayTraverse(intercept_t *in)
     return true;
 }
 
+#if 0 // SNAP_WALL's, removed 2026-12-03
 static void T_SnapToNearestWall(void)
 {
     player_t *pl = &players[consoleplayer];
@@ -1929,6 +1931,7 @@ static void T_SnapToNearestWall(void)
     }
 }
 
+#endif
 // Dispatch a single driver command line from the FIFO (2026-11-15):
 // commands joined with ';' all run in this tic, in order, with no gate
 // between them ("PRESS W; PRESS A; USE": run, strafe and use on one
@@ -2023,6 +2026,7 @@ static void cmd_dispatch_one(const char *cmd)
         M_snprintf(cmd_msg, sizeof(cmd_msg), "CMD %s", cmd);
         players[consoleplayer].message = cmd_msg;
     }
+#if 0 // removed 2026-12-03 (the user): the VLM only sets waypoints, the policy moves
     if (!strcmp(cmd, "ATTACK"))
     {
         T_StartCtrlTargeting();
@@ -2056,7 +2060,8 @@ static void cmd_dispatch_one(const char *cmd)
         else
             printf("[WALK] usage: WALK [angle_degrees]\n");
     }
-    else if (!strcmp(cmd, "USE"))
+#endif
+    if (!strcmp(cmd, "USE"))
     {
         // Use the line in front of the player (door, switch) — the
         // same P_UseLines the spacebar and the TA_USE turn action run.
@@ -2100,6 +2105,7 @@ static void cmd_dispatch_one(const char *cmd)
         else
             printf("[USE] ignored (explore mode only)\n");
     }
+#if 0 // removed 2026-12-03 (the user): the VLM only sets waypoints, the policy moves
     else if (!strcmp(cmd, "SNAP_WALL"))
     {
         // Face the nearest wall head-on (2026-11-01): snap
@@ -2177,6 +2183,7 @@ static void cmd_dispatch_one(const char *cmd)
             cmd_turn_dir = -1;
         }
     }
+#endif
     else if (T_IsPress(cmd))
     {
         // PRESS <keys>: the keys held for the next tic (see
@@ -2226,6 +2233,7 @@ static void cmd_dispatch_one(const char *cmd)
     {
         T_DoCollect();
     }
+#if 0 // removed 2026-12-03 (the user): the VLM only sets waypoints, the policy moves
     else if (!strcmp(cmd, "MOVE_FWD"))
     {
         // Combat movement: step forward (1 TP). Works in combat.
@@ -2250,6 +2258,7 @@ static void cmd_dispatch_one(const char *cmd)
         else
             T_DoMove(left ? 3 : 1);
     }
+#endif
     else if (!strcmp(cmd, "RESPAWN"))
     {
         // Manual respawn after death (requires confirmation).

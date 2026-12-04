@@ -12,7 +12,7 @@
 #
 # The vision LLM integration is via the VISION_CMD env var: a command that
 # takes (replay_path, prompt_path, log_path) and outputs the driver
-# command(s) to send (e.g. "WALK\n", "ATTACK\n", "COLLECT\n").
+# command(s) to send (e.g. "WAYPOINTS x y x y\n", "COLLECT\n").
 # Default: a subagent worker (see PROMPT.md) provides vision.
 #
 # VLM modes: --drive_loop [--file path] | --monitor_consult (see below).
@@ -984,7 +984,7 @@ while [ $(date +%s) -lt $END_TIME ]; do
     stage_log "loop iteration=$ITER vision start"
     if [ -n "$VISION_CMD" ]; then
         # VISION_CMD takes: replay_path prompt_path log_context
-        # Outputs: driver command(s) to send (e.g. "WALK\nATTACK\n")
+        # Outputs: driver command(s) to send (e.g. "WAYPOINT x y\n")
         ACTION=$($VISION_CMD "$REPLAY" "$PROMPT" "$LOGCTX" 2>> "$LOG")
         stage_log "loop iteration=$ITER vision end"
         stage_log "loop iteration=$ITER act start"
@@ -992,8 +992,9 @@ while [ $(date +%s) -lt $END_TIME ]; do
             echo "[$(date)] Vision action: $(echo "$ACTION" | tr '\n' ' ')" >> "$LOG"
             send_cmd "$ACTION"
         else
-            echo "[$(date)] Vision returned empty, defaulting to WALK" >> "$LOG"
-            send_cmd "WALK\n"
+            # echo "[$(date)] Vision returned empty, defaulting to WALK" >> "$LOG"
+            # send_cmd "WALK\n"   (WALK removed 2026-12-03)
+            echo "[$(date)] Vision returned empty, nothing sent" >> "$LOG"
         fi
         stage_log "loop iteration=$ITER act end total_ms=$(( $(now_ms) - ITER_START_MS ))"
     else
@@ -1012,7 +1013,7 @@ while [ $(date +%s) -lt $END_TIME ]; do
 }
 EOF
         # Default action while waiting: cautious explore.
-        send_cmd "WALK\n"
+        # send_cmd "WALK\n"   (WALK removed 2026-12-03: nothing is sent)
         sleep 3
     fi
 
