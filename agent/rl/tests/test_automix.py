@@ -32,7 +32,8 @@ def test_key_values():
     assert key_values("proj", one["proj"]) == {"rocket": (3.0, 2)}
     assert key_values("waypoint", one["waypoint"]) == {"reach": (pytest.approx(0.4), 2)}
     (right, n), = key_values("id", one["id"]).values()
-    assert right == pytest.approx((1.0 + 0.75 + 1.0 + 0.5) / 4) and n == 1
+    # assert right == pytest.approx((1.0 + 0.75 + 1.0 + 0.5) / 4) and n == 1   (wall USE counted until 2026-12-04)
+    assert right == pytest.approx((1.0 + 1.0 + 0.5) / 3) and n == 1   # a plain wall's USE is free: not counted
 
 
 def make(**kw):

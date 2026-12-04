@@ -1331,15 +1331,18 @@ def test_route_swing():
 
 
 def test_use_miss():
-    """use_miss (2026-11-24): a USE with no use event and no switch or closed
-    door in reach (wall_use) at the step's start costs use_miss; one in reach,
-    or one that sets something going, costs nothing. Engine faked."""
+    """use_miss (2026-11-24): a USE with no use event, no switch or closed
+    door in reach (wall_use) and no wall within use_reach (wall_dist) at the
+    step's start costs use_miss; one in reach, against a plain wall
+    (2026-12-04), or one that sets something going, costs nothing. Engine faked."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=-1.0)
     e = make_env(rewards=only, max_tics=100000)
     script = iter([
         ({"wall_use": True}, []),                                       # next step starts with a door in reach
+        ({"wall_dist": int(only.use_reach)}, []),                       # next step starts at a plain wall in reach
+        ({"wall_dist": int(only.use_reach) + 1}, []),                   # next step starts at one out of reach
         ({}, []),
         ({}, [{"event": "use", "sectors": [5], "lines": []}]),          # set something going
     ])
@@ -1355,8 +1358,8 @@ def test_use_miss():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
     u = ACTIONS.index("USE")
-    got = [e.step(u)[4]["terms"].get("use_miss", 0.0) for _ in range(3)]
-    assert got == [-1.0, 0.0, 0.0]
+    got = [e.step(u)[4]["terms"].get("use_miss", 0.0) for _ in range(5)]
+    assert got == [-1.0, 0.0, 0.0, -1.0, 0.0]
 
 
 def test_mechanism_skips_doors():

@@ -190,7 +190,12 @@ class RewardConfig:
     # use_miss: float = -1.0
     # use_miss: float = -3.0          # 2026-11-30: with every door and switch use paying mechanism (+10), USE at -1 a miss paid everywhere (USE per 100 steps up in every drill)
     # use_miss: float = -2.0          # pulled back from -3 the same day (the user's call)
-    use_miss: float = -4.0            # 2026-12-01: USE still spreading at -2 (walls 0.55, decor 0.49, melee 16 misses a rollout)
+    # use_miss: float = -4.0          # 2026-12-01: USE still spreading at -2 (walls 0.55, decor 0.49, melee 16 misses a rollout)
+    use_miss: float = -8.0            # 2026-12-04 (the user's call): a USE at nothing almost as bad as shutting a door (-10); walls free since
+    # 2026-12-04 (the user's call): a USE against a plain wall is free; only one at
+    # nothing costs use_miss -- no line the player can't pass (the engine's
+    # wall_dist) within use_reach ahead, Doom's USERANGE.
+    use_reach: float = 64.0
     # Opening a door (2026-11-24): a USE that sets a fully shut door moving (the
     # engine's use event, its closed list) pays door, one-off, on the USE's own step,
     # each opening (a door that shut again pays again); mechanism no longer pays doors
@@ -1219,7 +1224,11 @@ class DiabloDoomEnv(gym.Env):
         # if rc.door and any(e.get("event") == "use" and e.get("closed") for e in events):
         #     add("door", rc.door)   (the door reward, removed 2026-11-29)
         # A USE that hits nothing (RewardConfig.use_miss).
+        # if (a in USES and sent and rc.use_miss and not prev.get("wall_use")
+        #         and not any(e.get("event") == "use" for e in events)):   (walls charged too until 2026-12-04)
+        wd = prev.get("wall_dist")
         if (a in USES and sent and rc.use_miss and not prev.get("wall_use")
+                and not (wd is not None and 0 <= wd <= rc.use_reach)
                 and not any(e.get("event") == "use" for e in events)):
             add("use_miss", rc.use_miss)
 

@@ -40,8 +40,10 @@ PROJ_GUNS = ("rocket", "plasma", "bfg")
 # The least a key's best counts as: aim and melee hits a rollout, proj shots a
 # rollout (per gun), waypoint reach share; id's share needs none.
 FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}
+# ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
+#             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
-            ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))
+            ("decor", "use", False), ("decor", "fire", False))    # USE on a plain wall is free since 2026-12-04
 
 
 def env_key(r: dict) -> str:
