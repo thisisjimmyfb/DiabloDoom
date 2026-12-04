@@ -12,7 +12,7 @@
 #
 # The vision LLM integration is via the VISION_CMD env var: a command that
 # takes (replay_path, prompt_path, log_path) and outputs the driver
-# command(s) to send (e.g. "WAYPOINTS x y x y\n", "COLLECT\n").
+# command(s) to send (e.g. "WAYPOINTS x y x y\n", "INVENTORY\n").
 # Default: a subagent worker (see PROMPT.md) provides vision.
 #
 # VLM modes: --drive_loop [--file path] | --monitor_consult (see below).

@@ -2229,10 +2229,12 @@ static void cmd_dispatch_one(const char *cmd)
         else
             printf("[SURVEY] ignored (explore mode only)\n");
     }
+#if 0 // COLLECT, removed 2026-12-03 (the user): pickups are walked over
     else if (!strcmp(cmd, "COLLECT"))
     {
         T_DoCollect();
     }
+#endif
 #if 0 // removed 2026-12-03 (the user): the VLM only sets waypoints, the policy moves
     else if (!strcmp(cmd, "MOVE_FWD"))
     {

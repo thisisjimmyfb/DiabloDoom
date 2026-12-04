@@ -1,8 +1,7 @@
 # AGENTS.md — DiabloDoom
 
 > Working agreement for agentic contributors (human or AI) on this repo.
-> The turn-based mode design lives in `DIABLODOOM.md` — read it before touching
-> anything turn-related. This file is about how to work here, not what to
+> This file is about how to work here, not what to
 > build. History older than a week is trimmed; git has it.
 
 ## What this is
@@ -10,15 +9,11 @@
 DiabloDoom is a fork of **Chocolate Doom 3.1.1** (GPL) with a Diablo-style
 loot and equipment system layered on top: tiered drops on every kill,
 a grid backpack + paperdoll character screen, item icons, a stat screen,
-and save/load persistence. Combat is real-time Doom by default: turn-based
-combat (discrete Tempo turns, numbered targets, preview-confirm, no aiming)
-is kept but off, and the launch flag `-turnbased` turns it back on
-(`t_turnbased`). The weapon kits -- AD/AP damage, AS attack speed, CD
-cooldown/reload, magazines -- apply in both: real-time fire goes through the
-same `P_FireDiabloWeapon`, its hitscan hits taking Diablo damage too. Without
-`-turnbased` the game stays in explore mode, monsters are never frozen (only
-`-rlspawn` practice monsters are), Right Ctrl is the plain fire key, and
-enemy health bars fade 10 s after the player's last attack.
+and save/load persistence. Combat is real-time Doom. The weapon kits --
+AD/AP damage, AS attack speed, CD cooldown/reload, magazines -- apply to
+every shot: fire goes through `P_FireDiabloWeapon`, its hitscan hits taking
+Diablo damage too. Right Ctrl is the fire key, and enemy health bars fade
+10 s after the player's last attack.
 
 ## Build & run
 
@@ -28,12 +23,6 @@ scripts/build.sh                      # cmake build into ./build (Debug by defau
 scripts/build.sh --release            # optimized Release build
 ./build/src/chocolate-doom -iwad <path-to-iwad>
 ```
-
-Test rig: Xvfb on `:96` (currently 1280x800). Capture the game window by
-title with `~/workspace/doom/wshot.py` — with `window_width 1280` /
-`window_height 800` in chocolate-doom.cfg the game window is 1066x800
-(aspect-corrected). Do **not** use the old `xshot.py` root capture: it grabs a fixed
-640x400 region and will crop the status bar out of frame.
 
 ## Status-bar face: the playing agent's avatar
 
@@ -69,21 +58,20 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
 - The policy moves the player (`PRESS`, `USE`); the VLM only guides it with
   waypoints. The other movement, turn and combat commands were removed
   2026-12-03: the engine logs them as removed and does nothing.
-- `COLLECT`: walks to the loot it can reach (grid-BFS pathfind, Z-aware: a
-  cell step up of more than 24 units doesn't exist to the pathfinder).
-- `USE` (the door/switch ahead; explore), `KEYS`, `SECTORS` (visited-sector
+  Pickups are collected by walking over them.
+- `USE` (the door/switch ahead), `KEYS`, `SECTORS` (visited-sector
   progress).
 - `PRESS <keys>` holds keys for the next tic through the keyboard path
   (`G_BuildTiccmd` adds `T_DriverPress()` to the ticcmd): W/S run, A/D
   strafe, L/R turn at the run turn rate (about 7° a tic), `CTRL` the fire key
   (the ready weapon, fists when none); any combination, `PRESS` alone holds
-  nothing. Explore only; it cancels a running COLLECT, every gameplay line
+  nothing. Every gameplay line
   starts by releasing the keys, and under `-rldrive` they stay held until
   the next line. Never logged or echoed. This is the RL policy's input.
 
 **Map and waypoint**
 - `MAP [tics]`: open the automap like Tab for <tics> (default 18, clamped
-  1..350), then it closes by itself; explore only.
+  1..350), then it closes by itself.
 - `MAPSHOT`: draws the automap and saves `doomshots/mapshot_<ts>_<gametic>.png`
   within one tic, then closes it, so the published frame never shows the
   map. The `mapshot` event carries the file, the player's position and
@@ -177,7 +165,7 @@ sent. The farm driver is `agent/doom_loop.sh`; it reads its instructions from
     cell; a `frontierpoint` event (`door` its sector or -1, `far` 1 for the
     12th cell).
 - `FORCEMAP <every> [tics]` (`-rlenv`; also `-rlforcemap`, which works under
-  `-rldrive` too): after every <every> gameplay commands the next explore
+  `-rldrive` too): after every <every> gameplay commands the next
   decision point opens the automap for <tics> (default 1) and publishes
   that frame (`forced_map`); 0 turns it off. Training doesn't use it.
 
@@ -211,9 +199,8 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   the encoder rather than dropping frames, and QUIT flushes the partial last
   segment.
 - **Stepping:** decision-driven. When the driver is idle and the game is
-  waiting for input (explore: every tic, unless a multi-tic command -- SURVEY,
-  COLLECT -- still runs; planning, dead, or
-  between levels), the engine publishes the frame, sends one `decision` line
+  waiting for input (every tic, unless SURVEY's spin
+  still runs; dead, or between levels), the engine publishes the frame, sends one `decision` line
   and blocks on the pipe until the next command. `STATE` sends a state line
   on demand; `SEED n` sets `prndindex` (send it after `LOAD`; saves don't
   store it).
@@ -267,7 +254,7 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     tics the probe found the same monster), `monstervis` (a living monster on
     screen while exploring); practice and hidden monsters never count;
   - CONSULT: `backpack_full`, `bp_count`;
-  - `fast_tics` with `-rlfast <units>`: explore tics since the last decision
+  - `fast_tics` with `-rlfast <units>`: tics since the last decision
     on which the player moved at least <units> (position, not momentum).
 - **Events:**
   - `exit`; `use` (a player USE set a mechanism going: the sectors and switch
@@ -416,42 +403,19 @@ save. `-rlenv` implies it.
   width varies by IWAD (Freedoom 38, Ultimate 40) and a native draw
   overflows into the face box. The ARMOR readout
   shows the total remaining durability of the equipped defense pieces
-  (`D_EquippedDurabilitySum`), not vanilla armorpoints. In turn mode the right-side
-  ammo counts are replaced by a LoL-style AD/AP stat block (gold sword icon
-  + damage range, teal sparkle + ability power, cooldown below) — see
-  `ST_drawTurnKits`. The left-side AMMO readout shows the ready weapon's
+  (`D_EquippedDurabilitySum`), not vanilla armorpoints. The left-side AMMO readout shows the ready weapon's
   current magazine counter — see `ST_drawTurnMana`.
 - `src/doom/p_inter.c` — pickup/drop, including Diablo loot drops.
 - `DIABLODOOM.md` — user-facing doc for the loot/equipment system; update it when behavior changes.
 
 ## Standing rules
 
-1. **Explore mode / turn-based combat mode split** -- only with `-turnbased`
-   (see the top of this file); the rest of this rule describes that mode.
-   The fork is NOT always turn-based. Explore mode is free real-time
-   movement (WASD + arrows via the normal Doom input path, `P_Ticker`);
-   enemies are frozen (`P_MobjThinker` skips non-player `MF_COUNTKILL`).
-   Turn-based combat triggers when an enemy AI **acquires the player as its
-   target via line of sight** (`T_ExploreDetect()`, throttled to every 7
-   explore tics): sight within the monster's front 180-degree arc, or an
-   already-acquired monster regaining LOS. **Hearing the player alerts but
-   never starts combat**: a monster that hears takes the player as target and
-   wakes, but combat waits for the LOS path, so a fight never starts through
-   a wall. The player merely seeing an enemy only drives the HUD markers.
-   Leaving combat clears every monster's target and stale sector noise. No
-   visible combatants at round end returns to explore mode. Barrels never
-   trigger combat but stay in the Tab target list. Passive damage is a
-   separate planning entry: a health drop in explore mode enters mini-combat
-   planning with no attack queued, no autosave and no spotter message; it
-   pauses (does not cancel) a running COLLECT.
-   `--eval` (vanilla's `-nomonsters`; the `eval_mode` variable) means no map
-   monsters and turns turn-based combat off entirely (no passive-damage
-   planning, no explore mini-combat, `T_EnterCombat` returns at once), and
-   never autosaves (explicit driver `SAVE`s still work).
+1. **`--eval`** (vanilla's `-nomonsters`; the `eval_mode` variable) means no
+   map monsters and never autosaves (explicit driver `SAVE`s still work).
    **Enemy health bars:** attacking a monster records it in a 32-entry
    most-recently-attacked window -- a monster shot at but missed too (its
    bar shows at full HP); barrels never get a bar. The lowest 4 by absolute
-   HP get a world-space bar above the head in both modes (`T_RecordHealthBar`
+   HP get a world-space bar above the head (`T_RecordHealthBar`
    / `T_DrawHealthBars` in `t_turn.c`, drawn from `HU_Drawer`). Window entries
    are validated against the thinker list before use: a freed mobj pointer
    must never be dereferenced on health alone. Each hit's damage number
@@ -460,14 +424,11 @@ save. `-rlenv` implies it.
    units, clamped 0.5×–1.5×, `T_DepthScale`); the number stays fixed-size.
 2. **No scalar input, ever** (the user's words: *"We shouldn't have actions
    that require scalar input because that will be too difficult to aim."*).
-   Turn-mode actions are discrete: directions and actor IDs only. No aiming,
-   no crosshair math, no ground targeting. Manual view turning is allowed as
-   free view control (arrow keys rotate 45 degrees, 0 TP).
+   Driver commands are discrete: no aiming, no crosshair math, no ground
+   targeting. The policy aims with its turn keys.
 3. **Ammo is per-weapon magazines; ammo is infinite.** Every weapon with a
-   magazine requires ammo to fire (`T_KitCanFire`, deny `NO AMMO`); costs are
-   validated when an attack is queued (`NEED n AMMO (HAVE m).`) and applied
-   when it executes (`T_KitSpendAmmo`). Ranged attacks cost 0 TP (ammo is the
-   limiter); melee (fists, chainsaw) costs TP per attack.
+   magazine requires ammo to fire (`T_KitCanFire`, deny `NO AMMO`), spent per
+   shot (`T_KitSpendAmmo`).
    - Capacities/costs: pistol 10/1, shotgun 12/2, chaingun 10/1, chainsaw
      6/1, rocket 20/10, SSG 8/8, BFG 20/20, plasma 125/20 (a normal magazine:
      about 6 shots, then the reload; the `ammo_inverted` kit field and its
@@ -477,8 +438,7 @@ save. `-rlenv` implies it.
      animation reaches the ready state, or at once on the emptying shot for
      0-cooldown weapons). Guns with no reload segment (chaingun, rocket,
      chainsaw) hold the chain on the fire state for the cooldown on the
-     emptying shot. The magazine counter (`t_ammo`) is shared between turn
-     and explore mode and resets to full on a weapon change
+     emptying shot. The magazine counter (`t_ammo`) resets to full on a weapon change
      (`T_KitOnWeaponChange`).
    - The reload animation's duration IS the weapon's cooldown in tics (the
      kit's `cooldown` field): tune the field to tune the reload. The chain is
@@ -489,21 +449,10 @@ save. `-rlenv` implies it.
      the skipped ReFire's refire bookkeeping. The shotgun's pump is its
      reload. Ladder (tics): chainsaw 9, chaingun 9, pistol 9, rocket 21,
      plasma 20, shotgun 34, BFG 20, SSG 52.
-   - Aim turning (turn mode): a queued attack turns the facing toward its
-     target at an AS-dependent rate (`T_AimTurnRate`: ANG90 in 10 tics at
-     tp_cost 4) and fires only when aligned.
-   - Death exits combat: the turn controller calls `T_EnterExplore()` at the
-     end of the progress and enemy phases, so a death never wedges the game
-     in PLANNING at hp 0.
    - Dexterity tightens the spread: the shotgun cone, the chaingun's refire
      cone and the pistol's refire spread scale by `100 / (100 + 2*Dex)`
      (effective Dex = 10 + gear). The pistol's first shot and the SSG's own
      spread are untouched.
-   - Turn-mode cadence: firing sets a weapon's cooldown counter (12 tics a
-     round, rounded up), ticking down 1 round per 10 s in `T_TickCadence`,
-     frozen during planning. Haste is a cooldown-reduction percent (cap 50%,
-     then flat CDR, min 1 tic). During planning the HUD AMMO readout previews
-     the deduction queued attacks will cause.
    - No raw ammo exists in the world: map-placed ammo is replaced by a random
      Diablo item at spawn, and monster drops are only `P_DropDiabloLoot`
      (70%). "Ammo" survives as the passive FOCUS paperdoll slot (Piercing
@@ -559,42 +508,9 @@ Beating MAP30 warps to MAP01 keeping gear. `d_loop` increments;
 enemies get +50% HP / +25% damage per loop; +10% magic find per loop.
 See DIABLODOOM.md "NG+ loop".
 
-## Turn-based work
-
-The full design — pillars, Tempo economy, weapon kits, selection combat,
-engine architecture, persistence schema, Threads publishing — is in
-**`DIABLODOOM.md`**. Before changing turn-mode behavior, read its turn-based
-section end to end. Its "Decisions to lock before implementation" table and
-the Phases 0–3 prototype gates were for the initial implementation, which has
-shipped; they are historical, not pending gates.
-
-Key invariants from the spec: a central turn controller owns time, input,
-and resolution (no scattered `if (turn_based)` checks); the standalone
-character profile owns identity/progression while Doom saves own map/turn
-state; the game exports immutable snapshots and never blocks on the
-network.
-
 ## Controls (current, keyboard-first)
 
 Diablo inventory: C character screen · Tab backpack/paperdoll ·
 Enter/Space pick up/place · E equip · S salvage item into Essence ·
 R repair item (Essence cost) · Backspace use held consumable / cancel
 hold · Q unequip all · Esc close.
-
-Turn-based combat mode (queued actions, FIFO; with `-turnbased`, triggered by
-an enemy AI acquiring the player): W/S step forward/back, A/D strafe (1 TP,
-never change facing) · left/right arrows turn view 45° (free, immediate,
-never queued) · SPACE use (free) · Hold CTRL to target (arrows navigate,
-camera snaps to target, release to fire; 0 TP ranged, TP by attack speed
-melee; in explore mode Ctrl starts mini-combat targeting for voluntary
-attacks on barrels/props/enemies) · Enter/T end turn (unfreeze into the
-progress phase: the queue drains FIFO in real time while the game runs — no
-enemy phase — then a fixed 18-tic settle, back to planning or explore; Enter
-still confirms the attack in CONFIRM state; T with an empty queue still runs
-a brief progress/settle phase) · Backspace undo last queued action (free,
-refunds TP) · C inventory (free, always available in rounds) · Tab / [ / ] /
-1-9 target selection (free) · G auto-loot nearest (turn mode only) · Esc
-cancel. Automap: Tab toggles the map in explore mode; it hides the moment
-turn-based combat starts. Planning actions enqueue and reserve TP; dying
-clears the queue and ends the progress phase. There is no WAIT and no
-HEADSHOT; crits come from gear, not dexterity.
