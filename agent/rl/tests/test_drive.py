@@ -130,7 +130,7 @@ def test_struggle():
 
 @pytest.mark.game
 def test_consult_freeze(tmp_path, checkpoint):
-    """drive.py with --consult-dir: a spawn request first (2026-12-04), then a timer request (the screenshot, the
+    """drive.py with --consult-dir: a spawn request first (2026-12-04), then a timer request (the recent frames, the
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
     in the inbox, the VLM's commands before it. An answer with SURVEY, INSPECT or INVENTORY (opening it)
     gets a request of its own at once, still frozen, with the frames or the
@@ -158,14 +158,16 @@ def test_consult_freeze(tmp_path, checkpoint):
         inbox.write_text("RESUME\n")
         req = next_request(2)
         assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
-        assert Path(req["screenshot"]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
+        assert Path(req["recent"][-1]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
         assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
         assert all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
+        assert req["recent"] and all(Path(f).exists() for f in req["recent"]), "the last seconds as frames (FRAMEDUMP)"
         # inbox.write_text("SCREENSHOT\nRESUME\n")   (until 2026-12-03: a look is its own consult now)
         inbox.write_text("SURVEY\nRESUME\n")
         req = next_request(3)
         assert (consult / "request-2.answered").exists() and req["why"] == "survey"
         assert len(req["survey"]) == 36 and all(Path(f).exists() for f in req["survey"]), "the spin's frames, in turn order"
+        assert req["recent"] and "screenshot" not in req, "the recent frames replace the screenshot"
         assert req["state"]["game_seconds"] < 3 + 3, "still frozen: the look didn't resume play"
         inbox.write_text("INVENTORY\nRESUME\n")                  # opening the inventory is a look too (2026-12-04)
         req = next_request(4)

@@ -87,7 +87,7 @@ FARM_SECONDS="${FARM_SECONDS:-300}"
 # (agent/rl/drive.py) runs in the background and freezes on a consult request.
 #   --drive_loop [--file path]  start the driver if none runs; the file's commands
 #                               answer its pending request (+ RESUME) -> JSON {ok}
-#   --monitor_consult           wait for the next request -> JSON {id, why, screenshot,
+#   --monitor_consult           wait for the next request -> JSON {id, why, recent,
 #                               mapshot, map_view, state}
 #   --subagent setup            the plain game's (the VLM driving it), unused with these
 # (--subagent drive_loop / monitor_consult work too.)
@@ -550,7 +550,7 @@ pending_request() {
 
 # Why the driver last stopped, from its log ("[drive] stopped after ...: why; ...").
 # A consult request (its number) as a plain-language call for help: why it
-# asks and where its screenshot, mapshot, replays and survey frames are.
+# asks and where its recent frames, mapshot, replays and survey frames are.
 consult_message() {
     python3 - "$CONSULT_DIR/request-$1.json" <<'PY'
 import json, sys
@@ -559,7 +559,8 @@ why = {"stuck": "the policy is stuck (no new room, no waypoint progress)", "loot
        "timer": "a timed check-in", "survey": "the survey you asked for", "inspect": "the inspect you asked for"}
 print(f"HELP: consult {r.get('id')} needs your decision: {' and '.join(why.get(w, w) for w in str(r.get('why')).split('+'))}. "
       "The game is frozen until --drive_loop answers.")
-print(f"  screenshot: {r.get('screenshot')}")
+for p in r.get("recent") or []:
+    print(f"  recent:     {p}")
 print(f"  mapshot:    {r.get('mapshot')}")
 for p in r.get("replays") or []:
     print(f"  replay:     {p}")
@@ -876,7 +877,7 @@ subagent_drive_loop() {
 # --monitor_consult (2026-12-02): waits for the driver's next consult request
 # (the oldest unanswered one, at once if one is waiting) and prints it -> a HELP
 # message (consult_message: why, the files' paths), then JSON
-# {id, why, frozen, screenshot, mapshot, map_view, state}. Also returns when the
+# {id, why, frozen, mapshot, map_view, state, recent}. Also returns when the
 # driver stops or none runs ({driver_stopped: true, why}; the next drive_loop
 # relaunches it from its last save), past the run's time limit
 # (SAVE + QUIT, {quit: true}), or after DRIVE_LOOP_WAIT seconds when set

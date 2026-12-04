@@ -1350,7 +1350,7 @@ static boolean cmd_is_diagnostic(const char *cmd)
 {
     static const char *diag[] = {
         "SCREENSHOT", "REPLAY", "CAPTURE", "VERSION",
-        "INVENTORY", "KEYS", "SECTORS", "STATE", "VISITED", "MAPSHOT", NULL
+        "INVENTORY", "KEYS", "SECTORS", "STATE", "VISITED", "MAPSHOT", "FRAMEDUMP", NULL
     };
     int i;
     for (i = 0; diag[i] != NULL; i++)
@@ -1358,7 +1358,7 @@ static boolean cmd_is_diagnostic(const char *cmd)
             return true;
     // INSPECT takes an argument, so the full line never equals the
     // bare command name; match the prefix instead.
-    if (!strncmp(cmd, "INSPECT ", 8))
+    if (!strncmp(cmd, "INSPECT ", 8) || !strncmp(cmd, "FRAMEDUMP ", 10))
         return true;
     return false;
 }
@@ -2912,6 +2912,31 @@ static void cmd_dispatch_one(const char *cmd)
             printf("[REPLAY] saved to %s\n", filename);
         else
             printf("[REPLAY] failed\n");
+    }
+    else if (!strncmp(cmd, "FRAMEDUMP", 9) && (cmd[9] == '\0' || cmd[9] == ' '))
+    {
+        // FRAMEDUMP [count] [frames] (2026-12-04): count frames (default 4)
+        // spread evenly over the replay buffer's last frames (default the
+        // whole buffer, 525: 15 s), oldest first, the newest last, as
+        // doomshots/framedump_<stamp>_NN.png (640x400). The replay and
+        // continuous capture are untouched.
+        int count = 4, span = REPLAY_MAXFRAMES, n;
+        char stem[128];
+        time_t now = time(NULL);
+        struct tm *tm = localtime(&now);
+        sscanf(cmd + 9, "%d %d", &count, &span);
+        if (span < 1 || span > REPLAY_MAXFRAMES)
+            span = REPLAY_MAXFRAMES;
+        D_EnsureDoomshotsDir();
+        snprintf(stem, sizeof(stem), "doomshots/framedump_%04d%02d%02d_%02d%02d%02d_%d",
+                 tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                 tm->tm_hour, tm->tm_min, tm->tm_sec, gametic);
+        n = D_ReplayDumpFrames(stem, count, span);
+        if (n < 0)
+            printf("[FRAMEDUMP] unavailable (no replay buffer)\n");
+        else
+            printf("[FRAMEDUMP] %d frames: %s_NN.png\n", n, stem);
+        fflush(stdout);
     }
     else if (!strncmp(cmd, "SAVE", 4)
              && (cmd[4] == '\0' || cmd[4] == ' '))

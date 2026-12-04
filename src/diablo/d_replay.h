@@ -37,6 +37,10 @@ void D_ReplayNextFilename(char *buf, size_t bufsz);
 // Number of frames currently in the buffer.
 int D_ReplayFrameCount(void);
 
+// FRAMEDUMP: `count` frames spread evenly over the last `span` frames, oldest
+// first, as PNGs <stem>_NN.png. Returns the number written, -1 without a buffer.
+int D_ReplayDumpFrames(const char *stem, int count, int span);
+
 // Continuous capture (--continuous-capture): when on, every full 15-second
 // segment in the buffer is queued for encode automatically (see
 // D_ReplayTick), so the whole session lands on disk as consecutive

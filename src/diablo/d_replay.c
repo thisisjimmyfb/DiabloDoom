@@ -28,6 +28,7 @@
 #include <sys/types.h>
 #include <errno.h>
 #include <pthread.h>
+#include "config.h"   // HAVE_LIBPNG (FRAMEDUMP)
 #ifdef NO_X264
 // No H.264 support: D_ReplaySaveMP4 will report unavailability.
 #else
@@ -154,6 +155,10 @@ static int replay_count = 0;
 static uint32_t replay_frame_ts[REPLAY_MAXFRAMES];
 static int replay_frame_audio[REPLAY_MAXFRAMES];
 static int replay_autocapture = 0;   // -autocapture: save every segment
+// Frames in the ring since the last capture restart, capped at a full ring
+// (2026-12-04, FRAMEDUMP): a segment save clears replay_count but leaves
+// the frames in place, so a dump still reaches back a full 15 seconds.
+static int replay_filled = 0;
 static volatile int replay_encode_busy = 0;  // an encode job is in flight
 
 void D_ReplaySetAutoCapture(int on)
@@ -188,6 +193,7 @@ void D_ReplayRestartCapture(void)
 {
     replay_count = 0;
     replay_head = 0;
+    replay_filled = 0;
     printf("[REPLAY] capture restarted (load)\n");
 }
 
@@ -285,6 +291,7 @@ void D_ReplayTick(void)
         D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
     replay_head = (replay_head + 1) % REPLAY_MAXFRAMES;
     if (replay_count < REPLAY_MAXFRAMES) replay_count++;
+    if (replay_filled < REPLAY_MAXFRAMES) replay_filled++;
 
     // Continuous capture: the moment the buffer holds a full segment,
     // queue its encode (async, on the encoder thread) and start the
@@ -310,6 +317,103 @@ void D_ReplayTick(void)
 }
 
 int D_ReplayFrameCount(void) { return replay_count; }
+
+// FRAMEDUMP (2026-12-04): one ring frame as a 2x (640x400) palette PNG.
+// Its own writer: v_video.c's WritePNGfile writes only full-screen buffers.
+#ifdef HAVE_LIBPNG
+#include <png.h>
+static void framedump_png_error(png_structp p, png_const_charp msg)
+{
+    printf("[FRAMEDUMP] libpng error: %s\n", msg);
+    png_longjmp(p, 1);
+}
+
+static int framedump_write(const char *name, const byte *src, const byte *pal)
+{
+    FILE *f;
+    png_structp png;
+    png_infop info;
+    png_color colors[256];
+    static byte row[2 * REPLAY_WIDTH];
+    int x, y, i;
+
+    f = fopen(name, "wb");
+    if (!f)
+        return -1;
+    png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, framedump_png_error, NULL);
+    info = png ? png_create_info_struct(png) : NULL;
+    if (!png || !info || setjmp(png_jmpbuf(png)))
+    {
+        png_destroy_write_struct(&png, info ? &info : NULL);
+        fclose(f);
+        return -1;
+    }
+    png_init_io(png, f);
+    png_set_IHDR(png, info, 2 * REPLAY_WIDTH, 2 * REPLAY_HEIGHT, 8, PNG_COLOR_TYPE_PALETTE,
+                 PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+    for (i = 0; i < 256; i++)
+    {
+        colors[i].red = pal[3 * i];
+        colors[i].green = pal[3 * i + 1];
+        colors[i].blue = pal[3 * i + 2];
+    }
+    png_set_PLTE(png, info, colors, 256);
+    png_write_info(png, info);
+    for (y = 0; y < REPLAY_HEIGHT; y++)
+    {
+        for (x = 0; x < REPLAY_WIDTH; x++)
+            row[2 * x] = row[2 * x + 1] = src[y * REPLAY_WIDTH + x];
+        png_write_row(png, row);
+        png_write_row(png, row);
+    }
+    png_write_end(png, info);
+    png_destroy_write_struct(&png, &info);
+    fclose(f);
+    return 0;
+}
+#endif
+
+// FRAMEDUMP (2026-12-04): `count` frames spread evenly over the ring's last
+// `span` frames, oldest first (the newest and the span's oldest always among
+// them), as PNGs <stem>_NN.png,
+// 2x (640x400) in the base palette (the ring keeps no per-frame palette: no
+// damage or pickup flash). Reads the ring only: the replay and continuous
+// capture are untouched. Returns the number written, -1 without a buffer or
+// libpng.
+int D_ReplayDumpFrames(const char *stem, int count, int span)
+{
+#ifdef HAVE_LIBPNG
+    extern byte *W_CacheLumpName(const char *name, int tag);
+    byte *pal;
+    int n, start, i, k, written = 0;
+    char name[256];
+
+    if (!replay_buffer)
+        return -1;
+    pal = W_CacheLumpName("PLAYPAL", 1);
+    n = span;
+    if (n > replay_filled)
+        n = replay_filled;
+    if (n <= 0)
+        return 0;                         // nothing captured yet (a game's first tics)
+    start = (replay_head - n + REPLAY_MAXFRAMES) % REPLAY_MAXFRAMES;
+    if (count > n)
+        count = n;
+    if (count < 1)
+        count = 1;
+    for (i = 0; i < count; i++)
+    {
+        k = count == 1 ? n - 1 : (int)(((long)i * (n - 1) + (count - 1) / 2) / (count - 1));
+        snprintf(name, sizeof(name), "%s_%02d.png", stem, written + 1);
+        if (framedump_write(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE, pal) == 0)
+            written++;
+    }
+    return written;
+#else
+    (void) stem; (void) count; (void) span;
+    return -1;
+#endif
+}
 
 typedef struct { byte *data; int len; int cap; } mem_buf_t;
 static void buf_append(mem_buf_t *m, const void *data, int size) {

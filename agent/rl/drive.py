@@ -361,8 +361,8 @@ class Struggle:
 
 
 class Consult:
-    """The VLM's requests in a folder: request-<n>.json (why, the screenshot
-    shot-<n>.png, the automap map-<n>.png and its view, the newest replay
+    """The VLM's requests in a folder: request-<n>.json (why, the recent frames
+    recent-<n>_NN.png, the last the screen at the call, the automap map-<n>.png and its view, the newest replay
     segments when the game captures them, the state, the struggle meter), answered when request-<n>.answered appears. One pending
     at a time; while it is, the driver is frozen. Requests left by an earlier
     driver are marked answered (stale) at start.
@@ -371,7 +371,7 @@ class Consult:
     SURVEYs, INSPECTs or opens the inventory (2026-12-04) is followed at once,
     still frozen, by a request with what it showed -- survey, the 36 frames
     survey-<n>_NN_AAAdeg.png in turn order; inspect, the [INSPECT] lines;
-    inventory, true (the screenshot shows the backpack) -- instead of resuming
+    inventory, true (the last recent frame shows the backpack) -- instead of resuming
     (note_look, then ask)."""
 
     REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
@@ -433,27 +433,48 @@ class Consult:
                 new = fh.read().decode(errors="replace").splitlines()
             self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))   # type: ignore[union-attr]
 
+    FRAMEDUMP = "FRAMEDUMP 4 515"     # 4 frames spread over the last 515 (about 14.7 s at 35 a second)
+
+    def dump_recent(self, engine: Engine, n: int) -> None:
+        """FRAMEDUMP the last seconds of play into the consult folder as
+        recent-<n>_NN.png, oldest first, for the request (looks["recent"]); the
+        last is the screen now. Without frames (no replay buffer, or none yet)
+        the screen alone, as recent-<n>_01.png."""
+        shots = engine.workdir / "doomshots"
+        for f in shots.glob("framedump_*.png"):
+            f.unlink()                    # an earlier dump's leftovers
+        _latest(engine, *engine.command(self.FRAMEDUMP))
+        for f in sorted(shots.glob("framedump_*.png")):
+            dest = self.dir / f"recent-{n}_{f.stem.rsplit('_', 1)[1]}.png"
+            shutil.move(str(f), dest)
+            self.looks.setdefault("recent", []).append(str(dest))   # type: ignore[union-attr]
+        if not self.looks.get("recent"):
+            dest = self.dir / f"recent-{n}_01.png"
+            write_png(dest, engine.frame_rgb(), 2)
+            self.looks["recent"] = [str(dest)]
+
     def ask(self, engine: Engine, d: dict, res: "DriveResult", why: str) -> dict:
-        """Save the screen and the automap, write the request, freeze. A loot
-        request (2026-12-04) takes the automap first, then opens the inventory
-        and saves the screen, so its screenshot shows the backpack. Returns the
-        decision after the last command's tic."""
+        """Save the recent frames and the automap, write the request, freeze. A
+        loot request (2026-12-04) takes the automap first, then opens the
+        inventory and dumps the frames, so the last shows the backpack. Returns
+        the decision after the last command's tic."""
         n = self.n
         self.n += 1
-        shot = self.dir / f"shot-{n}.png"
-        # A loot request shows the backpack (2026-12-04): the inventory opened
-        # after the mapshot (the character screen would show under the map) and
-        # before the screenshot.
+        # The recent frames replace the screenshot (2026-12-04, FRAMEDUMP): the
+        # last is the screen at the call. A loot request shows the backpack: the
+        # inventory opened after the mapshot (the character screen would show
+        # under the map) and before the dump.
+        # shot = self.dir / f"shot-{n}.png"   (the screenshot, until 2026-12-04)
         backpack = "loot" in why.split("+") and not d.get("inventory")
         if not backpack:
-            write_png(shot, engine.frame_rgb(), 3)
+            self.dump_recent(engine, n)
         d2, events = _latest(engine, *engine.command("MAPSHOT"))
         if backpack:
             d2, more = _latest(engine, *engine.command("INVENTORY"))
             events += more
             if d2.get("inventory"):
                 self.looks["inventory"] = True
-            write_png(shot, engine.frame_rgb(), 3)
+            self.dump_recent(engine, n)
         ev = next((e for e in events if e.get("event") == "mapshot"), None)
         mapshot, view = None, None
         if ev is not None and (engine.workdir / ev["file"]).exists():
@@ -463,7 +484,7 @@ class Consult:
             view["rule"] = MAP_VIEW_RULE
         req = {
             "id": n, "why": why, "frozen": True,
-            "screenshot": str(shot), "mapshot": str(mapshot) if mapshot else None, "map_view": view,
+            "mapshot": str(mapshot) if mapshot else None, "map_view": view,
             "state": {"x": d2.get("x"), "y": d2.get("y"), "angle": d2.get("angle"), "hp": d2.get("hp"),
                       "sector": d2.get("sector"), "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
                       "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),
@@ -769,7 +790,7 @@ def parse_args(argv=None):
     p.add_argument("--inbox", default=None, help="a file of outside commands, one a line (the farm's /tmp/doom_cmd.txt)")
     # --save-every (game seconds between the driver's own saves, 60) until 2026-12-03: it never saves on its own
     p.add_argument("--consult-dir", default=None,
-                   help="the VLM's requests (request-<n>.json, shot-<n>.png, map-<n>.png); the driver freezes on one "
+                   help="the VLM's requests (request-<n>.json, recent-<n>_NN.png, map-<n>.png); the driver freezes on one "
                         "until RESUME arrives in the inbox")
     p.add_argument("--consult-every", type=float, default=0.0,
                    help="game seconds between timer requests (default 0: never)")
