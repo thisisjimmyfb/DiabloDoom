@@ -109,6 +109,40 @@ ammo pickup now spawns a random Diablo item instead, and Mana Potions
 no longer drop from kills (any you already carry still works). The status bar's left AMMO area shows your
 ready weapon's current magazine (remaining heat capacity for plasma).
 
+### Implementation notes (moved from AGENTS.md 2026-12-04)
+
+Every weapon with a magazine requires ammo to fire (`T_KitCanFire`, deny
+`NO AMMO`), spent per shot (`T_KitSpendAmmo`).
+
+- Capacities/costs: pistol 10/1, shotgun 12/2, chaingun 10/1, chainsaw
+  6/1, rocket 20/10, SSG 8/8, BFG 20/20, plasma 125/20 (a normal magazine:
+  about 6 shots, then the reload; the `ammo_inverted` kit field and its
+  code stay, unused). Energy adds +1 capacity per point (`T_KitMaxAmmo`).
+- A magazine refills to full at once when its reload finishes, and the
+  reload happens only when it is empty (`T_KitRefillAmmo`, when the reload
+  animation reaches the ready state, or at once on the emptying shot for
+  0-cooldown weapons). Guns with no reload segment (chaingun, rocket,
+  chainsaw) hold the chain on the fire state for the cooldown on the
+  emptying shot. The magazine counter (`t_ammo`) resets to full on a weapon change
+  (`T_KitOnWeaponChange`).
+- The reload animation's duration IS the weapon's cooldown in tics (the
+  kit's `cooldown` field): tune the field to tune the reload. The chain is
+  split at the fire state: attack frames scale with the AS stat (the kit's
+  tp_cost, by tp_cost / 4; 4 is vanilla speed), reload frames with the
+  cooldown. The reload segment plays only on the emptying shot; a normal
+  shot goes straight from the fire state to the ready state, replicating
+  the skipped ReFire's refire bookkeeping. The shotgun's pump is its
+  reload. Ladder (tics): chainsaw 9, chaingun 9, pistol 9, rocket 21,
+  plasma 20, shotgun 34, BFG 20, SSG 52.
+- Dexterity tightens the spread: the shotgun cone, the chaingun's refire
+  cone and the pistol's refire spread scale by `100 / (100 + 2*Dex)`
+  (effective Dex = 10 + gear). The pistol's first shot and the SSG's own
+  spread are untouched.
+- No raw ammo exists in the world: map-placed ammo is replaced by a random
+  Diablo item at spawn, and monster drops are only `P_DropDiabloLoot`
+  (70%). "Ammo" survives as the passive FOCUS paperdoll slot (Piercing
+  Rounds, Incendiary Shells, …), stat bonuses for the equipped weapon.
+
 ## Weapon pickups
 
 Walking over a Doom weapon (map-placed or dropped by an enemy)

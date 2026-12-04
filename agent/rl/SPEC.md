@@ -52,7 +52,7 @@ The replay system (`d_replay.c`) records 15-second MP4 video, not inputs. There 
 
 ## 4. Engine changes
 
-AGENTS.md has the full driver reference; this table lists what the env relies on.
+The engine source (`src/diablo/d_rlenv.c`, `t_turn.c`) is the full driver reference; this table lists what the env relies on.
 
 | Change | Detail |
 |---|---|
@@ -77,7 +77,7 @@ AGENTS.md has the full driver reference; this table lists what the env relies on
 
 - The screen as displayed: the scene, status bar kept.
 - Downsampled (area-averaged) to 128×80 grayscale, last 4 frames stacked.
-- With each frame (2026-11-22, `EnvConfig.depth`) the engine's depth buffer: each pixel's distance along the view direction, rendered with the frame (`-shm` segment version 2), shrunk to 128×80 by taking the nearest depth of each output pixel's area, and coded near-bright on a log2 scale (`env.obs.depth_code`: 254 at 16 map units .. 1 at 4096, 255 the status bar and the player's weapon, 0 the sky). The waypoint skull carried its own distance where nothing nearer was in front (2026-11-24 to 12-03, while the scene drew it). 8 × 80 × 128 stacked. For vision: a monster's silhouette stands apart from the background, which texture and Doom's dim lighting hide in grayscale. It is the policy's one input from the engine beyond the screen (AGENTS.md: the no-oracle exception). A checkpoint records it (`obs_depth`), a resumed run keeps its own, and eval follows the checkpoint.
+- With each frame (2026-11-22, `EnvConfig.depth`) the engine's depth buffer: each pixel's distance along the view direction, rendered with the frame (`-shm` segment version 2), shrunk to 128×80 by taking the nearest depth of each output pixel's area, and coded near-bright on a log2 scale (`env.obs.depth_code`: 254 at 16 map units .. 1 at 4096, 255 the status bar and the player's weapon, 0 the sky). The waypoint skull carried its own distance where nothing nearer was in front (2026-11-24 to 12-03, while the scene drew it). 8 × 80 × 128 stacked. For vision: a monster's silhouette stands apart from the background, which texture and Doom's dim lighting hide in grayscale. It is the policy's one input from the engine beyond the screen (the no-oracle exception). A checkpoint records it (`obs_depth`), a resumed run keeps its own, and eval follows the checkpoint.
 - Nothing from the state pipe.
 
 ### 5.2 Actions

@@ -549,6 +549,26 @@ pending_request() {
 }
 
 # Why the driver last stopped, from its log ("[drive] stopped after ...: why; ...").
+# A consult request (its number) as a plain-language call for help: why it
+# asks and where its screenshot, mapshot, replays and survey frames are.
+consult_message() {
+    python3 - "$CONSULT_DIR/request-$1.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+why = {"stuck": "the policy is stuck (no new room, no waypoint progress)", "loot": "the policy picked up a rare or better item",
+       "timer": "a timed check-in", "survey": "the survey you asked for", "inspect": "the inspect you asked for"}
+print(f"HELP: consult {r.get('id')} needs your decision: {' and '.join(why.get(w, w) for w in str(r.get('why')).split('+'))}. "
+      "The game is frozen until --drive_loop answers.")
+print(f"  screenshot: {r.get('screenshot')}")
+print(f"  mapshot:    {r.get('mapshot')}")
+for p in r.get("replays") or []:
+    print(f"  replay:     {p}")
+if r.get("survey"):
+    print(f"  survey:     {len(r['survey'])} frames, {r['survey'][0]} ...")
+print(f"  request:    {sys.argv[1]}")
+PY
+}
+
 driver_stop_reason() {
     grep -a "^\[drive\] stopped after" "$GAME_LOG" 2>/dev/null | tail -1 | sed 's/^[^:]*: \([^;]*\);.*/\1/'
 }
@@ -854,7 +874,8 @@ subagent_drive_loop() {
 }
 
 # --monitor_consult (2026-12-02): waits for the driver's next consult request
-# (the oldest unanswered one, at once if one is waiting) and prints it -> JSON
+# (the oldest unanswered one, at once if one is waiting) and prints it -> a HELP
+# message (consult_message: why, the files' paths), then JSON
 # {id, why, frozen, screenshot, mapshot, map_view, state}. Also returns when the
 # driver stops or none runs ({driver_stopped: true, why}; the next drive_loop
 # relaunches it from its last save), past the run's time limit
@@ -890,6 +911,7 @@ subagent_monitor_consult() {
         waited=$((waited + 1))
     done
     stage_log "monitor_consult end request=$req ms=$(( $(now_ms) - t0 ))"
+    consult_message "$req"
     cat "$CONSULT_DIR/request-$req.json"
     echo
 }
@@ -921,8 +943,14 @@ if [ "$SUBAGENT" != true ] && [ "$DRIVER" = policy ]; then
     echo "Policy driver running; log: $GAME_LOG (Ctrl-C stops it with a save)"
     fresh_policy_save "loop-$$-$(date +%s)"
     launch_driver
+    told=""
     while [ "$FARM_SECONDS" -le 0 ] || [ "$(date +%s)" -lt "$END_TIME" ]; do
         sleep 5
+        req=$(pending_request)
+        if [ -n "$req" ] && [ "$req" != "$told" ]; then
+            consult_message "$req"
+            told="$req"
+        fi
         if ! driver_alive; then
             rc=0
             wait "$DRIVE_PID" 2>/dev/null || rc=$?

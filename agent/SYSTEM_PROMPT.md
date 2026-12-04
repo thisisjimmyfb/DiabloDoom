@@ -38,7 +38,7 @@ What it can't do:
 
 ## How the Work Reaches You
 
-The policy calls you when it needs a decision from you: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a rare or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY or INSPECT, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns the request:
+The policy calls you when it needs a decision from you: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a rare or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY or INSPECT, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the screenshot, mapshot, replays and survey frames, followed by the request:
 
 - `why`: `stuck`, `loot`, or `survey` / `inspect` (a look you asked for).
 - `screenshot`: the screen at the moment it asked.
