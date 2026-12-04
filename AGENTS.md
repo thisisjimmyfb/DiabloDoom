@@ -253,7 +253,8 @@ and autosaves. Give each instance its own working directory and `-savedir`.
     a living monster within 1024 units, any weapon), `aim_streak` (consecutive
     tics the probe found the same monster), `monstervis` (a living monster on
     screen while exploring); practice and hidden monsters never count;
-  - CONSULT: `backpack_full`, `bp_count`;
+  - CONSULT: `backpack_full`, `bp_count`, `inventory` (2026-12-03: the character
+    screen is open; the farm's driver closes it before the policy drives on);
   - `fast_tics` with `-rlfast <units>`: tics since the last decision
     on which the player moved at least <units> (position, not momentum).
 - **Events:**

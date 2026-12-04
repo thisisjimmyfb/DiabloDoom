@@ -28,6 +28,7 @@
 #include "t_turn.h"
 #include "t_combat.h"
 #include "d_diablo.h"
+#include "d_diablo_ui.h"
 #include "p_inter.h"
 #include "i_timer.h"
 
@@ -2996,6 +2997,9 @@ void RL_EmitState(const char *why, int tics)
         // env's forced map glances check it before sending MAP.
         RL_PUT(",\"automap\":%s,\"forced_map\":%s", automapactive ? "true" : "false",
                T_ForcedMapFrame() ? "true" : "false");
+        // inventory (2026-12-03): the character screen is open; the farm's driver
+        // closes one the VLM left open before the policy drives on.
+        RL_PUT(",\"inventory\":%s", D_UIIsOpen() ? "true" : "false");
     }
     RL_PUT("}");
 #undef RL_PUT

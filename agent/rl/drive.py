@@ -26,7 +26,8 @@
   a pickup of that tier or better, 2026-12-03), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
-  before it. doom_loop.sh --subagent drive_loop hands requests to the VLM and
+  before it. An answer that SURVEYs or INSPECTs is followed at once by another
+  request with what the look showed (2026-12-03), still frozen. doom_loop.sh --subagent drive_loop hands requests to the VLM and
   its commands back.
 
 As a script it is the farm's driver: it launches the game under -rlenv (or
@@ -363,7 +364,12 @@ class Consult:
     shot-<n>.png, the automap map-<n>.png and its view, the newest replay
     segments when the game captures them, the state, the struggle meter), answered when request-<n>.answered appears. One pending
     at a time; while it is, the driver is frozen. Requests left by an earlier
-    driver are marked answered (stale) at start."""
+    driver are marked answered (stale) at start.
+
+    A look the VLM asks for (2026-12-03) is a consult of its own: an answer that
+    SURVEYs or INSPECTs is followed at once, still frozen, by a request with what
+    it showed -- survey, the 36 frames survey-<n>_NN_AAAdeg.png in turn order;
+    inspect, the [INSPECT] lines -- instead of resuming (note_look, then ask)."""
 
     REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
 
@@ -383,6 +389,7 @@ class Consult:
         self.n = max(ids, default=0) + 1
         self.pending: int | None = None
         self.last_tic = 0
+        self.looks: dict[str, list[str]] = {}   # what the answer's SURVEY / INSPECT showed, for the next request
 
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
@@ -401,6 +408,22 @@ class Consult:
         if self.every > 0 and res.tics - self.last_tic >= self.every * 35:
             return "timer"
         return None
+
+    def note_look(self, engine: Engine, line: str, log_from: int) -> None:
+        """After an answer's SURVEY or INSPECT: keep what it showed for the
+        follow-up request. log_from: the game log's size before the command."""
+        word = line.split()[0]
+        if word == "SURVEY":
+            for f in sorted((engine.workdir / "doomshots").glob("survey_*.png")):
+                parts = f.stem.split("_")             # survey, date, time, NN, AAAdeg
+                dest = self.dir / f"survey-{self.n}_{parts[3]}_{parts[4]}.png"
+                shutil.move(str(f), dest)
+                self.looks.setdefault("survey", []).append(str(dest))
+        elif word == "INSPECT":
+            with open(engine.workdir / "log.txt", "rb") as fh:
+                fh.seek(log_from)
+                new = fh.read().decode(errors="replace").splitlines()
+            self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))
 
     def ask(self, engine: Engine, d: dict, res: "DriveResult", why: str) -> dict:
         """Save the screen and the automap, write the request, freeze. Returns
@@ -423,12 +446,15 @@ class Consult:
             "state": {"x": d2.get("x"), "y": d2.get("y"), "angle": d2.get("angle"), "hp": d2.get("hp"),
                       "sector": d2.get("sector"), "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
                       "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),
+                      "episode": d2.get("episode"), "map": d2.get("map"),
                       "mode": d2.get("mode"), "deaths": res.deaths, "decisions": res.n,
                       "game_seconds": round(res.tics / 35, 1)},
             "struggle": self.struggle.report(res.tics),
         }
         if why == "loot":
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
+        req.update(self.looks)
+        self.looks = {}
         if engine.cfg.capture_dir:            # the newest 15 s replay segments, oldest first (2026-12-03)
             segs = sorted(Path(engine.cfg.capture_dir).glob("diablodoom_*.mp4"))[-self.REPLAYS:]
             req["replays"] = [str(p) for p in segs]
@@ -522,6 +548,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
+    (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
             if stop is not None and stop():
@@ -536,8 +563,17 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             for line in outside:      # session commands go on their own, each to its decision
                 if line.split()[0] == "RESUME":
                     n = consult.answer() if consult is not None else None
+                    if n is not None and consult.looks:          # a look asked for: its own consult, still frozen
+                        why = "+".join(k for k in ("survey", "inspect") if k in consult.looks)
+                        d = consult.ask(engine, d, res, why)
+                        obs = obs_maker.push()
+                        log(f"[drive] consult {n} answered with a look; consult {consult.pending} ({why})")
+                        continue
                     if n is not None:
                         log(f"[drive] consult {n} answered; driving on")
+                        if d.get("inventory"):                   # never drive with the character screen up
+                            log("[drive] closing the inventory left open")
+                            d, _ = _latest(engine, *engine.command("INVENTORY"))
                         if frozen_at is not None and cfg.lockstep:
                             t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
                         frozen_at = None
@@ -545,7 +581,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
                 log(f"[drive] inbox: {line}")
+                looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT")
+                log_from = (engine.workdir / "log.txt").stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
+                if looking:
+                    consult.note_look(engine, line, log_from)
                 if line.split()[0] == "LOAD":
                     obs = obs_maker.reset()
                     give_gun = False
