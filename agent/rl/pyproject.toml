@@ -31,7 +31,7 @@ packages = ["env"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The trainer scripts import as top-level modules: model.py and drive.py from this
-# directory, hub.py, rollout.py, learn.py, train.py, eval.py and automix.py from training/.
+# directory, hub.py, rollout.py, learn.py, train.py, eval.py, automix.py and autowaypoint.py from training/.
 pythonpath = [".", "training"]
 markers = [
     "game: launches DiabloDoom instances (slow; deselect with -m 'not game')",

@@ -62,6 +62,7 @@ from env.env import USES, action_fires, held_keys  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
 from rollout import run_rollouts, sample_group_options  # noqa: E402
 from drive import DriveConfig, default_checkpoint, drive, load_policy  # noqa: E402  (drive.py, 2026-12-02)
+from autowaypoint import AutoWaypoints  # noqa: E402  (drive.py's automatic waypoints until 2026-12-03)
 
 HERE = Path(__file__).resolve().parents[1]     # agent/rl (eval.py in training/, 2026-12-02)
 
@@ -266,7 +267,9 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
         temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep, delay=args.delay,
         on_death=args.on_death, give_gun=args.give_gun, gun_kit=args.gun_kit,
         gun_seed=args.gun_seed if args.gun_seed is not None else args.seed,
-        waypoints=args.waypoints, waypoint_mode=args.waypoint_mode, seed=args.seed, verbose=True),
+        # waypoints=args.waypoints, waypoint_mode=args.waypoint_mode,   (drive.py's own, until 2026-12-03)
+        before_action=AutoWaypoints(args.waypoint_mode, args.seed) if args.waypoints else None,
+        seed=args.seed, verbose=True),
         log=lambda s: print(s.replace("[drive]", "[watch]")))
     print(f"[watch] stopped after {res.n} decisions: {res.why}" + (f", {res.deaths} deaths" if res.deaths else "")
           + (f" (waypoints set {res.wp_stats[0]}, reached {res.wp_stats[1]})" if args.waypoints else ""))

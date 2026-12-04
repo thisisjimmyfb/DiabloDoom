@@ -28,7 +28,7 @@ The env finds the game at `build/src/chocolate-doom` and the IWAD at
 Layout (2026-12-02): `drive.py` (driving a game with the policy: the farm's
 driver, and the acting that rollouts share), `model.py`, `envmake.py` and the
 `env/` package here; the training and eval code in `training/` (`train.py`,
-`learn.py`, `rollout.py`, `eval.py`, `automix.py`, `hub.py`). Run everything
+`learn.py`, `rollout.py`, `eval.py`, `automix.py`, `autowaypoint.py`, `hub.py`). Run everything
 from this directory: `.venv/bin/python training/train.py`, `./train.sh`.
 
 ## Use
@@ -117,7 +117,11 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
     one follows, for every group. Reaching one pays `waypoint` (5 since 2026-11-30; 15, then 7.5, earlier that day; with a monster on screen it and ground closed toward it cost instead, `waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.015) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
-    (`--no-waypoints` for neither).
+    (`--no-waypoints` for neither), through `training/autowaypoint.py`
+    (2026-12-03): automatic waypoints are training's alone. The farm's
+    `drive.py` sets none (its `--waypoints` engine routes, on by default until
+    2026-12-03, came from the engine's whole map); there the VLM's waypoints,
+    sent at a consult, are the policy's only guide.
   - *Movement.* Reversing momentum costs `momentum_flip` (-2, chained): a
     step moving 4+ units a tic more than 90° from the last such velocity
     within 20 tics (2026-11-24), never with fists or the chainsaw
@@ -562,8 +566,10 @@ this directory works the same. One file per module, plus shared fixtures
   mapping.
 - `test_learn.py`: advantages (chain decay too), value targets, the update
   and the auxiliary gun head.
+- `test_autowaypoint.py`: training's automatic waypoints for a driven game
+  (routes, random points, their waits).
 - `test_eval.py`: `eval.py` refuses a checkpoint with the wrong outputs;
-  game: `--iwad` drives a headless game and prints its stats;
+  game: `--iwad` drives a headless game, sets waypoints and prints its stats;
   the training-style eval prints a line per map and an overall one.
 - `test_train.py` (game): resume, an interrupted run's eval, map rotation,
   two IWADs, replay capture, overlap, frontier starts and the health stop.

@@ -14,9 +14,12 @@
 - Observer: the live game's frame (and depth) -> the 4-frame stack the
   policy was trained on (env.obs, as DiabloDoomEnv builds it).
 - drive: one live game driven by the policy, decision by decision: a gun at
-  the start (optional), engine routes as waypoints, death handling, an inbox
+  the start (optional), death handling, an inbox
   of outside commands (SAVE, LOAD, REPLAY, SCREENSHOT, QUIT, ...) put in front
-  of the policy's next action, and periodic saves.
+  of the policy's next action, and periodic saves. Waypoints come only from
+  outside -- the VLM's, through the inbox -- or a caller's before_action hook:
+  automatic ones (the engine's routes, from its whole map) are training's
+  alone, training/autowaypoint.py (2026-12-03; drive's own before).
 - Consult (2026-12-02): asking the VLM. When a trigger fires (never by
   default; --consult-stuck the struggle meter, --consult-every a timer), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
@@ -58,7 +61,7 @@ import numpy as np
 
 from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
 from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
-from env.env import EXPLORE, USE, USE_PRESS, EnvConfig  # noqa: E402
+from env.env import EXPLORE, USE, USE_PRESS  # noqa: E402
 from env.obs import FrameStack, Preprocessor  # noqa: E402
 
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
@@ -441,9 +444,12 @@ class DriveConfig:
     give_gun: bool = False            # GIVEGUN at the start and each respawn, as training's rollouts
     gun_kit: bool = True
     gun_seed: int = 0
-    waypoints: bool = False
-    waypoint_mode: str = "corner"     # corner: engine routes (WAYPOINTS ROUTE); random: WAYPOINT RANDOM
-    seed: int = 0                     # WAYPOINT RANDOM's points
+    # waypoints: bool = False / waypoint_mode: str = "corner"   (automatic waypoints, until 2026-12-03:
+    # training's now, training/autowaypoint.py, through before_action)
+    # A command to send with a decision's action, or None (2026-12-03): before_action(d, res)
+    # with the decision d and the result so far (eval.py --iwad: training's automatic waypoints).
+    before_action: Callable[[dict, "DriveResult"], str | None] | None = None
+    seed: int = 0                     # a .onnx policy's key sampling
     inbox: str | None = None
     save_every: float = 0.0           # game seconds between saves to SAVE_SLOT (0: none), with no monster on screen
     save_hook: Callable[[], None] | None = None   # after every SAVE's decision (the farm copies the saves out)
@@ -463,7 +469,7 @@ class DriveResult:
     first: dict = field(default_factory=dict)
     last: dict = field(default_factory=dict)
     counts: np.ndarray = field(default_factory=lambda: np.zeros(len(ACTIONS), dtype=np.int64))
-    wp_stats: list = field(default_factory=lambda: [0, 0])      # [set, reached]
+    wp_stats: list = field(default_factory=lambda: [0, 0])      # [set, reached], whoever set them
     practice: dict = field(default_factory=lambda: dict(seen=0, spawned=0, picked=0, uniques=0))
     saves: int = 0
 
@@ -490,13 +496,9 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     dropped = 0
     start_sectors = d.get("sectors", 0)
     seeing = False
-    # Waypoints, on the training env's schedule (EnvConfig): corner (2026-11-29,
-    # the default) a route (WAYPOINTS ROUTE), run by the engine (RL_RouteTick: the
-    # next point on reaching one, back on course after a fall, done once its room
-    # is visited), a new one when none is active; random, WAYPOINT RANDOM.
-    wcfg, wp_rng, wp_tic = EnvConfig(), np.random.default_rng(cfg.seed), -10 ** 9
+    # (automatic waypoints -- engine routes, WAYPOINT RANDOM -- were set here until
+    # 2026-12-03: training's now, training/autowaypoint.py, through cfg.before_action)
     act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
-    route = cfg.waypoint_mode == "corner"
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
     save_tic = 0
@@ -570,20 +572,16 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             dropped = 0
             if cfg.delay:
                 time.sleep(cfg.delay)
-            line, wp_asked, saving = ACTIONS[a], False, False
+            line, saving = ACTIONS[a], False
             if give_gun:
                 # A random gun, as every training rollout starts with (GIVEGUN;
                 # a new one each respawn).
                 kit = " KIT" if cfg.gun_kit else ""
                 line = f"GIVEGUN {(cfg.gun_seed + res.deaths) % 2 ** 28 * 7 + 3}{kit};{line}"
                 give_gun = False
-            if route and cfg.waypoints and d.get("route") is None and d.get("waypoint") is None and res.tics >= wp_tic:
-                line = f"WAYPOINTS ROUTE {int(wcfg.waypoint_corner_max)};{line}"
-                wp_tic = res.tics + wcfg.waypoint_gap             # none built: try again in a second
-            elif not route and cfg.waypoints and (d.get("waypoint") is None or wcfg.waypoint_every > 0) \
-                    and res.tics - wp_tic >= (wcfg.waypoint_gap if d.get("waypoint") is None else wcfg.waypoint_every):
-                line = f"WAYPOINT RANDOM {int(wp_rng.integers(0, 2 ** 31))} {int(wcfg.waypoint_min)};{line}"
-                wp_tic, wp_asked = res.tics, True
+            pre = cfg.before_action(d, res) if cfg.before_action else None
+            if pre:
+                line = f"{pre};{line}"
             if cfg.save_every > 0 and res.tics - save_tic >= cfg.save_every * 35 and not d.get("monstervis"):
                 line = f"SAVE {SAVE_SLOT};{line}"
                 save_tic, saving = res.tics, True
@@ -604,10 +602,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             # Reached: only the waypoint counted as set (wp_cur), once.
             if wp_cur is not None and any(ev.get("event") == "waypoint_reached" for ev in events):
                 res.wp_stats[1] += 1
-                wp_tic, wp_cur = res.tics, None
-            # Set: RANDOM's point, or each new point a route draws (the next, a switch back on course).
+                wp_cur = None
+            # Set: each new point drawn, whoever set it (the VLM's, a route's next, a hook's).
             cur = tuple(d["waypoint"]) if d.get("waypoint") is not None else None
-            if cur is not None and cur != wp_cur and (route or wp_asked):
+            # if cur is not None and cur != wp_cur and (route or wp_asked):   (the automatic ones alone, until 2026-12-03)
+            if cur is not None and cur != wp_cur:
                 res.wp_stats[0] += 1
                 wp_cur = cur
             elif cur is None:
@@ -698,8 +697,8 @@ def parse_args(argv=None):
                         "waypoint progress (default 0: never)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
-    p.add_argument("--waypoints", action=argparse.BooleanOptionalAction, default=True,
-                   help="engine routes to the nearest unvisited room (WAYPOINTS ROUTE)")
+    # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
+    # (training/autowaypoint.py); the farm's come from the VLM alone
     p.add_argument("--give-gun", action=argparse.BooleanOptionalAction, default=False,
                    help="a random gun at the start and each respawn, as training's rollouts (default: the player's own gear)")
     p.add_argument("--lockstep", action=argparse.BooleanOptionalAction, default=True,
@@ -749,7 +748,7 @@ def main(argv=None) -> int:
         print(f"[drive] loading slot {slot}", flush=True)
         d, _ = engine.command(f"LOAD {slot}")
     dcfg = DriveConfig(temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep,
-                       on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed, waypoints=args.waypoints,
+                       on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed,
                        seed=seed, inbox=args.inbox, save_every=args.save_every, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
                        verbose=args.verbose)

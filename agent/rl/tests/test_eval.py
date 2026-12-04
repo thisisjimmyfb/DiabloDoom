@@ -50,6 +50,9 @@ def test_drive_and_quit(checkpoint):
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
     steps = [l for l in p.stdout.splitlines() if re.match(r"\[watch +\d+\]", l)]
     assert len(steps) == 15 and "stopped after 15 decisions: max decisions" in p.stdout
+    # Training's automatic waypoints (training/autowaypoint.py, 2026-12-03): a route was set
+    m = re.search(r"waypoints set (\d+), reached \d+", p.stdout)
+    assert m and int(m.group(1)) > 0, p.stdout[-2000:]
     # The end-of-drive stats (eval.sh prints them).
     assert "[eval] level FREEDOOM1 1 1: max decisions" in p.stdout, p.stdout[-2000:]
     assert re.search(r"\[eval\]   decisions 15, game time [\d.]+ s", p.stdout)

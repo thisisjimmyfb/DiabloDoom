@@ -83,7 +83,7 @@ Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file's commands
 - `WAYPOINT` or `WAYPOINTS` alone: clear it.
 - A point is reached when the player touches it, or comes within 48 units of it with its floor within 24 units of the player's.
 - Off course (the player fell off a ledge): the game switches to the nearest point of the route still reachable on foot, an earlier one if that is the way back; with none reachable, the route is dropped.
-- Once your waypoint or route is reached or dropped, the driver goes back to its own routes toward the nearest unvisited room. So set waypoints to override those: toward a key, the exit, a door its routes pass by, or out of a dead end or a loop.
+- Your waypoints are the policy's only guide: nothing else sets any. Once your waypoint or route is reached or dropped, the policy explores on its own until it struggles and asks again. So give it somewhere worth going each time: the next room, a key, the exit, a door, or out of a dead end or a loop.
 
 **Placing points:**
 - Work from `state.x`, `state.y` (exact). For a place you see on the mapshot, convert its pixel with the `map_view` rule; never treat the mapshot's up as north.
@@ -93,7 +93,7 @@ Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file's commands
 - The next request tells you how it went: `sectors_gained` and the struggle times. If the policy missed the same point twice, the leg is not a clean straight walk: add a point at the corner it can't get around.
 
 **The trial waypoint: testing a candidate mechanism.** You can't activate anything yourself; the policy does, at a door, switch, or wall it walks into. To test a candidate, send a single `WAYPOINT` about 64 units past the candidate's face, on the line through its centre square to the face, when the player has a straight walk to that line (route it into the candidate's room first if not). A single `WAYPOINT` stays set even where it can't be reached; a route's point there would be dropped. The policy walks into the face and works it:
-- **It opens:** the policy goes through to your point, then on along the driver's own routes. The trial PROVED it; later requests, the segments, and `sectors_gained` show where it led.
+- **It opens:** the policy goes through to your point, then explores on its own. The trial PROVED it; later requests, the segments, and `sectors_gained` show where it led.
 - **It doesn't:** the policy stays pressed against it, makes no progress, and asks you again within about 20 game seconds with `waypoint` still your point. That stand's trial failed. Check the screenshot: the face should fill the view square-on. At an angle it was not a clean trial — send the point again from a better line.
 - A **stand** is the line you send it on: square-on at the centre, either end of the face, a joint or post. A stand counts as pathable when a damage-free walk reaches it.
 - **Crossing** a mechanism known to open is the same: one waypoint just past it (onto it, for a lift or escalator); the policy opens it and goes through.
