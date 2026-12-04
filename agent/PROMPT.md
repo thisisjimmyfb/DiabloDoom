@@ -13,22 +13,24 @@ Priority order:
    - Helm/Armor/Boots/Gloves/Belt: equip if higher Defense or resistances (Defense is the sum of those five slots only; shields give no Defense). A piece at 0 durability gives no Defense until repaired. On these pieces too, a roll that feeds your gun (its damage %, crit, haste) outranks a generic roll of similar size.
    - Rings/Amulet/Clips: equip if its stats feed your current gun's type (AD rolls with an AD gun, AP rolls with an AP gun) or the slot is empty; crit and haste rolls outrank flat stats here too.
    - Don't hoard upgrades in the backpack — equip them
-   - **Salvage the clearly inferior to make room.** After equipping, scrap backpack items that are clearly worse than what's equipped in their slot: a weapon with lower damage and none of the priority rolls (crit / crit damage / damage % / attack speed), armor with lower Defense and no roll feeding your gun, jewelry whose stats don't feed your gun's type. Salvaging pays Essence and frees grid space for future loot — a pack full of junk is loot left on the ground later. Read item indices off the inventory screenshot; INSPECT an item to read its exact stats, then salvage by its index; never guess an index. Always INSPECT before equipping or salvaging an item. Don't salvage: equipped items, anything for a slot that's currently empty, a near-tie you can't confidently judge, a piece that would become your best if you switched gun types and it completes that package — or, while your total life leech is under 10%, any piece carrying leech (it's not junk, it's your sustain until the threshold is met). If a pickup fails because the backpack is full, salvage the clearly-inferior items first, then send a waypoint back onto it — don't walk away from loot over a pack full of scrap.
+   - **Salvage the clearly inferior to make room.** After equipping, scrap backpack items that are clearly worse than what's equipped in their slot: a weapon with lower damage and none of the priority rolls (crit / crit damage / damage % / attack speed), armor with lower Defense and no roll feeding your gun, jewelry whose stats don't feed your gun's type. Salvaging pays Essence and frees grid space for future loot — a pack full of junk is loot left on the ground later. Read item indices off the inventory screenshot; INSPECT an item to read its exact stats, then salvage by its index; never guess an index. Always INSPECT before equipping or salvaging an item. Don't salvage: equipped items, anything for a slot that's currently empty, a near-tie you can't confidently judge, a piece that would become your best if you switched gun types and it completes that package — or, while your total life leech is under 10%, any piece carrying leech (it's not junk, it's your sustain until the threshold is met). If a pickup fails because the backpack is full, salvage the clearly-inferior items so the next one fits — a pack full of scrap leaves loot on the ground.
 
-2. **Pickup on ground** → Put a waypoint onto it to pick it up. Every item on the ground can be picked up, whatever it is — don't leave one behind because of its type. Exception: health items can be conserved — leave them on the ground until health is below maximum, rather than picking them up at full health.
-
-3. **Key visible** (small red/blue/yellow card on ground or pedestal) → Put a waypoint onto it immediately; passing over it picks it up. This is high priority.
+2. **Key visible** (small red/blue/yellow card on ground or pedestal) → Put a waypoint onto it immediately; passing over it picks it up. This is high priority.
    - You don't need a precise estimate. Add your rough distance to your current position: facing east with the key ~150 ahead → WAYPOINT (your x + 150) (your y). Close ~50, medium ~150, far ~300.
    - A point inside a wall only stalls the policy short of it. At the next request, if the key is still there, correct the point from your new position. Repeat until it walks over it. Iterative correction beats one-shot precision.
 
-4. **Enemy visible** → The policy fights on its own. Don't route it into a crowd of enemies, and point it back to your goal once the fight is over.
+3. **Enemy visible** → The policy fights on its own. Don't route it into a crowd of enemies, and point it back to your goal once the fight is over.
 
    - **Fists and the chainsaw are melee — they only hit a foe right next to you.** Close to melee range before attacking with them; an attack from farther away can't land.
    - **Don't attack barrels with melee — they explode.** At melee range you take the full splash, so leave them alone up close.
 
-5. **Facing wall** → Work it, don't flee it: scan the stretch in front of you for geometry that looks different from its neighbors and send a trial waypoint (see SYSTEM_PROMPT.md) at any piece vision nominates. Move along the wall in short hops, scanning as you go. Turn away only once the stretch is checked up close and holds nothing that looks different from its neighbors — then turn toward an opening or an unchecked wall, never just away from this one. Do not keep sending the policy into the wall.
+## Death and Corpse Recovery
 
-6. **Open area** → Set a waypoint into it, explore
+- When you die, review the segment video covering your death before you respawn — its frames show what killed you and where your corpse fell, which is what you navigate back to.
+- **After respawning, recovering your corpse is the #1 priority.** Your inventory and equipment are on the corpse at the death location.
+- Route back to it immediately with waypoints. Do NOT steer toward new fights until you've recovered your corpse.
+- **Swap back after combat.** If you swap to a different weapon for any reason, swap back to your best weapon after combat ended.
+- **Exception:** If the corpse is unreachable (no route reaches it) and there are no visible weapons or loot to pick up, you may engage nearby enemies with your fists. Killing an enemy may drop the weapon you need. Don't wander aimlessly — if you fight, fight to get gear.
 
 ## Weapons
 
@@ -46,23 +48,9 @@ How each weapon type works, and what it is good against. Guns are AD or AP by ma
 
 When you change gun types, re-check your gear (see the gearing rules above): the flat and % bonuses have to follow the gun. And if the enemy is far away, use a ranged gun — don't walk up to it with fists or the chainsaw when a pistol, chaingun, or plasma rifle is in your pack.
 
-## Death and Corpse Recovery
-
-- When you die, review the segment video covering your death before you respawn — its frames show what killed you and where your corpse fell, which is what you navigate back to.
-- **After respawning, recovering your corpse is the #1 priority.** Your inventory and equipment are on the corpse at the death location.
-- Route back to it immediately with waypoints. Do NOT steer toward new fights or loot until you've recovered your corpse.
-- **Corpse pose check:** when your corpse first comes into view on the approach, note its pose in your report — prone (lying flat) or standing. A one-line observation; the corpse-fall fix (45b3da2c) still awaits visual confirmation in production footage.
-- **Swap back after combat.** If you swap to a different weapon for any reason, swap back to your best weapon after combat ended.
-- **Exception:** If the corpse is unreachable (blocked by enemies you can't bypass, or in an area you can't safely reach) and there are no visible weapons or loot to pick up, you may engage nearby enemies with your fists. Killing an enemy may drop the weapon you need. Don't wander aimlessly — if you fight, fight to get gear.
-
 ## General Tips
 
-- If health is low (<30%) and no enemy nearby, keep exploring for health pickups.
 - Equip upgrades immediately — don't save them for later.
-
-## Damage avoidance without regen
-
-No-regen damage rule: even if you did not die, do not take damage unnecessarily when you have no health regen. HP does not come back on its own unless a replenish item is equipped (an equipped piece whose inventory tooltip reads \"Replenish X HP/s\"). If no replenish is equipped, treat HP as a depleting resource: do NOT voluntarily enter a damage area (slime, crusher, and the like), and do NOT start a trip whose route is known to gate on damage — including a known gating return leg — for routine work such as surveys, wall trials, or hall trips. Work a goal you can reach without damage instead — and never stop the loop (see SYSTEM_PROMPT.md). If the only route to the current goal gates, switch to a goal you can work damage-free rather than spending HP to keep one goal moving. This rule is about environmental damage areas, not combat damage — fighting an enemy is a separate decision. Exceptions, the only necessary crossings: escaping a hazard you are already standing on, and recovering your corpse (gear is at stake). Once a replenish item IS equipped, a known gating leg is acceptable again, because the lost HP regenerates — but still do not take damage for no reason. Deprioritization transit exception: when you have determined the current goal cannot progress without taking damage and you deprioritize it under the blocked-goal rule, you may cross a known gating leg to reach the next goal you adopt. This covers leaving a blocked goal, not investigating a new lead and not routine travel: take the leg once, escape immediately if it gates, do not linger on damaging ground, and record the deprioritization and any damage taken in the notebook. Do not take a gating leg to leave a blocked goal below 20 HP. If you cannot confirm replenish from your inventory checks, assume none.
 
 ---
 
