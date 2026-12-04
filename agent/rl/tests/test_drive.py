@@ -130,7 +130,7 @@ def test_struggle():
 
 @pytest.mark.game
 def test_consult_freeze(tmp_path, checkpoint):
-    """drive.py with --consult-dir: a timer request (the screenshot, the
+    """drive.py with --consult-dir: a spawn request first (2026-12-04), then a timer request (the screenshot, the
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
     in the inbox, the VLM's commands before it. An answer with SURVEY, INSPECT or INVENTORY (opening it)
     gets a request of its own at once, still frozen, with the frames or the
@@ -146,41 +146,44 @@ def test_consult_freeze(tmp_path, checkpoint):
                 break
             time.sleep(1)
         req = json.loads((consult / "request-1.json").read_text())
-        assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
-        assert Path(req["screenshot"]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
-        assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
-        assert all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
-        time.sleep(3)
-        assert not (consult / "request-2.json").exists(), "frozen: no game time passes"
+        assert req["why"] == "spawn" and req["frozen"] and req["state"]["game_seconds"] == 0, "the spawn asks first (2026-12-04)"
         def next_request(n):
             for _ in range(60):
                 if (consult / f"request-{n}.json").exists():
                     return json.loads((consult / f"request-{n}.json").read_text())
                 time.sleep(1)
             raise AssertionError(f"no request {n}")
+        time.sleep(3)
+        assert not (consult / "request-2.json").exists(), "frozen: no game time passes"
+        inbox.write_text("RESUME\n")
+        req = next_request(2)
+        assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
+        assert Path(req["screenshot"]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
+        assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
+        assert all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
         # inbox.write_text("SCREENSHOT\nRESUME\n")   (until 2026-12-03: a look is its own consult now)
         inbox.write_text("SURVEY\nRESUME\n")
-        req = next_request(2)
-        assert (consult / "request-1.answered").exists() and req["why"] == "survey"
+        req = next_request(3)
+        assert (consult / "request-2.answered").exists() and req["why"] == "survey"
         assert len(req["survey"]) == 36 and all(Path(f).exists() for f in req["survey"]), "the spin's frames, in turn order"
         assert req["state"]["game_seconds"] < 3 + 3, "still frozen: the look didn't resume play"
         inbox.write_text("INVENTORY\nRESUME\n")                  # opening the inventory is a look too (2026-12-04)
-        req = next_request(3)
+        req = next_request(4)
         assert req["why"] == "inventory" and req["inventory"] is True
         inbox.write_text("INSPECT WEAPON\nRESUME\n")
-        req = next_request(4)
+        req = next_request(5)
         assert req["why"] == "inspect" and req["inspect"] and all(l.startswith("[INSPECT]") for l in req["inspect"])
         assert req["state"]["episode"] == 1 and req["state"]["map"] == 1
         inbox.write_text("RESUME\n")
-        assert next_request(5)["why"] == "timer", "a plain answer drives on"
+        assert next_request(6)["why"] == "timer", "a plain answer drives on"
         with open(inbox, "a") as f:
             f.write("QUIT\n")
         out, _ = p.communicate(timeout=120)
     finally:
         if p.poll() is None:
             p.kill()
-    assert p.returncode == 0 and "consult 1 answered with a look; consult 2 (survey)" in out, out[-3000:]
-    assert "closing the inventory left open" in out and "consult 4 answered; driving on" in out, out[-3000:]
+    assert p.returncode == 0 and "consult 2 answered with a look; consult 3 (survey)" in out, out[-3000:]
+    assert "closing the inventory left open" in out and "consult 5 answered; driving on" in out, out[-3000:]
 
 
 @pytest.mark.game

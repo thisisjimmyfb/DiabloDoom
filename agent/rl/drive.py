@@ -23,7 +23,8 @@
   alone, training/autowaypoint.py (2026-12-03; drive's own before).
 - Consult (2026-12-02): asking the VLM. When a trigger fires (never by
   default; --consult-stuck the struggle meter, --consult-every a timer, --consult-loot
-  a pickup of that tier or better, 2026-12-03), the screen and the automap (MAPSHOT) are
+  a pickup of that tier or better, 2026-12-03; every spawn, the run's start and each
+  respawn or LOAD after a death, 2026-12-04), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
   before it. An answer that SURVEYs or INSPECTs is followed at once by another
@@ -392,6 +393,7 @@ class Consult:
         self.pending: int | None = None
         self.last_tic = 0
         self.looks: dict[str, object] = {}   # what the answer's SURVEY / INSPECT / INVENTORY showed, for the next request
+        self.spawned = True           # 2026-12-04: every spawn asks (the run's start, a respawn or LOAD after a death)
 
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
@@ -621,6 +623,13 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if consult is not None and consult.pending is not None:
                 time.sleep(0.1)       # frozen: the game waits for the VLM's answer
                 continue
+            if consult is not None and consult.spawned and not d.get("dead"):
+                consult.spawned = False
+                d = consult.ask(engine, d, res, "spawn")   # before the policy's first action
+                obs = obs_maker.push()
+                frozen_at = time.monotonic()
+                log(f"[drive] consult {consult.pending} (spawn): waiting for the VLM")
+                continue
             if d.get("dead"):
                 res.deaths += 1
                 if cfg.on_death == "stop":
@@ -635,6 +644,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 give_gun = cfg.give_gun and again == "RESPAWN"
                 if consult is not None:
                     consult.struggle.reset(res.tics, d)
+                    consult.spawned = True
                 continue
             # keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
             #                    device, cfg.temperature)   (a Policy alone until 2026-12-03)
