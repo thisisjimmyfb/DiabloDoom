@@ -367,9 +367,11 @@ class Consult:
     driver are marked answered (stale) at start.
 
     A look the VLM asks for (2026-12-03) is a consult of its own: an answer that
-    SURVEYs or INSPECTs is followed at once, still frozen, by a request with what
-    it showed -- survey, the 36 frames survey-<n>_NN_AAAdeg.png in turn order;
-    inspect, the [INSPECT] lines -- instead of resuming (note_look, then ask)."""
+    SURVEYs, INSPECTs or opens the inventory (2026-12-04) is followed at once,
+    still frozen, by a request with what it showed -- survey, the 36 frames
+    survey-<n>_NN_AAAdeg.png in turn order; inspect, the [INSPECT] lines;
+    inventory, true (the screenshot shows the backpack) -- instead of resuming
+    (note_look, then ask)."""
 
     REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
 
@@ -389,7 +391,7 @@ class Consult:
         self.n = max(ids, default=0) + 1
         self.pending: int | None = None
         self.last_tic = 0
-        self.looks: dict[str, list[str]] = {}   # what the answer's SURVEY / INSPECT showed, for the next request
+        self.looks: dict[str, object] = {}   # what the answer's SURVEY / INSPECT / INVENTORY showed, for the next request
 
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
@@ -409,30 +411,47 @@ class Consult:
             return "timer"
         return None
 
-    def note_look(self, engine: Engine, line: str, log_from: int) -> None:
-        """After an answer's SURVEY or INSPECT: keep what it showed for the
-        follow-up request. log_from: the game log's size before the command."""
+    def note_look(self, engine: Engine, line: str, log_from: int, d: dict | None = None) -> None:
+        """After an answer's SURVEY, INSPECT or INVENTORY: keep what it showed
+        for the follow-up request. log_from: the game log's size before the
+        command; d: the state after it."""
         word = line.split()[0]
-        if word == "SURVEY":
+        if word == "INVENTORY":
+            if d is not None and d.get("inventory"):   # opened (closing it is no look)
+                self.looks["inventory"] = True
+        elif word == "SURVEY":
             for f in sorted((engine.workdir / "doomshots").glob("survey_*.png")):
                 parts = f.stem.split("_")             # survey, date, time, NN, AAAdeg
                 dest = self.dir / f"survey-{self.n}_{parts[3]}_{parts[4]}.png"
                 shutil.move(str(f), dest)
-                self.looks.setdefault("survey", []).append(str(dest))
+                self.looks.setdefault("survey", []).append(str(dest))   # type: ignore[union-attr]
         elif word == "INSPECT":
             with open(engine.workdir / "log.txt", "rb") as fh:
                 fh.seek(log_from)
                 new = fh.read().decode(errors="replace").splitlines()
-            self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))
+            self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))   # type: ignore[union-attr]
 
     def ask(self, engine: Engine, d: dict, res: "DriveResult", why: str) -> dict:
-        """Save the screen and the automap, write the request, freeze. Returns
-        the decision after MAPSHOT's tic."""
+        """Save the screen and the automap, write the request, freeze. A loot
+        request (2026-12-04) takes the automap first, then opens the inventory
+        and saves the screen, so its screenshot shows the backpack. Returns the
+        decision after the last command's tic."""
         n = self.n
         self.n += 1
         shot = self.dir / f"shot-{n}.png"
-        write_png(shot, engine.frame_rgb(), 3)
+        # A loot request shows the backpack (2026-12-04): the inventory opened
+        # after the mapshot (the character screen would show under the map) and
+        # before the screenshot.
+        backpack = "loot" in why.split("+") and not d.get("inventory")
+        if not backpack:
+            write_png(shot, engine.frame_rgb(), 3)
         d2, events = _latest(engine, *engine.command("MAPSHOT"))
+        if backpack:
+            d2, more = _latest(engine, *engine.command("INVENTORY"))
+            events += more
+            if d2.get("inventory"):
+                self.looks["inventory"] = True
+            write_png(shot, engine.frame_rgb(), 3)
         ev = next((e for e in events if e.get("event") == "mapshot"), None)
         mapshot, view = None, None
         if ev is not None and (engine.workdir / ev["file"]).exists():
@@ -564,7 +583,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 if line.split()[0] == "RESUME":
                     n = consult.answer() if consult is not None else None
                     if n is not None and consult.looks:          # a look asked for: its own consult, still frozen
-                        why = "+".join(k for k in ("survey", "inspect") if k in consult.looks)
+                        # why = "+".join(k for k in ("survey", "inspect") if k in consult.looks)   (until 2026-12-04)
+                        why = "+".join(k for k in ("survey", "inventory", "inspect") if k in consult.looks)
                         d = consult.ask(engine, d, res, why)
                         obs = obs_maker.push()
                         log(f"[drive] consult {n} answered with a look; consult {consult.pending} ({why})")
@@ -581,11 +601,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
                 log(f"[drive] inbox: {line}")
-                looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT")
+                looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
                 log_from = (engine.workdir / "log.txt").stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
                 if looking:
-                    consult.note_look(engine, line, log_from)
+                    consult.note_look(engine, line, log_from, d)
                 if line.split()[0] == "LOAD":
                     obs = obs_maker.reset()
                     give_gun = False

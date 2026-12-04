@@ -132,7 +132,7 @@ def test_struggle():
 def test_consult_freeze(tmp_path, checkpoint):
     """drive.py with --consult-dir: a timer request (the screenshot, the
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
-    in the inbox, the VLM's commands before it. An answer with SURVEY or INSPECT
+    in the inbox, the VLM's commands before it. An answer with SURVEY, INSPECT or INVENTORY (opening it)
     gets a request of its own at once, still frozen, with the frames or the
     [INSPECT] lines; a plain answer closes an open inventory and drives on."""
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
@@ -164,12 +164,15 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert (consult / "request-1.answered").exists() and req["why"] == "survey"
         assert len(req["survey"]) == 36 and all(Path(f).exists() for f in req["survey"]), "the spin's frames, in turn order"
         assert req["state"]["game_seconds"] < 3 + 3, "still frozen: the look didn't resume play"
-        inbox.write_text("INVENTORY\nINSPECT WEAPON\nRESUME\n")
+        inbox.write_text("INVENTORY\nRESUME\n")                  # opening the inventory is a look too (2026-12-04)
         req = next_request(3)
+        assert req["why"] == "inventory" and req["inventory"] is True
+        inbox.write_text("INSPECT WEAPON\nRESUME\n")
+        req = next_request(4)
         assert req["why"] == "inspect" and req["inspect"] and all(l.startswith("[INSPECT]") for l in req["inspect"])
         assert req["state"]["episode"] == 1 and req["state"]["map"] == 1
         inbox.write_text("RESUME\n")
-        assert next_request(4)["why"] == "timer", "a plain answer drives on"
+        assert next_request(5)["why"] == "timer", "a plain answer drives on"
         with open(inbox, "a") as f:
             f.write("QUIT\n")
         out, _ = p.communicate(timeout=120)
@@ -177,7 +180,7 @@ def test_consult_freeze(tmp_path, checkpoint):
         if p.poll() is None:
             p.kill()
     assert p.returncode == 0 and "consult 1 answered with a look; consult 2 (survey)" in out, out[-3000:]
-    assert "closing the inventory left open" in out and "consult 3 answered; driving on" in out, out[-3000:]
+    assert "closing the inventory left open" in out and "consult 4 answered; driving on" in out, out[-3000:]
 
 
 @pytest.mark.game

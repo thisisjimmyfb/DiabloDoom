@@ -38,9 +38,9 @@ What it can't do:
 
 ## How the Work Reaches You
 
-The policy calls you when it needs a decision from you: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a rare or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY or INSPECT, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the screenshot, mapshot, replays and survey frames, followed by the request:
+The policy calls you when it needs a decision from you: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a rare or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY, INSPECT or opening the inventory, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the screenshot, mapshot, replays and survey frames, followed by the request:
 
-- `why`: `stuck`, `loot`, or `survey` / `inspect` (a look you asked for).
+- `why`: `stuck`, `loot`, or `survey` / `inventory` / `inspect` (a look you asked for).
 - `screenshot`: the screen at the moment it asked.
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small triangle at the centre, the current waypoint a dark green square.
 - `replays`: the newest 15-second replay segments (MP4), oldest first: what the policy did in the half minute before it asked. Empty in the first 15 seconds of a run.
@@ -49,13 +49,14 @@ The policy calls you when it needs a decision from you: after 20 game seconds wi
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
 - `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 2 rare, 3 set, 4 unique.
 - `survey` (a `survey` request): the 36 frames of the spin you asked for, in turn order.
+- `inventory` (an `inventory` or `loot` request): true; the screenshot shows the open inventory, the backpack with its items.
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
 
 **Where the files are.** The request's `screenshot`, `mapshot` and `replays` fields are full paths: read the files at those paths. On the Muse VM the screenshot and mapshot are `/tmp/doom_consult/shot-<id>.png` and `/tmp/doom_consult/map-<id>.png`, beside the request itself, `/tmp/doom_consult/request-<id>.json`; survey frames are `/tmp/doom_consult/survey-<id>_NN_AAAdeg.png`. The replay segments are `/tmp/doomshots/diablodoom_<date>_<time>.mp4`. Open the screenshot and the mapshot every time, and review the replays' frames. The screenshot shows what is in front of the player, the mapshot shows the layout around it, and the replays show how it got there.
 
 Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file holds your commands, one per line; they run in order, then RESUME unfreezes the game on its own. The game stays frozen while you think, so take your time.
 
-**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `sectors_gained`, the struggle times and the replays. The one exception is a look: an answer with SURVEY or INSPECT brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
+**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `sectors_gained`, the struggle times and the replays. The one exception is a look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
 
 Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The screenshot and the mapshot are prepared for you with every request: never send SCREENSHOT or MAPSHOT yourself. The policy does all the moving and all the pressing.
 
@@ -89,11 +90,11 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 
 ## Lever 2: Gear
 
-**When it calls you about loot** (`why: loot`), look at what it found. Answer with `INVENTORY` and an `INSPECT` of each slot the new items could go in (a look). The follow-up call carries those stats, and its screenshot shows the backpack: read the new items' indexes off it and `INSPECT` them (another look). With both in hand, answer with `EQUIP` for the upgrades and `SALVAGE` for the junk. The driver closes the inventory when play resumes. Leave the waypoint as it is unless it needs changing; the policy goes back to it after RESUME.
+**When it calls you about loot** (`why: loot`), look at what it found. The request names no item and no backpack index, and no inventory list goes to any log: the backpack screen is your only view of it. The harness opens the inventory before it takes the screenshot, so a loot call's screenshot shows the backpack (`inventory` is true) and the inventory stays open for your answer. Read the new items' indexes off it, and answer with an `INSPECT` of each new item and of each slot it could go in (a look). With their stats in hand on the follow-up call, answer with `EQUIP` for the upgrades and `SALVAGE` for the junk. The driver closes the inventory when play resumes. Leave the waypoint as it is unless it needs changing; the policy goes back to it after RESUME.
 
 Gear is also worth a look on any call where the inventory has changed. The gearing rules (match the gun to your stats, which rolls matter most, what to salvage) are in `PROMPT.md`.
 
-- `INVENTORY` — open the inventory screen, in the same answer as the INSPECTs that need it. The driver closes it when play resumes.
+- `INVENTORY` — open the inventory screen: a look on its own, so the follow-up call's screenshot shows the backpack. Send the INSPECTs that need it in the same answer. The driver closes it when play resumes.
 - `INSPECT <slot|backpack_index>` — a look at one item: the follow-up call carries its `[INSPECT]` lines (stats and modifiers), and its screenshot shows the item's page. Slot names: HELM, ARMOR, WEAPON, SHIELD, RING1, RING2, AMULET, BOOTS, GLOVES, BELT, CLIPS. A number is a flat backpack index. Only works while the inventory is open.
 - Strength requirements: an equipped item whose strength requirement exceeds your total gear strength is disabled — it contributes nothing (no stats, no armor, no mechanics), and a disabled gun means you fight with fists. `INSPECT` marks a disabled item with the STR needed; equipping or unequipping strength gear can re-enable or disable other items, since disabled items stop granting strength.
 - `EQUIP <backpack_idx> <slot>` — equip item. Slots: 0=HELM,1=ARMOR,2=WEAPON,3=SHIELD,4=RING1,5=RING2,6=AMULET,7=BOOTS,8=GLOVES,9=BELT,10=CLIPS
