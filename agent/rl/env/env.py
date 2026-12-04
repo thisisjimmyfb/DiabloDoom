@@ -733,6 +733,7 @@ class DiabloDoomEnv(gym.Env):
         self._fire_stats = [0, 0, 0, 0]
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
+        self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
         self._nstep, self._proj_step = 0, {}
         self._track_paid = -1             # the last step track credited (or passed over)
         self._pellets_ok = False          # the engine reports shots by pellet (RewardConfig.aim_per_pellet)
@@ -970,6 +971,7 @@ class DiabloDoomEnv(gym.Env):
         self._fire_stats = [0, 0, 0, 0]
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
+        self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
         self._track_paid = -1
         self._press_foe = 0
         self._deaths = 0
@@ -1294,6 +1296,10 @@ class DiabloDoomEnv(gym.Env):
                         add("aim", rc.aim_off * self._miss_scale)
                 if e.get("proj"):         # pulled by the step before (the press acts a tic late)
                     self._proj_stats[0] += 1
+                    if self._press_foe >= 0:      # a monster in sight at the press: its range (automix health)
+                        lo, hi = RANGE_BANDS.get(prev.get("weapon"), (0, 10 ** 9))
+                        self._band_stats[0] += 1
+                        self._band_stats[1] += lo <= self._press_foe <= hi
                     self._proj_step[int(e.get("gametic", -1))] = max(step_i - 1, 0)
             if e.get("event") == "proj_end":
                 # RewardConfig.proj_hit / proj_miss: once the projectile is gone,
@@ -1427,6 +1433,7 @@ class DiabloDoomEnv(gym.Env):
         # info["aim_stats"] = list(self._aim_stats)   (until 2026-11-24)
         info["gun"] = d.get("weapon")      # the ready weapon (weapontype_t): a rollout's one gun, GIVEGUN's
         info["proj_stats"] = list(self._proj_stats)
+        info["band_stats"] = list(self._band_stats)
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)
         info["type"] = self._type

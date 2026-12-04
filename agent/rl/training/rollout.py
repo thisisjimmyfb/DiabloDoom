@@ -123,6 +123,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
         # r["aim_stats"] = ...   [steps on target, fire; off, fire] (until 2026-11-24)
         r["gun"] = r["end_info"].get("gun")      # weapontype_t at the end: the rollout's gun (2026-11-24)
         r["proj_stats"] = list(r["end_info"].get("proj_stats", [0, 0, 0]))      # [fired, hitting any, monsters hit]
+        r["band_stats"] = list(r["end_info"].get("band_stats", [0, 0]))   # projectiles with a monster in sight: [fired, in band] (2026-12-04)
     return recs
 
 
@@ -156,7 +157,7 @@ def rollout_log_rows(recs: list[dict], options: list[dict], labels: list[str], *
             "mode": s1.get("mode"), "keys": s1.get("keys"), "items": r.get("items"),
             "waypoints": r.get("waypoints"), "door_wp": r.get("door_wp"), "shuts": r.get("shuts"), "scenes": r.get("scenes") or None,
             "combat": r.get("combat"), "type": r.get("type"), "fire": r.get("fire_stats"), "gun": GUN_NAMES.get(r.get("gun"), r.get("gun")),
-            "proj": r.get("proj_stats"),
+            "proj": r.get("proj_stats"), "band": r.get("band_stats"),
             "actions": dict(zip(ACTIONS, acts.tolist())),
             "wall_start": _clock(r["wall_start"]) if "wall_start" in r else None,
             "wall_end": _clock(r["wall_end"]) if "wall_end" in r else None,

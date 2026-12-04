@@ -8,7 +8,10 @@ their own best.
   updates per environment (2026-12-03: the drill map and, for aim, melee and
   proj, the gun; a hard map read as a collapse against an easy map's best
   before, and the auto groups chased the map rotation): aim and melee hits a rollout; proj each projectile gun's shots a
-  rollout (the worst gun counts, so one collapsing gun shows); waypoint the
+  rollout and, since 2026-12-04, its range: the share of its projectiles fired
+  with a monster in sight that left from within the gun's RANGE_BANDS (the
+  worst gun and key count, so one collapsing gun or a drift out of range
+  shows); waypoint the
   share of waypoints reached; id the share of correct scene actions (USE at
   doors and switches, no USE at opening doors, walls and decorations, no fire
   at decorations). A key's best decays by `decay` an update, so one lucky
@@ -39,7 +42,9 @@ from env.env import GUN_NAMES
 PROJ_GUNS = ("rocket", "plasma", "bfg")
 # The least a key's best counts as: aim and melee hits a rollout, proj shots a
 # rollout (per gun), waypoint reach share; id's share needs none.
-FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}
+# FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}   (until 2026-12-04)
+FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
+         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
@@ -70,6 +75,9 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
             if g in PROJ_GUNS:
                 c[f"{g}_n"] = c.get(f"{g}_n", 0) + 1
                 c[f"{g}_shots"] = c.get(f"{g}_shots", 0) + combat[1]
+                band = r.get("band_stats") or [0, 0]
+                c[f"{g}_seen"] = c.get(f"{g}_seen", 0) + band[0]
+                c[f"{g}_band"] = c.get(f"{g}_band", 0) + band[1]
         elif t == "waypoint":
             wp = r.get("waypoints") or [0, 0]
             c["set"] = c.get("set", 0) + wp[0]
@@ -88,7 +96,11 @@ def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
     if t in ("aim", "melee"):
         return {"hits": (c.get("hits", 0) / n, n)} if n else {}
     if t == "proj":
-        return {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}
+        # return {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}   (shots alone until 2026-12-04)
+        out = {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}
+        out.update({f"{g}_range": (c[f"{g}_band"] / c[f"{g}_seen"], c[f"{g}_n"])
+                    for g in PROJ_GUNS if c.get(f"{g}_n") and c.get(f"{g}_seen")})
+        return out
     if t == "waypoint":
         return {"reach": (c.get("reached", 0) / c["set"], n)} if c.get("set") else {}
     if t == "id":

@@ -11,9 +11,9 @@ from env.env import GUN_NAMES
 GUN = {v: k for k, v in GUN_NAMES.items()}
 
 
-def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1"):
+def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1", band=None):
     return [{"type": kind, "combat": [1, shots, hits, 0, 0], "gun": GUN[gun], "waypoints": list(wp),
-             "scenes": scenes or {}, "map": map} for _ in range(n)]
+             "scenes": scenes or {}, "map": map, **({"band_stats": list(band)} if band else {})} for _ in range(n)]
 
 
 def batch(aim=10, proj=10, melee=10):
@@ -29,7 +29,9 @@ def test_key_values():
                      + recs("id", n=1, scenes={"door": [4, 4, 0], "wall": [4, 1, 0], "decor": [2, 0, 1]}))
     one = {t: next(iter(envs.values())) for t, envs in c.items()}
     assert key_values("aim", one["aim"]) == {"hits": (6.0, 4)}
-    assert key_values("proj", one["proj"]) == {"rocket": (3.0, 2)}
+    assert key_values("proj", one["proj"]) == {"rocket": (3.0, 2)}   # no projectile with a monster in sight: no range key
+    band = drill_counts(recs("proj", n=2, gun="rocket", shots=3, band=(4, 3)))["proj"]
+    assert key_values("proj", next(iter(band.values()))) == {"rocket": (3.0, 2), "rocket_range": (0.75, 2)}
     assert key_values("waypoint", one["waypoint"]) == {"reach": (pytest.approx(0.4), 2)}
     (right, n), = key_values("id", one["id"]).values()
     # assert right == pytest.approx((1.0 + 0.75 + 1.0 + 0.5) / 4) and n == 1   (wall USE counted until 2026-12-04)
@@ -178,3 +180,21 @@ def test_reassign_moves_few_groups():
     assert sorted(out) == sorted(["aim"] * 2 + ["proj"] * 3 + ["melee"] * 3)
     assert sum(a != b for a, b in zip(slots, out)) == 1
     assert reassign(out, {"aim": 2, "proj": 3, "melee": 3}) == out
+
+
+def test_proj_range_health():
+    """proj health counts range too (2026-12-04): with shots a rollout
+    steady, firing from out of the gun's band drops proj's health and draws
+    the auto groups; back in band, it recovers."""
+    mix = AutoMix({"aim": 1, "proj": 1, "melee": 1}, 1, window=2, every=1, decay=1.0, min_rollouts=1)
+    rest = lambda: recs("aim") + recs("melee", gun="fist")
+    for _ in range(4):
+        mix.observe(rest() + recs("proj", gun="rocket", band=(10, 9)))
+    assert mix.health["proj"] == 1.0
+    for _ in range(2):
+        mix.observe(rest() + recs("proj", gun="rocket", band=(10, 3)))
+    assert mix.health["proj"] < 1.0 - mix.deadzone and mix.need("proj") > 0
+    assert mix.allocate()["proj"] == 2, "the auto group goes to proj"
+    for _ in range(2):
+        mix.observe(rest() + recs("proj", gun="rocket", band=(10, 9)))
+    assert mix.health["proj"] == 1.0

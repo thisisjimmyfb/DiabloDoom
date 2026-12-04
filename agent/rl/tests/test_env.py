@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from env import ACTIONS, DiabloDoomEnv, Engine, EngineConfig, EnvConfig, RewardConfig
+from env.env import GUN_NAMES, RANGE_BANDS
 
 RANDOM_STEPS = 10000      # random agent: decisions across resets
 DETERM_STEPS = 1500       # determinism: decisions per run
@@ -1937,6 +1938,28 @@ def test_proj():
     assert e._combat_stats[1] == 3
     assert info["proj_stats"] == [2, 3, 6], info["proj_stats"]   # fired, hitting any, monsters hit
     assert "proj" in RewardConfig().immediate and "aim" in RewardConfig().immediate
+
+
+def test_band_stats():
+    """band_stats (2026-12-04, the proj drill's range health): of the
+    projectiles fired with a monster in sight at the press, how many left from
+    within the gun's RANGE_BANDS; one fired with none in sight isn't counted.
+    Engine faked: each shot event's press is two states back."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
+                        damage=0, kill=0, view=0, aim=0, proj_hit=0, proj_miss=0, proj_self=0)
+    rocket = next(k for k, v in GUN_NAMES.items() if v == "rocket")
+    lo, hi = RANGE_BANDS[rocket]
+    shot = {"event": "shot", "hit": False, "proj": True, "gametic": 1}
+
+    def at(fd, events=()):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "weapon": rocket, "foe_dist": fd}, list(events)
+    near, inside = max(lo - 50, 0), (lo + hi) // 2
+    e = _fake_explore(only, [at(near), at(near), at(near, [shot]), at(inside), at(inside), at(inside, [shot]),
+                             at(-1), at(-1), at(-1, [shot])])
+    for _ in range(9):
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS L"))
+    assert info["band_stats"] == [2, 1], info["band_stats"]   # in sight: fired, in band
 
 
 def test_miss_scale():
