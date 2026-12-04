@@ -159,12 +159,27 @@ EV_DoPlat
 	break;
     }
 	
-    while ((secnum = P_FindSectorFromLineTag(line,secnum)) >= 0)
+    // DiabloDoom: a tag-0 lift line moves its own back sector, as a manual door
+    // does; vanilla took every untagged sector (Freedoom E3M4's lift 60, lines
+    // 216-220: 338 sectors) and I_Error'd past MAXPLATS.
+    for (;;)
     {
+	if (line->tag == 0)
+	{
+	    if (secnum >= 0 || !line->backsector)
+		break;
+	    secnum = line->backsector - sectors;
+	}
+	else if ((secnum = P_FindSectorFromLineTag(line,secnum)) < 0)
+	    break;
+
 	sec = &sectors[secnum];
 
 	if (sec->specialdata)
 	    continue;
+
+	if (!P_PlatSlotFree())	// DiabloDoom: the rest stay put rather than I_Error
+	    break;
 	
 	// Find lowest & highest floors around sector
 	rtn = 1;
@@ -281,6 +296,16 @@ void EV_StopPlat(line_t* line)
 	    (activeplats[j])->status = in_stasis;
 	    (activeplats[j])->thinker.function.acv = (actionf_v)NULL;
 	}
+}
+
+boolean P_PlatSlotFree(void)
+{
+    int		i;
+
+    for (i = 0;i < MAXPLATS;i++)
+	if (activeplats[i] == NULL)
+	    return true;
+    return false;
 }
 
 void P_AddActivePlat(plat_t* plat)

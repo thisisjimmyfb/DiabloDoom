@@ -313,6 +313,7 @@ EV_DoPlat
   plattype_e	type,
   int		amount );
 
+boolean P_PlatSlotFree(void);
 void    P_AddActivePlat(plat_t* plat);
 void    P_RemoveActivePlat(plat_t* plat);
 void    EV_StopPlat(line_t* line);

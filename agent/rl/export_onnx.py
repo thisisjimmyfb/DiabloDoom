@@ -63,7 +63,7 @@ def export_policy(policy: Policy, path: Path, iteration: int | None = None, run_
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     with torch.no_grad():
-        prog = torch.onnx.export(Actor(policy), (obs,), dynamo=True, input_names=["obs"], output_names=["logits"],
+        prog = torch.onnx.export(Actor(policy).eval(), (obs,), dynamo=True, input_names=["obs"], output_names=["logits"],
                                  dynamic_shapes=({0: torch.export.Dim("batch")},))
     model = prog.model_proto
     for k, v in onnx_meta(policy, iteration, run_id).items():
