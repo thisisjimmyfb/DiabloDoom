@@ -114,6 +114,7 @@ for arg in "$@"; do
     esac
 done
 WARP="${WARP:-1 1}"
+SKILL="${SKILL:-1}"                       # 2026-12-03: easy ("I'm Too Young to Die" is 1); the game's default 3 before
 GAME_WIDTH="${GAME_WIDTH:-960}"
 GAME_HEIGHT="${GAME_HEIGHT:-600}"
 # Vision command: takes screenshot, prompt, log; outputs driver commands.
@@ -278,7 +279,7 @@ launch_game() {
     fi
     SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-dummy} nohup stdbuf -oL -eL "$GAME" -iwad "$DOOM_WAD" \
         "${avatar_args[@]}" \
-        -width "$GAME_WIDTH" -height "$GAME_HEIGHT" -warp $WARP \
+        -width "$GAME_WIDTH" -height "$GAME_HEIGHT" -warp $WARP -skill "$SKILL" \
         --continuous-capture 9>&- > "$GAME_LOG" 2>&1 &
     disown
     sleep 15
@@ -466,13 +467,33 @@ capture_replay() {
 # stopped -- never other games (training's, a player's).
 DRIVE_PID=""
 
+# A new run starts a fresh game (2026-12-03; the last save resumed before): the
+# last run's saves move aside to $POLICY_SAVEDIR.prev (replacing the one there),
+# so drive.py finds none and starts at $WARP on $SKILL. A relaunch within the
+# same run ($1, its id: the same id as the folder's .run marker) keeps them, so
+# it resumes from what the VLM saved this run. No id: always fresh.
+fresh_policy_save() {
+    local run="${1:-}"
+    if [ -n "$run" ] && [ "$(cat "$POLICY_SAVEDIR/.run" 2>/dev/null)" = "$run" ]; then
+        return 0
+    fi
+    if [ -d "$POLICY_SAVEDIR" ]; then
+        rm -rf "$POLICY_SAVEDIR.prev"
+        mv "$POLICY_SAVEDIR" "$POLICY_SAVEDIR.prev"
+        echo "[$(date)] New run: the last run's saves moved to $POLICY_SAVEDIR.prev; starting a fresh game" >> "$LOG"
+    fi
+    mkdir -p "$POLICY_SAVEDIR"
+    [ -n "$run" ] && echo "$run" > "$POLICY_SAVEDIR/.run"
+    return 0
+}
+
 launch_driver() {
     if [ ! -x "$RL_PY" ]; then
         echo "[$(date)] No Python at $RL_PY (set up agent/rl: see its README)" >> "$LOG"
         echo "No Python at $RL_PY (set up agent/rl: see its README)" >&2
         exit 1
     fi
-    local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
+    local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --skill "$SKILL" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
                 --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY"
                 --consult-stuck "$CONSULT_STUCK")
     if [ -n "$POLICY_HUB" ]; then
@@ -805,6 +826,7 @@ subagent_drive_loop() {
             restore_stub_libs
             pull_and_rebuild
         fi
+        fresh_policy_save "${START_MS:-}"   # the VLM's run: its start time (-s)
         launch_driver detached
         launched=true
         stage_log "drive_loop mark driver-launched pid=$DRIVE_PID ms=$(( $(now_ms) - t0 ))"
@@ -893,6 +915,7 @@ if [ "$SUBAGENT" != true ] && [ "$DRIVER" = policy ]; then
     trap 'echo "[$(date)] Interrupted: stopping the policy driver" >> "$LOG"; stop_driver; exit 130' INT TERM
     echo "[$(date)] Policy driver run: ${FARM_SECONDS}s (0: until stopped), saves in $POLICY_SAVEDIR, log $GAME_LOG" >> "$LOG"
     echo "Policy driver running; log: $GAME_LOG (Ctrl-C stops it with a save)"
+    fresh_policy_save "loop-$$-$(date +%s)"
     launch_driver
     while [ "$FARM_SECONDS" -le 0 ] || [ "$(date +%s)" -lt "$END_TIME" ]; do
         sleep 5
