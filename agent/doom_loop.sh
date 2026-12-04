@@ -137,7 +137,7 @@ POLICY_CKPT="${POLICY_CKPT:-}"            # empty: drive.py's default, the newes
 # --hub-repo; the drive extra, no torch). Wins over POLICY_CKPT.
 POLICY_HUB="${POLICY_HUB:-}"
 POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"
-POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5 --save-every 30"
+POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5"
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
 CAPTURE="${CAPTURE:-0}"                   # 1: continuous 15 s replay segments into $SHOTDIR
 DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"

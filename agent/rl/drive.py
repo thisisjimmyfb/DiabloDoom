@@ -16,7 +16,8 @@
 - drive: one live game driven by the policy, decision by decision: a gun at
   the start (optional), death handling, an inbox
   of outside commands (SAVE, LOAD, REPLAY, SCREENSHOT, QUIT, ...) put in front
-  of the policy's next action, and periodic saves. Waypoints come only from
+  of the policy's next action. It never saves on its own (2026-12-03: periodic
+  saves and a save at the stop before): saving is the VLM's decision, an inbox SAVE. Waypoints come only from
   outside -- the VLM's, through the inbox -- or a caller's before_action hook:
   automatic ones (the engine's routes, from its whole map) are training's
   alone, training/autowaypoint.py (2026-12-03; drive's own before).
@@ -32,9 +33,9 @@ As a script it is the farm's driver: it launches the game under -rlenv (or
 SIGTERM, the level's exit, or --max-decisions. Saves are kept in --savedir
 across runs: copied into the game at launch (SAVE_SLOT loaded when there is
 one, else slot 0, the plain game's autosave) and copied back after every SAVE.
-Under -rlenv the game's SAVE 0 (the autosave pair) writes nothing, so the
-driver saves to SAVE_SLOT, a plain Doom savegame (the Diablo inventory
-included), and an inbox SAVE or SAVE 0 goes there too.
+Under -rlenv the game's SAVE 0 (the autosave pair) writes nothing, so an
+inbox SAVE or SAVE 0 goes to SAVE_SLOT, a plain Doom savegame (the Diablo
+inventory included).
 
 Usage (from agent/rl):
     .venv/bin/python drive.py --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --checkpoint runs/stage1/doom-runner.pt \\
@@ -451,7 +452,7 @@ class DriveConfig:
     before_action: Callable[[dict, "DriveResult"], str | None] | None = None
     seed: int = 0                     # a .onnx policy's key sampling
     inbox: str | None = None
-    save_every: float = 0.0           # game seconds between saves to SAVE_SLOT (0: none), with no monster on screen
+    # save_every: float = 0.0   (periodic saves to SAVE_SLOT, until 2026-12-03: saving is the VLM's decision)
     save_hook: Callable[[], None] | None = None   # after every SAVE's decision (the farm copies the saves out)
     consult_dir: str | None = None    # the VLM's requests (Consult); None: never asks
     consult_every: float = 0.0        # game seconds between timer requests (0: never)
@@ -501,7 +502,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
-    save_tic = 0
     consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
@@ -572,7 +572,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             dropped = 0
             if cfg.delay:
                 time.sleep(cfg.delay)
-            line, saving = ACTIONS[a], False
+            line = ACTIONS[a]
             if give_gun:
                 # A random gun, as every training rollout starts with (GIVEGUN;
                 # a new one each respawn).
@@ -582,19 +582,13 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             pre = cfg.before_action(d, res) if cfg.before_action else None
             if pre:
                 line = f"{pre};{line}"
-            if cfg.save_every > 0 and res.tics - save_tic >= cfg.save_every * 35 and not d.get("monstervis"):
-                line = f"SAVE {SAVE_SLOT};{line}"
-                save_tic, saving = res.tics, True
+            # (a periodic SAVE {SAVE_SLOT} here until 2026-12-03: the VLM's decision now, through the inbox)
             engine.send(line)
             res.counts[a] += 1
             prev = d
             d, events = _latest(engine, *engine.wait_decision())
             obs = obs_maker.push()
             res.n += 1
-            if saving:
-                res.saves += 1
-                if cfg.save_hook:
-                    cfg.save_hook()
             step_tics = max(int(d.get("tics") or 0), 0)
             res.tics += step_tics
             if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
@@ -686,7 +680,7 @@ def parse_args(argv=None):
                    help="where the saves live across runs: copied into the game at launch (SAVE_SLOT, else slot 0, "
                         "loaded when there is one), copied back after every SAVE")
     p.add_argument("--inbox", default=None, help="a file of outside commands, one a line (the farm's /tmp/doom_cmd.txt)")
-    p.add_argument("--save-every", type=float, default=60.0, help="game seconds between saves (0: none)")
+    # --save-every (game seconds between the driver's own saves, 60) until 2026-12-03: it never saves on its own
     p.add_argument("--consult-dir", default=None,
                    help="the VLM's requests (request-<n>.json, shot-<n>.png, map-<n>.png); the driver freezes on one "
                         "until RESUME arrives in the inbox")
@@ -749,19 +743,14 @@ def main(argv=None) -> int:
         d, _ = engine.command(f"LOAD {slot}")
     dcfg = DriveConfig(temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep,
                        on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed,
-                       seed=seed, inbox=args.inbox, save_every=args.save_every, save_hook=save_hook,
+                       seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
                        verbose=args.verbose)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "
         f"saves {res.saves}, waypoints {res.wp_stats[1]}/{res.wp_stats[0]}")
-    if res.why in ("QUIT", "stopped", "interrupted") and savedir is not None and engine.proc is not None:
-        try:                          # QUIT never saves: save first, as the farm's stop_all_games does
-            engine.command(f"SAVE {SAVE_SLOT}")
-            save_hook()
-        except EngineError as e:
-            log(f"[drive] final save failed: {e}")
+    # (a SAVE {SAVE_SLOT} before closing on QUIT / stop / interrupt until 2026-12-03: the driver never saves on its own)
     engine.close()
     return {"game error": GAME_ERROR, "reached the exit": EXIT_REACHED, "the game was quit": GAME_QUIT}.get(res.why, 0)
 

@@ -119,7 +119,7 @@ def test_consult_freeze(tmp_path, checkpoint):
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
     p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
                           "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
-                          "--consult-every", "3", "--save-every", "0", "--seed", "1"],
+                          "--consult-every", "3", "--seed", "1"],
                          cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         for _ in range(120):
@@ -154,7 +154,7 @@ def test_farm_driver(tmp_path, checkpoint):
     QUIT stops it with a last save, and a second run loads it."""
     save, inbox = tmp_path / "save", tmp_path / "cmd.txt"
     args = [sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint), "--device", "cpu",
-            "--savedir", str(save), "--inbox", str(inbox), "--save-every", "0", "--seed", "1"]
+            "--savedir", str(save), "--inbox", str(inbox), "--seed", "1"]
     p = subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         time.sleep(20)
@@ -172,6 +172,7 @@ def test_farm_driver(tmp_path, checkpoint):
             p.kill()
     assert p.returncode == 0, out[-3000:]
     assert f"inbox: SAVE {SAVE_SLOT}" in out and ": QUIT;" in out, out[-3000:]
-    out2 = subprocess.run(args[:-4] + ["--max-decisions", "20", "--save-every", "0"], cwd=HERE,
+    out2 = subprocess.run(args[:-2] + ["--max-decisions", "20"], cwd=HERE,
                           capture_output=True, text=True, timeout=300).stdout
     assert f"loading slot {SAVE_SLOT}" in out2 and "stopped after 20 decisions" in out2, out2[-3000:]
+    assert "saves 0," in out2 and "SAVE" not in out2.split("stopped after")[1], "the driver never saves on its own"
