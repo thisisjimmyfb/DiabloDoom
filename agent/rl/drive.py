@@ -22,7 +22,8 @@
   automatic ones (the engine's routes, from its whole map) are training's
   alone, training/autowaypoint.py (2026-12-03; drive's own before).
 - Consult (2026-12-02): asking the VLM. When a trigger fires (never by
-  default; --consult-stuck the struggle meter, --consult-every a timer), the screen and the automap (MAPSHOT) are
+  default; --consult-stuck the struggle meter, --consult-every a timer, --consult-loot
+  a pickup of that tier or better, 2026-12-03), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
   before it. doom_loop.sh --subagent drive_loop hands requests to the VLM and
@@ -359,16 +360,20 @@ class Struggle:
 
 class Consult:
     """The VLM's requests in a folder: request-<n>.json (why, the screenshot
-    shot-<n>.png, the automap map-<n>.png and its view, the state, the
-    struggle meter), answered when request-<n>.answered appears. One pending
+    shot-<n>.png, the automap map-<n>.png and its view, the newest replay
+    segments when the game captures them, the state, the struggle meter), answered when request-<n>.answered appears. One pending
     at a time; while it is, the driver is frozen. Requests left by an earlier
     driver are marked answered (stale) at start."""
 
-    def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0):
+    REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
+
+    def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None):
         self.dir = Path(folder)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.every = every            # game seconds between timer requests (0: never)
         self.stuck = stuck            # struggle meter seconds that ask (0: never)
+        self.loot = loot              # the lowest pickup tier that asks (2 rare .. 4 unique; None: never)
+        self.picked: list[int] = []   # such pickups' tiers not yet in a request
         self.struggle = Struggle()
         ids = [int(p.stem.split("-")[1]) for p in self.dir.glob("request-*.json")]
         for n in ids:
@@ -381,10 +386,16 @@ class Consult:
 
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
-        the timer (every > 0)."""
+        the timer (every > 0), a pickup of tier loot or better (one while a
+        request is pending asks once it is answered)."""
         self.struggle.update(d, events, res.tics)
+        if self.loot is not None:
+            self.picked += [ev["tier"] for ev in events if ev.get("event") == "pickup" and not ev.get("practice")
+                            and ev.get("tier") is not None and ev["tier"] >= self.loot]
         if self.pending is not None:
             return None
+        if self.picked:
+            return "loot"
         if self.stuck > 0 and self.struggle.seconds(res.tics) >= self.stuck:
             return "stuck"
         if self.every > 0 and res.tics - self.last_tic >= self.every * 35:
@@ -416,6 +427,11 @@ class Consult:
                       "game_seconds": round(res.tics / 35, 1)},
             "struggle": self.struggle.report(res.tics),
         }
+        if why == "loot":
+            req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
+        if engine.cfg.capture_dir:            # the newest 15 s replay segments, oldest first (2026-12-03)
+            segs = sorted(Path(engine.cfg.capture_dir).glob("diablodoom_*.mp4"))[-self.REPLAYS:]
+            req["replays"] = [str(p) for p in segs]
         tmp = self.dir / f"request-{n}.json.tmp"
         tmp.write_text(json.dumps(req, indent=1))
         os.replace(tmp, self.dir / f"request-{n}.json")
@@ -457,6 +473,7 @@ class DriveConfig:
     consult_dir: str | None = None    # the VLM's requests (Consult); None: never asks
     consult_every: float = 0.0        # game seconds between timer requests (0: never)
     consult_stuck: float = 0.0        # struggle meter seconds that ask (0: never)
+    consult_loot: int | None = None   # a pickup of this tier or better asks (2 rare; None: never)
     verbose: bool = False             # a line a decision
 
 
@@ -502,7 +519,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
-    consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck) if cfg.consult_dir else None
+    consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     try:
@@ -689,6 +706,9 @@ def parse_args(argv=None):
     p.add_argument("--consult-stuck", type=float, default=0.0,
                    help="ask when the struggle meter reaches this many game seconds with no new room and no "
                         "waypoint progress (default 0: never)")
+    p.add_argument("--consult-loot", type=int, default=None, choices=range(1, 5), metavar="TIER",
+                   help="ask when an item of this tier or better is picked up: 1 magic, 2 rare, 3 set, 4 unique "
+                        "(default: never)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
@@ -745,7 +765,7 @@ def main(argv=None) -> int:
                        on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed,
                        seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
-                       verbose=args.verbose)
+                       consult_loot=args.consult_loot, verbose=args.verbose)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "

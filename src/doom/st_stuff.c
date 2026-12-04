@@ -38,7 +38,6 @@
 #include "g_game.h"
 
 #include "st_stuff.h"
-#include "d_colors.h"
 #include "t_turn.h"
 #include "t_combat.h"
 #include "st_lib.h"
@@ -948,18 +947,10 @@ void ST_Ticker (void)
     st_randomnumber = M_Random();
     ST_updateWidgets();
     st_oldhealth = plyr->health;
-    if (st_loottics > 0 && --st_loottics == 0)
-        st_firsttime = true;      // repaint the bar over the avatar's border
 
 }
 
 static int st_palette = 0;
-
-// A magic or better pickup's HUD cue (2026-11-18): tics left of the
-// border around the avatar in its tier's colour (ST_DrawLootBorder), and
-// the tier. Set by P_TouchSpecialThing.
-int st_loottics = 0;
-int st_loottier = 0;
 
 void ST_doPaletteStuff(void)
 {
@@ -1024,46 +1015,6 @@ void ST_doPaletteStuff(void)
 	I_SetPalette (pal);
     }
 
-}
-
-// A magic or better item picked up: a thin border in its tier's item
-// colour (blue magic, yellow rare, green set, gold unique) around the
-// status-bar face (the avatar), 2 px just outside its 35x31 box (the
-// bottom one on the box's last rows: the screen ends there). A unique's
-// is the policy's CONSULT cue (2026-11-18; a screen tint, then a border
-// around the view, before). It fades out over its last half second.
-#define LOOT_FADE_TICS (TICRATE / 2)  // TICRATE before 2026-11-18
-
-static void ST_LootPixel(int x, int y, int c, int frac)
-{
-    pixel_t *dest = I_VideoBuffer + SCREENWIDTH * y + x;
-    int under;
-
-    if (frac < 256)
-    {
-        // What the border covers: the bar's background, or the view
-        // (redrawn every frame) above the bar.
-        under = y >= ST_Y ? st_backing_screen[(y - ST_Y) * ST_WIDTH + x - ST_X]
-                          : *dest;
-        c = D_BlendColor(c, under, frac);
-    }
-    *dest = c;
-}
-
-void ST_DrawLootBorder(void)
-{
-    int c = D_TierColor(st_loottier);
-    int x = ST_FX - 2, y = ST_FY - 2, w = 35 + 4, h = SCREENHEIGHT - y;
-    int frac = st_loottics >= LOOT_FADE_TICS ? 256
-             : st_loottics * 256 / LOOT_FADE_TICS;
-    int i, j;
-
-    if (st_loottics <= 0 || gamestate != GS_LEVEL || !st_statusbaron)
-        return;
-    for (j = 0; j < h; j++)
-        for (i = 0; i < w; i++)
-            if (i < 2 || i >= w - 2 || j < 2 || j >= h - 2)
-                ST_LootPixel(x + i, y + j, c, frac);
 }
 
 // ---------------------------------------------------------------------------
@@ -1754,7 +1705,6 @@ void ST_initData(void)
 
     st_faceindex = 0;
     st_palette = -1;
-    st_loottics = 0;
 
     st_oldhealth = -1;
 

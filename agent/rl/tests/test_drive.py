@@ -86,6 +86,23 @@ def test_consult_folder(tmp_path):
     assert c.due({"sectors": 1}, [], DriveResult(tics=69)) is None and c.due({"sectors": 1}, [], DriveResult(tics=70)) == "stuck"
 
 
+def test_consult_loot(tmp_path):
+    """--consult-loot: a pickup of that tier or better asks; a lower tier, a
+    practice item or another pickup kind doesn't; one picked up while a
+    request is pending asks once it is answered."""
+    pick = lambda tier, **kw: {"event": "pickup", "kind": "loot", "tier": tier, **kw}
+    res = DriveResult(tics=100)
+    c = Consult(tmp_path, loot=2)
+    assert c.due({}, [pick(1), pick(3, practice=True), {"event": "pickup", "kind": "health"}], res) is None
+    assert c.due({}, [pick(2)], res) == "loot"
+    c = Consult(tmp_path, loot=2)
+    c.pending = 1
+    assert c.due({}, [pick(4)], res) is None, "one pending at a time"
+    c.answer()
+    assert c.due({}, [], res) == "loot" and c.picked == [4], "asks once answered"
+    assert Consult(tmp_path).due({}, [pick(4)], res) is None, "never by default"
+
+
 def test_struggle():
     """The struggle meter: seconds since the last record. A new room, a
     nearer approach to the waypoint and reaching it are records; walking in
@@ -114,12 +131,12 @@ def test_struggle():
 @pytest.mark.game
 def test_consult_freeze(tmp_path, checkpoint):
     """drive.py with --consult-dir: a timer request (the screenshot, the
-    automap and its view, the state) freezes the driver until RESUME arrives
+    automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
     in the inbox, the VLM's commands before it; then the next request."""
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
     p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
                           "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
-                          "--consult-every", "3", "--seed", "1"],
+                          "--consult-every", "3", "--seed", "1", "--capture-dir", str(tmp_path / "shots")],
                          cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         for _ in range(120):
@@ -130,6 +147,7 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
         assert Path(req["screenshot"]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
         assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
+        assert all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
         time.sleep(3)
         assert not (consult / "request-2.json").exists(), "frozen: no game time passes"
         inbox.write_text("SCREENSHOT\nRESUME\n")

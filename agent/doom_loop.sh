@@ -140,11 +140,13 @@ POLICY_HUB="${POLICY_HUB:-}"
 POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"
 POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5"
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
-CAPTURE="${CAPTURE:-0}"                   # 1: continuous 15 s replay segments into $SHOTDIR
+# CAPTURE="${CAPTURE:-0}"   (off until 2026-12-03)
+CAPTURE="${CAPTURE:-1}"                   # 1: continuous 15 s replay segments into $SHOTDIR, listed in each consult request
 DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
 # The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
 # CONSULT_STUCK struggle meter seconds (no new room, no waypoint progress) that ask,
-# CONSULT_EVERY game seconds between timer requests; 0 never.
+# CONSULT_EVERY game seconds between timer requests; 0 never. CONSULT_LOOT the lowest
+# picked-up item tier that asks (1 magic, 2 rare, 3 set, 4 unique; empty never).
 if [ "$ON_MUSE_VM" = true ]; then
     CONSULT_DIR="${CONSULT_DIR:-/tmp/doom_consult}"
 else
@@ -153,6 +155,7 @@ fi
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
 CONSULT_STUCK="${CONSULT_STUCK:-20}"      # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
+CONSULT_LOOT="${CONSULT_LOOT-2}"          # 2026-12-03: a rare or better pickup asks
 DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 
@@ -496,6 +499,7 @@ launch_driver() {
     local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --skill "$SKILL" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
                 --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY"
                 --consult-stuck "$CONSULT_STUCK")
+    [ -n "$CONSULT_LOOT" ] && args+=(--consult-loot "$CONSULT_LOOT")
     if [ -n "$POLICY_HUB" ]; then
         args+=(--hub-repo "$POLICY_HUB")
     elif [ -n "$POLICY_CKPT" ]; then

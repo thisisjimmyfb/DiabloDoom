@@ -365,12 +365,10 @@ and autosaves. Give each instance its own working directory and `-savedir`.
   CONSULT key was removed) removes every practice monster, in sight or not,
   and never a map monster; every CONSULT shows `CMD CONSULT` as the status
   message, so a watcher sees the hand-off.
-- **Loot border:** a magic or better pickup draws a thin border around the
-  status-bar face (the avatar) in its tier's item colour for 3.5 s, fading
-  over the last half second -- blue magic, yellow rare, green set, gold
-  unique -- in normal play too (`ST_DrawLootBorder`, `st_loottics`; colours
-  from `src/diablo/d_colors.c`). A unique's was the env's CONSULT trigger
-  until 2026-11-30, since the border survives the policy's small grayscale frame.
+- **Loot border:** removed 2026-12-03 (the user). A magic or better pickup
+  drew a border in its tier's colour around the status-bar face for 3.5 s.
+  A rare or better pickup now asks the VLM instead (`drive.py --consult-loot`,
+  the farm's `CONSULT_LOOT`, default 2).
 
 ### Policy drive mode (`-rldrive`)
 

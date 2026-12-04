@@ -6,7 +6,7 @@ You play DiabloDoom by looking at screenshots and deciding actions. Latency is n
 
 ## How the Agent Sees the Game
 
-Each decision starts with TWO fresh inputs, handed to you every iteration: the **screenshot** and the **game log**. The log (`/tmp/doom_hourly.log`) is line-buffered and LIVE during play — it no longer waits for a flush at shutdown. Read its tail every iteration, alongside the screenshot: the screenshot shows where you are, the log tells you what just happened — position stamps (world coordinates; every consult request's `state` carries your exact position too), the [LOOT] line, kills, deaths, and why a command stopped. Never decide from the screenshot alone when the log has fresher facts.
+Each decision starts from a consult request (see Steering the Policy with Waypoints), and every request hands you fresh files: the **screenshot**, the **mapshot** (the automap), and the newest **replay segments**. Look at all three, plus the **game log**, before you decide. The log (`/tmp/doom_hourly.log`) is line-buffered and LIVE during play — it no longer waits for a flush at shutdown. Read its tail every iteration, alongside the screenshot: the screenshot shows where you are, the log tells you what just happened — position stamps (world coordinates; every consult request's `state` carries your exact position too), the [LOOT] line, kills, deaths, and why a command stopped. Never decide from the screenshot alone when the log has fresher facts.
 
 Assess from the screenshot:
 - **HUD**: health %, ammo
@@ -67,13 +67,21 @@ Positions are absolute map coordinates in units, stamped as `(x,y,z)` in the log
 
 ## Steering the Policy with Waypoints (consult mode)
 
-When the trained policy drives (`DRIVER=policy`), it moves the player decision by decision, following the waypoint drawn on its automap, and you steer it with waypoints. It asks you when it struggles: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), the game freezes and `agent/doom_loop.sh --monitor_consult` returns a request:
+When the trained policy drives (`DRIVER=policy`), it moves the player decision by decision, following the waypoint drawn on its automap, and you steer it with waypoints. It asks you when it struggles: after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`). It also asks when it picks up a rare or better item (`CONSULT_LOOT`). Either way, the game freezes and `agent/doom_loop.sh --monitor_consult` returns a request:
 
+- `why`: `stuck` or `loot`.
 - `screenshot`: the screen at the moment it asked.
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small triangle at the centre, the current waypoint a dark green square.
+- `replays`: the newest 15-second replay segments (MP4), oldest first: what the policy did in the half minute before it asked. Empty in the first 15 seconds of a run.
+
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula (scale the mapshot to 320x200 first).
 - `state`: exact `x`, `y`, `angle` (0 east, 90 north, counterclockwise), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `sectors_gained`, `deaths`, `game_seconds`.
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
+- `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 2 rare, 3 set, 4 unique.
+
+**Where the files are.** The request's `screenshot`, `mapshot` and `replays` fields are full paths: read the files at those paths. On the Muse VM the screenshot and mapshot are `/tmp/doom_consult/shot-<id>.png` and `/tmp/doom_consult/map-<id>.png`, beside the request itself, `/tmp/doom_consult/request-<id>.json`. The replay segments are `/tmp/doomshots/diablodoom_<date>_<time>.mp4`. Open the screenshot and the mapshot every time, and review the replays' frames. The screenshot shows what is in front of the player, the mapshot shows the layout around it, and the replays show how it got there.
+
+**A `loot` request** is your chance to manage gear: open the inventory (`INVENTORY`), INSPECT the new item against what you wear, EQUIP it if it's better, SALVAGE what you won't use, then `INVENTORY` again to close it. Leave the waypoint as it is unless it needs changing; the policy goes back to it after RESUME.
 
 Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file's commands run in order, then RESUME unfreezes the game on its own. The game stays frozen while you think, so take your time.
 

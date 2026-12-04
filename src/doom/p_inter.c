@@ -823,7 +823,6 @@ P_TouchSpecialThing
         int loot_type = special->type; // save before P_RemoveMobj
         int item_id = special->diablo_loot_id;
         int tier, idx;
-        boolean taken = false;
         // If for some reason there's no stored item, fall back to a
         // random item of the drop's tier.
         if (item_id == D_NOITEM)
@@ -835,7 +834,6 @@ P_TouchSpecialThing
         if (D_BackpackAdd(player, tier, idx))
         {
             boolean practice = (special->flags & MF_RLPRACTICE) != 0;
-            taken = true;
             P_RemoveMobj(special);
             printf("[LOOT] picked up tier=%d idx=%d\n", tier, idx);
             if (player == &players[consoleplayer])
@@ -849,16 +847,6 @@ P_TouchSpecialThing
         else
             D_BackpackFullMsg(player);
         player->bonuscount += BONUSADD;
-        // Magic or better: a border around the avatar in the tier's
-        // colour for 3.5 s (2026-11-18). A unique's is the policy's
-        // CONSULT cue (a held 3.5 s screen flash from 2026-11-17; the
-        // message alone is a few pixels of text in its small grayscale
-        // frame), through the env's 3 s CONSULT window.
-        if (taken && tier >= TIER_MAGIC && player == &players[consoleplayer])
-        {
-            st_loottics = 7 * TICRATE / 2;
-            st_loottier = tier;
-        }
         if (player == &players[consoleplayer])
             S_StartSound(NULL,
                          loot_type >= MT_LOOT_SET ? sfx_getpow
