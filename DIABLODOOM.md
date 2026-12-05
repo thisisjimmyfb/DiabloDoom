@@ -194,8 +194,7 @@ With `-turnbased`, the game is not always turn-based. **Explore** freely with WA
 (W/S/A/D move, F attack, Space use), then press **T** to execute them
 in order, then enemies act. Clear all visible enemies to return to
 exploring. Barrels never start combat but can still be targeted with
-Tab. **G** auto-paths to the nearest loot during combat (walk to loot
-while exploring).
+Tab. Walk over loot to pick it up.
 
 ## Enemy health bars
 
@@ -303,7 +302,6 @@ These work in turn-based combat (when `T_Active()`). They queue actions (1 point
 
 | Command | Action |
 |---------|--------|
-| `COLLECT` | Auto-loot nearest Diablo loot (pathfind + pick up). |
 | `SCREENSHOT` | Capture a timestamped screenshot (`diablodoom_<ts>_NN.png` under `doomshots/`) from the game framebuffer. |
 | `INVENTORY` | Toggle character/inventory screen (C key equivalent). |
 | `RESPAWN` | Confirm respawn after death (manual corpse-run). Player stays dead at 0% until this is sent. |
@@ -357,7 +355,6 @@ QUIT
 - Explore movement: `WALK` teleports + manual `P_TouchSpecialThing` check (see `cmd_dispatch` WALK handler).
 - Combat movement: `T_DoMove(dir)` in `src/diablo/t_action.c` — queues `TA_MOVE_*` actions.
 - Combat attacks: `T_DoAttack()` in `src/diablo/t_action.c`.
-- Loot: `T_DoCollect()` in `src/diablo/t_action.c`.
 - Respawn: `P_DoCorpseRespawn()` in `src/doom/p_inter.c`.
 - Death exits combat (2026-11-07): when the player dies, the turn controller calls `T_EnterExplore()` — both at the end of the progress phase and at the end of the enemy phase — so a death mid-pulse does not leave the game wedged in PLANNING at hp 0 with no respawn path (the 10:00 run sat 7+ minutes that way). The player stays dead at 0% in EXPLORE until RESPAWN is sent.
 
@@ -478,8 +475,7 @@ default bindings). The normal Doom ticker runs; enemies are frozen solid
 (`P_MobjThinker` skips non-player `MF_COUNTKILL` mobjs). Barrels, loot,
 doors, and the world tick normally. Walking over loot picks it up via the
 standard touch path. The HUD shows a minimal `EXPLORE` header; no points, no
-queue, no action list. G (auto-loot pathing) is disabled in explore mode —
-walk to the loot instead. F/Tab targeting is disabled: there is nothing
+queue, no action list. F/Tab targeting is disabled: there is nothing
 to fight.
 
 **Automap: explore-only, inverted (2026-10-31).** The player can
@@ -661,7 +657,7 @@ through a bounded simulation pulse.
   at the keyboard's ~16.7 u/tic terminal, and brakes by thrust
   reversal past a waypoint, exactly like manual play. (It previously
   assigned a flat 16 u/tic velocity, which read as unnaturally fast
-  on the short hops G-to-loot makes.)
+  on short hops.)
 - Input locks while the queue drains.
 - Dying clears the queue immediately and ends the progress phase.
 
@@ -684,68 +680,9 @@ state.
 **Inventory rule:** opening the character screen costs no points. Equipping or
 consuming an item does. Grid organization stays free.
 
-**Auto-loot rule:** the HUD shows "Loot nearby, press G to loot"
-when loot is in reach — or "Loot nearby, but backpack full" when
-`D_BackpackFull` says the pack can take no item of any size, since
-inviting a COLLECT that can only refuse the loot would be a lie. **COLLECT -- the contract.** COLLECT is an autonomous walk to loot,
-never an instant move or a teleport. Explore mode only.
-
-1. **Reachability first.** `T_DoCollect` (setup) gathers up to 32
-   candidates -- Diablo loot drops and player corpses -- nearest
-   first, and runs the grid pathfinder (`T_FindPathTo`) on each in
-   that order (an unreachable candidate is skipped: "[COLLECT] loot
-   N unreachable, trying next"). Candidates are limited by a
-   **distance threshold of 512 units** (16 grid cells, cartesian;
-   `T_LOOT_MAX_DIST`): loot beyond it is not a COLLECT target, and
-   the "Loot nearby, press G to loot" prompt applies the same
-   threshold (shared scan rule), so the two never disagree about
-   range. If no Diablo candidate is
-   reachable, it tries the nearest vanilla pickup within 512 units
-   the same way -- except an ammo cache when no magazine has room
-   for it: `P_GiveAmmo` would refuse it on arrival (magazines
-   refill on reload, so full is the steady state), so a
-   useless cache is not a target and COLLECT returns false. If the
-   magazines fill during the walk itself, the walk ends on arrival
-   with "MAGAZINES FULL." instead of the stuck watchdog. **Every
-   candidate with a path is queued**, nearest first; COLLECT hands
-   them to the GOTO walker one at a time (point 2). **If none has
-   a path, `T_DoCollect` returns false** and
-   nothing else happens: no walk starts, the HUD shows "NO
-   REACHABLE LOOT.", and the caller ignores the request. (The loot
-   prompt shares this scan -- it lights only for loot COLLECT could
-   actually path to.)
-2. **COLLECT delegates the walk to GOTO** (2026-10-22). COLLECT
-   owns target selection only; all movement belongs to the GOTO
-   walker. Setup hands the first candidate's position to
-   `T_GotoStart` as a destination: GOTO pathfinds once, stores the
-   waypoints (the last one is the exact destination, not its cell
-   centre, so the walk ends standing on the item), and glides
-   through them on momentum. `T_CollectTick` runs once per game
-   tick (from `T_ExploreTick`, after the world tick) as a mission
-   monitor, reading how each leg ended via `T_GotoResult`
-   (arrived / blocked / no path / cancelled). A blocked leg is
-   re-planned once from where the player stands; a leg that fails
-   again -- or finds no path -- advances COLLECT to the next
-   queued candidate.
-3. **The walk owns the player.** While a walk is active, movement
-   input is blocked on both channels: the local player's movement
-   keys do nothing (`P_MovePlayer` returns early while a walk is
-   active), so held keys can't fight the walk or keep resetting its
-   stuck watchdog, and queued driver commands wait -- only
-   diagnostic commands (SCREENSHOT, CAPTURE, VERSION, ...) pass
-   through. COLLECT cancels GOTO and WALK when it starts; only one
-   autonomous walk runs at a time.
-4. **The walk ends.** On pickup (the target leaves the world:
-   "LOOT COLLECTED."); on arrival with the target still in the
-   world (the pickup sweep refused it -- backpack full, armor not
-   an upgrade, or a filled ammo cache: "MAGAZINES FULL."); when
-   every queued candidate's leg has failed ("CAN'T REACH LOOT." --
-   a leg physics refuses aborts after ~1 second without progress:
-   the BFS said walkable, physics disagrees); on a 20-second hard
-   cap ("COLLECT TIMED OUT."); and **immediately when combat is
-   encountered** -- combat entry cancels the walk, as do leaving
-   explore mode or dying. Cancelling zeroes the player's velocity:
-   no coasting.
+**No auto-loot** (2026-12-05): the "Loot nearby, press G to loot"
+prompt, the G key and the `COLLECT` driver command are gone; loot is
+picked up by walking over it (the pickup rule below).
 
 **Pathfinding rule** (2026-10-21): the BFS tests what movement
 tests. A step between cells requires the segment between the two
@@ -766,7 +703,7 @@ World-to-grid conversion is floor division: C's truncating `/`
 registered negative coordinates one cell too high, so every grid
 consumer reasoned about the wrong cell in negative territory.
 
-**Stall recovery** (2026-10-21): if a GOTO or COLLECT walk makes
+**Stall recovery** (2026-10-21): if a GOTO walk makes
 no progress for ~0.4s, it briefly steers to the centre of the
 player's current cell before resuming. A player standing off-centre
 across a face line straddles it with his box, so every destination
@@ -788,7 +725,7 @@ tic in the combat progress phase (`T_PulseOneTic`, same placement —
 after that tic's movement resolves): the progress phase never runs
 `P_Ticker`, so loot the player walked over, or that dropped at his
 feet, during a pulse was left on the ground. Input stays locked
-during pulses, G included — the sweep is position only, never an
+during pulses — the sweep is position only, never an
 input path (2026-10-22). When several items are in reach on the same tic
 they are picked up in **ascending cartesian distance** order —
 nearest first — so backpack space goes to the closest loot, not
@@ -797,22 +734,7 @@ old test fired at the *candidate* position inside movement/probe
 checks, so it collected from spots physics never let the player
 reach, reached ~51 units on the diagonal against 36 head-on (a
 square test), and the COLLECT pathfinder's probes picked items up
-instantly, before the walk moved. **The loot alert uses the same reachability rule** (changed
-2026-10-19): the "Loot nearby, press G to loot" prompt fires only
-when the nearest loot in distance order has a BFS path — loot
-elsewhere on the map no
-longer lights the prompt. The prompt also shares COLLECT's
-512-unit distance threshold (`T_LOOT_MAX_DIST`), so distant loot
-stays dark. Player corpses are candidates under the
-same rule: a corpse lights the prompt only when COLLECT could path
-to it (an earlier existence-only corpse clause bypassed the path
-test; removed 2026-10-21 at the user's order). The prompt itself is delivered through
-the vanilla message system (set the player message; re-issued
-every 3 seconds while loot remains, since a message lives 4) —
-changed 2026-10-21 after the original hand-drawn prompt turned
-out to be invisible: it was drawn from the status bar at rows
-160-170, and the 3D view, rendered after the bar, painted over
-it every frame.
+instantly, before the walk moved.
 
 **Inventory presentation** (2026-10-22): gun items draw the loaded
 WAD's own pickup sprite (`D_ItemWadSpriteName`: SHOTA0, MGUNA0,
@@ -847,9 +769,7 @@ cell); otherwise nothing moves.
 (equipped, backpack, essence) on the corpse; respawn clears the
 player. While the player is dead the system message reads "Press
 any key to respawn" (set at death in P_KillMobj, re-issued by the
-status-bar prompt tick in place of the loot prompt -- the corpse
-below the camera holds the player's gear and would otherwise
-stomp it with "Loot nearby" within seconds). Touching the corpse (walk-over, or COLLECT) recovers it
+status-bar prompt tick). Touching the corpse (walk-over) recovers it
 **one item at a time, like Diablo** -- never a wholesale overwrite
 (the old code replaced the player's inventory with the corpse
 snapshot, deleting anything looted on the corpse run). Order:
@@ -880,8 +800,7 @@ the user stood on could never be picked up at all. A map-placed
 *weapon* is placement, not a drop: it stays a weapon and converts
 at pickup via `P_GiveWeapon`'s Diablo item grant. (The
 magazine-cache path in `P_GiveAmmo` remains only as a backstop
-for ammo mobjs in pre-conversion saves, and COLLECT still refuses
-to target a cache no magazine has room for.)
+for ammo mobjs in pre-conversion saves.)
 
 **Navigation awareness (2026-10-21):** the agent drives from
 screenshots and the log, so the engine reports where movement

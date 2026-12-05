@@ -1071,9 +1071,11 @@ static void T_EndPulse(void)
             // A continuous-fire lock stays armed across rounds; the
             // tick resumes firing in the next progress phase.
             static char msg[96];
+#if 0 // G to loot, removed 2026-12-05 (the user)
             if (T_LootAvailable())
                 M_snprintf(msg, sizeof(msg), "LOOT AVAILABLE! Press G.");
             else
+#endif
                 M_snprintf(msg, sizeof(msg), "Your move.");
             players[consoleplayer].message = msg;
         }

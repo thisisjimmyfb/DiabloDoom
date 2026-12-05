@@ -93,7 +93,7 @@ Discrete, 109 actions, one decision every game tic: each action is the keys held
 | 54 | `USE` | Doors and switches, including exits. |
 | 55–107 | `PRESS <keys>;USE` | (2026-11-29) Each PRESS action but `PRESS` itself with USE in the same tic, a driver batch. (Index 55 was `CONSULT`, overriding every other key, until 2026-11-30; these were 56–108.) Before, USE overrode the other keys, throwing away the step's movement and shot, and its share crept to about 20% of drill steps. |
 
-Everything else stays with the LLM/VLM or the harness: the engine's multi-tic movement (`WALK`, `TURNL`/`TURNR`, `GOTO`, `COLLECT`, ...), the turn-based combat commands, gear, read-outs and session control. No per-state action masks (they would leak engine state). In turn-based combat (only with `-turnbased`) every action is dropped and costs a step, until the combat cap ends the rollout.
+Everything else stays with the LLM/VLM or the harness: the engine's multi-tic movement (`WALK`, `TURNL`/`TURNR`, `GOTO`, ...), the turn-based combat commands, gear, read-outs and session control. No per-state action masks (they would leak engine state). In turn-based combat (only with `-turnbased`) every action is dropped and costs a step, until the combat cap ends the rollout.
 
 ### 5.3 Rewards
 

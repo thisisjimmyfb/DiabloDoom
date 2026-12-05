@@ -42,7 +42,9 @@ static turnaction_t T_KeyAction(int key)
       case KEY_LEFTARROW:                      return TA_TURN_L;
       case KEY_RIGHTARROW:                     return TA_TURN_R;
       case ' ':                                return TA_USE;
+#if 0 // G to loot, removed 2026-12-05 (the user): pickups are walked over
       case 'g': case 'G':                      return TA_COLLECT;
+#endif
       case 't': case 'T':                      return TA_END_TURN;
       case KEY_BACKSPACE:                      return TA_UNDO;
       case KEY_ENTER:
@@ -116,6 +118,7 @@ boolean T_Responder(event_t *ev)
         {
             switch (ev->data1)
             {
+#if 0 // G to loot, removed 2026-12-05 (the user): pickups are walked over
               case 'g': case 'G':
                 // Same as the COLLECT driver command: the autonomous
                 // per-tick pathfinding walk to loot (T_DoCollect).
@@ -125,6 +128,7 @@ boolean T_Responder(event_t *ev)
                 // exactly like the driver's COLLECT.
                 T_ExecuteAction(TA_COLLECT);
                 return true;
+#endif
               case 't': case 'T':
                 // No turn to end outside combat.
                 return true;

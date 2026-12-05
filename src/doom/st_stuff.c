@@ -1198,11 +1198,13 @@ static void ST_TurnDrawText(int x, int y, const char *s)
 // Turn-based kit status (Phase 5): replaces the right-side AMMO counts
 // with a persistent AD/AP stat block and a contextual cooldown line.
 // Text labels (AD/AP/CD) instead of icons for clarity.
+#if 0 // the [LOOT] log line, removed 2026-12-05
 // Cache of loot mobj pointers we've already logged "[LOOT] available" for,
 // so we don't spam the log about the same drops.
 #define LOOT_LOG_CACHE 32
 static int loot_logged_ids[LOOT_LOG_CACHE];
 static int loot_logged_count = 0;
+#endif
 static void ST_drawTurnKits(void)
 {
     t_combatstats_t st;
@@ -1287,10 +1289,14 @@ static void ST_drawTurnKits(void)
 // Explore mode only (per design: COLLECT works in explore).
 // Also logs to stdout for new loot (by item id, cached) so agents
 // watching the log can react (issue COLLECT) even without a HUD.
+// The loot prompt and [LOOT] log line removed 2026-12-05 (the user: no
+// G to loot); the dead player's respawn prompt stays.
 static void ST_updateLootAlert(void)
 {
     static int last_prompt_tic = -1000;
+#if 0 // G to loot, removed 2026-12-05
     boolean avail;
+#endif
     // Dead player (2026-10-23): the system message is
     // the respawn prompt. The corpse under the camera holds
     // the player's gear and counts as loot, so without this
@@ -1306,6 +1312,7 @@ static void ST_updateLootAlert(void)
         }
         return;
     }
+#if 0 // G to loot, removed 2026-12-05
     avail = T_LootAvailable();
     if (avail)
     {
@@ -1348,6 +1355,7 @@ static void ST_updateLootAlert(void)
         // No loot: clear the cache so next drops log again.
         loot_logged_count = 0;
     }
+#endif
 }
 
 static void ST_drawDiabloWeapon(void)
