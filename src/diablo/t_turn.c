@@ -2741,6 +2741,14 @@ static void cmd_dispatch_one(const char *cmd)
             sscanf(h + 9, "%d", &hp);
         RL_DrillPlayerHpSet(hp);
     }
+    else if (rlenv && !strncmp(cmd, "PLAYERHP ", 9))
+    {
+        // PLAYERHP <mult> (-rlenv, 2026-12-04): the player's max HP x mult
+        // outside a drill (RL_PlayerHpCmd; the waypoint drill's damaging floors).
+        int mult = 1;
+        sscanf(cmd + 9, "%d", &mult);
+        RL_PlayerHpCmd(mult);
+    }
     else if (rlenv && !strcmp(cmd, "DRILLDIST"))
         RL_DrillDist();   // DRILLDIST (-rlenv, 2026-11-23): the proj drill maps' crowd test
     else if (rlenv && !strncmp(cmd, "OPENSPACE", 9))

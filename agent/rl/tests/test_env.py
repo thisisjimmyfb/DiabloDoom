@@ -1940,6 +1940,66 @@ def test_proj():
     assert "proj" in RewardConfig().immediate and "aim" in RewardConfig().immediate
 
 
+def test_hurt_floor():
+    """hurt_floor (2026-12-04): each tic standing on a damaging floor (the
+    engine's hurt_floor event) costs hurt_floor, counted in hurt_floor_tics.
+    Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
+                        damage=0, kill=0, view=0, aim=0, hurt_floor=-2.0)
+    tic = lambda g: {"event": "hurt_floor", "special": 7, "gametic": g}
+
+    def at(events):
+        return {"mode": "EXPLORE", "hp": 100, "tics": len(events) or 1, "x": 0, "y": 0}, events
+    e = _fake_explore(only, [at([]), at([tic(1), tic(2), tic(3)]), at([tic(4)])])
+    got, info = [], None
+    for _ in range(3):
+        _, r, _, _, info = e.step(ACTIONS.index("PRESS"))
+        got.append(r)
+    assert got == [0.0, only.hurt_floor * 3, only.hurt_floor], got
+    assert info["hurt_floor_tics"] == 4
+
+
+@pytest.mark.game
+def test_waypoint_drill_hurt():
+    """The waypoint drill's damaging floors (2026-12-04): with drill_hurt_share
+    1 a rollout starts at a damaging floor's edge (SPOT HURT), the same spot
+    for one seed; with 0 none; the player's max HP is drill_player_hp x in the
+    waypoint drill and 1x in another type."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="2 1", iwad=str(wad)), max_tics=100000, drill_hurt_share=1.0))
+    spots, sent = [], []
+    command = e.engine.command
+
+    def logged(line):
+        sent.append(line)
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        return d, ev
+    e.engine.command = logged
+    try:
+        got = []
+        for _ in range(2):
+            spots.clear()
+            e.reset(options={"seed": 5, "type": "waypoint"})
+            assert spots and spots[-1]["kind"] == "hurt" and spots[-1]["ok"], spots
+            got.append((spots[-1]["x"], spots[-1]["y"]))
+            hp_wp = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
+        assert got[0] == got[1], "one seed, one spot"
+        e.reset(options={"seed": 5, "type": "maze"})
+        hp_maze = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
+        assert hp_wp == hp_maze * e.cfg.drill_player_hp, (hp_wp, hp_maze)
+        e.cfg.drill_hurt_share = 0.0
+        sent.clear()
+        e.reset(options={"seed": 5, "type": "waypoint"})
+        assert not any(l.startswith("SPOT HURT") for l in sent), sent
+    finally:
+        e.close()
+
+
 def test_band_stats():
     """band_stats (2026-12-04, the proj drill's range health): of the
     projectiles fired with a monster in sight at the press, how many left from

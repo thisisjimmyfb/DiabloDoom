@@ -392,6 +392,13 @@ class RewardConfig:
     # the rest (projectile, melee, nukage, crusher, barrel) can be avoided.
     hit_unavoidable: float = -1.0
     hit_avoidable: float = -15.0
+    # Each tic standing on a damaging floor (2026-12-04, the engine's
+    # hurt_floor event: nukage, slime, lava; landed, as the game's own rule):
+    # harsh and every tic, where hit_avoidable pays only the one tic in 32 the
+    # floor deals damage. The waypoint drill starts some rollouts at a
+    # damaging floor's edge (EnvConfig.drill_hurt_share).
+    # hurt_floor: float = -2.0
+    hurt_floor: float = -10.0 / 35    # a second on it (35 tics) wipes out a door's mechanism reward (+10)
     # Combat (2026-11-18), half again as much as the maze run (a kill
     # 22.5 against a new sector's 15; hits, health and death x1.5 too):
     # damage per a monster's full HP dealt (so a kill pays the same for
@@ -656,6 +663,15 @@ class EnvConfig:
     # The waypoint drill's practice items (ITEMS): mean tics between them
     # and the unique share, percent.
     drill_item_tics: int = 175
+    # Damaging floors in the waypoint drill (2026-12-04): this share of its
+    # rollouts (by seed) start teleported to a damaging floor's edge, facing it
+    # (the engine's SPOT HURT, drill_hurt_dist units out), the route (which
+    # keeps off damaging floors) leading around it; every waypoint drill
+    # rollout with drill_player_hp x max HP, so it survives a stumble.
+    # drill_hurt_share: float = 0.5
+    drill_hurt_share: float = 0.3
+    drill_hurt_dist: tuple = (48, 128)
+    drill_player_hp: int = 10
     # The aim drill's (2026-11-22): the player's damage to its monster, percent.
     # aim_drill_damage: int = 10
     aim_drill_damage: int = 100       # full (2026-11-28): the game's own damage; aim_drill_hp makes it last instead (10 % before)
@@ -734,6 +750,7 @@ class DiabloDoomEnv(gym.Env):
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
+        self._hurt_floor_tics = 0            # tics on a damaging floor (2026-12-04)
         self._nstep, self._proj_step = 0, {}
         self._track_paid = -1             # the last step track credited (or passed over)
         self._pellets_ok = False          # the engine reports shots by pellet (RewardConfig.aim_per_pellet)
@@ -913,6 +930,9 @@ class DiabloDoomEnv(gym.Env):
                     d, _ = self.engine.command(f"VISIT {off} {'f' * len(vis[off:off + 200])}")
         elif self._type == "waypoint":
             d, _ = self.engine.command(f"ITEMS {self.cfg.drill_item_tics} {self.cfg.drill_item_unique}")
+            if (int(rng_seed) * 2246822519 % 1000) / 1000.0 < self.cfg.drill_hurt_share:
+                lo, hi = self.cfg.drill_hurt_dist
+                d, _ = self.engine.command(f"SPOT HURT {int(rng_seed)} {lo} {hi} 20")
         elif self._type == "id":
             # No items; every sector visited, so a teleport never pays a room.
             d, _ = self.engine.command("ITEMS 0")
@@ -920,6 +940,9 @@ class DiabloDoomEnv(gym.Env):
             if vis:
                 for off in range(0, len(vis), 200):
                     d, _ = self.engine.command(f"VISIT {off} {'f' * len(vis[off:off + 200])}")
+        # The player's max HP (2026-12-04): raised in the waypoint drill (its
+        # damaging floors), 1x otherwise; the monster drills' own PLAYERHP wins.
+        d, _ = self.engine.command(f"PLAYERHP {self.cfg.drill_player_hp if self._type == 'waypoint' else 1}")
         self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False
         self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, int(rng_seed)
         self._scene_wp = None
@@ -972,6 +995,7 @@ class DiabloDoomEnv(gym.Env):
         # self._aim_stats = [0, 0, 0, 0]     # hitscan, monster in sight: [on target, fire; off, fire] (until 2026-11-24: accuracy by gun since)
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
+        self._hurt_floor_tics = 0            # tics on a damaging floor (2026-12-04)
         self._track_paid = -1
         self._press_foe = 0
         self._deaths = 0
@@ -1336,6 +1360,10 @@ class DiabloDoomEnv(gym.Env):
             add("hit_unavoidable", rc.hit_unavoidable * scan)
         if hits:
             add("hit_avoidable", rc.hit_avoidable * hits)
+        floor_tics = sum(1 for e in events if e.get("event") == "hurt_floor")
+        if floor_tics:
+            add("hurt_floor", rc.hurt_floor * floor_tics)
+            self._hurt_floor_tics += floor_tics
         hp = max(d.get("hp", self._prev_hp), 0)
         self._prev_hp = hp
 
@@ -1434,6 +1462,7 @@ class DiabloDoomEnv(gym.Env):
         info["gun"] = d.get("weapon")      # the ready weapon (weapontype_t): a rollout's one gun, GIVEGUN's
         info["proj_stats"] = list(self._proj_stats)
         info["band_stats"] = list(self._band_stats)
+        info["hurt_floor_tics"] = self._hurt_floor_tics
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)
         info["type"] = self._type

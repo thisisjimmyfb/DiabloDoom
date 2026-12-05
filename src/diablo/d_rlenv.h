@@ -219,6 +219,7 @@ void RL_DrillProj(int pct, int self);   // DRILL ON PROJ (2026-11-23): 5 monster
 void RL_DrillHpSet(int mult);           // DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters spawn with mult x HP
 int RL_DrillHpMult(struct mobj_s *mo);  // that mult for a live drill monster, else 1 (its full HP: health bars, damage events)
 void RL_DrillPlayerHpSet(int mult);     // ... PLAYERHP <mult> (2026-11-28): the player's max HP mult x while the drill runs
+void RL_PlayerHpCmd(int mult);           // PLAYERHP <mult> (2026-12-04): max HP x mult outside a drill
 int RL_PlayerHpMult(void);              // that mult while a drill runs, else 1 (D_MaxHealth)
 int RL_DrillSelfDamage(int damage);     // the proj drill's: the player's damage to itself, self %
 void RL_DrillDist(void);                // DRILLDIST (2026-11-23): the drill monsters' distances

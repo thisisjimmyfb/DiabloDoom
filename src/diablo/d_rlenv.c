@@ -702,18 +702,25 @@ static byte *rl_gpen;           // per cell: 2 beside a drop, 1 one cell further
 // level (no way around), not to cross it.
 #define RL_LIFT_COST 160
 static byte *rl_glift;          // per cell: 1 in a lift or moving-platform sector
+// Damaging floors (2026-12-04): standing on a nukage, slime or lava cell costs
+// RL_HURT_COST (32 cells' walk), so a path crosses one only when there is no
+// way around -- routes, path_dist and the corner and frontier points with it.
+#define RL_HURT_COST 1024
+static boolean RL_HurtFloor(const sector_t *s);
+static short *rl_gsec;
 
 // The cost of the step from cell c in direction d: its length plus the ledge
-// margin of the cell it leaves.
+// margin of the cell it leaves, its lift and damaging-floor costs.
 static int RL_StepCost(int c, int d)
 {
     return rl_cost[d] + (rl_gpen != NULL ? rl_pen_cost[rl_gpen[c]] : 0)
-           + (rl_glift != NULL && rl_glift[c] ? RL_LIFT_COST : 0);
+           + (rl_glift != NULL && rl_glift[c] ? RL_LIFT_COST : 0)
+           + (rl_gsec != NULL && rl_gsec[c] >= 0 && RL_HurtFloor(&sectors[rl_gsec[c]]) ? RL_HURT_COST : 0);
 }
 
 static int rl_gw, rl_gh, rl_gx0, rl_gy0;   // grid size; origin, map units
 static byte *rl_gedge;          // bit d: the player can step from the cell to neighbour d
-static short *rl_gsec;          // the sector at the cell's centre, -1 not standable
+static short *rl_gsec;          // the sector at the cell's centre, -1 not standable (declared above)
 static short *rl_gdoor;         // [cell * 8 + d]: the door sector edge d crosses, -1 none
 static int *rl_gdist;           // distance to the nearest target, -1 none reachable
 static byte *rl_doorok;         // per sector, for the current field: a door the player can pass
@@ -919,7 +926,9 @@ static void RL_PathField(void)
     {
         int sec = rl_gsec[c];
         rl_gdist[c] = -1;
-        if (sec >= 0 && !T_SectorVisited(sec) && RL_Passage(&sectors[sec]) != RL_DOOR)
+        // if (sec >= 0 && !T_SectorVisited(sec) && RL_Passage(&sectors[sec]) != RL_DOOR)   (damaging rooms too until 2026-12-04)
+        if (sec >= 0 && !T_SectorVisited(sec) && RL_Passage(&sectors[sec]) != RL_DOOR
+            && !RL_HurtFloor(&sectors[sec]))
         {
             rl_gdist[c] = 0;
             RL_HPUSH(c, 0);
@@ -1175,9 +1184,9 @@ boolean RL_FrontierPoint(int *x, int *y, int *door, boolean *far)
 // (2026-11-29, corner waypoints): standable every RL_REACH_STEP units, never
 // climbing more than 24 between samples; and, the ledge margin, never
 // dropping more than 24 and never crossing a cell beside a drop (rl_gpen 2)
-// or on a lift (rl_glift) that the path itself (chain[0 .. len-1]) avoids, so
-// a waypoint never pulls the player along a rim or over a platform the path
-// kept off.
+// or on a lift (rl_glift) or damaging floor (2026-12-04) that the path itself
+// (chain[0 .. len-1]) avoids, so a waypoint never pulls the player along a
+// rim, over a platform or across nukage the path kept off.
 static boolean RL_ReachSafe(mobj_t *mo, fixed_t x0, fixed_t y0, fixed_t z0,
                             fixed_t x1, fixed_t y1, const int *chain, int len)
 {
@@ -1195,8 +1204,10 @@ static boolean RL_ReachSafe(mobj_t *mo, fixed_t x0, fixed_t y0, fixed_t z0,
         if (rl_gpen == NULL || gx < 0 || gy < 0 || gx >= rl_gw || gy >= rl_gh)
             continue;
         c = gy * rl_gw + gx;
-        if (rl_gpen[c] < 2 && !(rl_glift != NULL && rl_glift[c]))
-            continue;               // a rim or lift cell only where the path goes
+        // if (rl_gpen[c] < 2 && !(rl_glift != NULL && rl_glift[c]))   (until 2026-12-04)
+        if (rl_gpen[c] < 2 && !(rl_glift != NULL && rl_glift[c])
+            && !(rl_gsec[c] >= 0 && RL_HurtFloor(&sectors[rl_gsec[c]])))
+            continue;               // a rim, lift or damaging cell only where the path goes
         for (k = 0; k < len && chain[k] != c; k++)
             ;
         if (k == len)
@@ -2477,14 +2488,17 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 //   SWITCH    a usable switch (a special, a switch texture; no door, no
 //             exit) -- to be pressed;
 //   WALL      a plain one-sided wall, 64 or more long, no special or switch
-//             texture -- not to be used.
+//             texture -- not to be used;
+//   HURT      the edge of a damaging floor (2026-12-04, the waypoint drill's):
+//             a two-sided line with a damaging floor on one side only, the spot
+//             on the safe side facing it -- to be walked around.
 // Lines: min..max out along the front normal (up to a quarter of the length,
 // at most 24, to the side). Each spot standable, off damaging floors, a straight walk to
 // the object (no step up or drop of more than 24). A spot event: kind, ok,
 // line or thing (type), where, the distance, the candidates. False when none
 // has a spot.
-enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL };
-static const char *const rl_spot_names[5] = { "decor", "door", "dooropen", "switch", "wall" };
+enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT };
+static const char *const rl_spot_names[6] = { "decor", "door", "dooropen", "switch", "wall", "hurt" };
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -2522,6 +2536,9 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
         dy = (li->v2->y - li->v1->y) / (double) FRACUNIT;
         return li->backsector == NULL && li->special == 0 && !RL_SwitchTexture(li) && li->frontsector != NULL
                && !RL_HurtFloor(li->frontsector) && dx * dx + dy * dy >= 64.0 * 64.0;
+      case RL_SPOT_HURT:
+        return li->frontsector != NULL && li->backsector != NULL
+               && RL_HurtFloor(li->frontsector) != RL_HurtFloor(li->backsector);
     }
     return false;
 }
@@ -2582,7 +2599,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     int count = 0, i, dist = 0, n;
     boolean done = false;
 
-    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_WALL)
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_HURT)
         return false;
     if (kind == RL_SPOT_DECOR)
     {
@@ -2644,6 +2661,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             double x1 = li->v1->x / (double) FRACUNIT, y1 = li->v1->y / (double) FRACUNIT;
             double x2 = li->v2->x / (double) FRACUNIT, y2 = li->v2->y / (double) FRACUNIT;
             double len = sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)), mx, my, tx, ty, nx, ny;
+            sector_t *side;
             if (len < 16)
                 continue;
             mx = (x1 + x2) / 2;
@@ -2652,8 +2670,15 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             ty = (y2 - y1) / len;
             nx = ty;                        // the front side is the line's right
             ny = -tx;
+            side = li->frontsector;
+            if (kind == RL_SPOT_HURT && RL_HurtFloor(side))
+            {
+                nx = -nx;                   // the safe side
+                ny = -ny;
+                side = li->backsector;
+            }
             if (R_PointInSubsector((fixed_t) ((mx + nx * 8) * FRACUNIT), (fixed_t) ((my + ny * 8) * FRACUNIT))->sector
-                != li->frontsector)
+                != side)
                 continue;
             // At most 24 to the side (len / 4 at first): with the facing on the middle,
             // a spot 44 out stays within USE reach (64) of it (2026-11-30).
@@ -2678,7 +2703,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
 int RL_SpotKind(const char *name)
 {
     int k;
-    for (k = 0; k < 5; k++)
+    for (k = 0; k < 6; k++)
         if (!strcasecmp(name, rl_spot_names[k]))
             return k;
     return -1;
@@ -3170,6 +3195,7 @@ static boolean rl_drill_proj;           // DRILL ON PROJ <pct> (2026-11-23): the
 static int rl_drill_self;               // DRILL ON PROJ <pct> <self>: the player's damage % to itself
 static int rl_drill_hp = 1;             // DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters' HP multiplier
 static int rl_drill_php = 1;            // ... PLAYERHP <mult> (2026-11-28): the player's max HP multiplier
+static int rl_php_cmd = 1;              // PLAYERHP <mult> on its own (2026-12-04): the same outside a drill
 static mobj_t *rl_php_mo;               // the player body last filled to it (a respawn is a new one)
 static boolean rl_drill_still;          // DRILL ON AIM <pct> STILL (2026-11-27): the melee drill's monsters stand where they spawn
 #define RL_DRILL_NEAR    320            // 192 before 2026-11-20 (further: more time to line up)
@@ -3594,7 +3620,8 @@ void RL_SpawnTick(void)
     }
 
     // The drill's PLAYERHP (2026-11-28): a new player body starts at the raised max.
-    if (rl_drill && rl_drill_php > 1 && pl->mo != rl_php_mo)
+    // if (rl_drill && rl_drill_php > 1 && pl->mo != rl_php_mo)   (the drill's alone until 2026-12-04)
+    if (RL_PlayerHpMult() > 1 && pl->mo != rl_php_mo)
     {
         pl->health = pl->mo->health = D_MaxHealth(pl);
         rl_php_mo = pl->mo;
@@ -3836,7 +3863,17 @@ void RL_DrillPlayerHpSet(int mult)
 
 int RL_PlayerHpMult(void)
 {
-    return rl_drill ? rl_drill_php : 1;
+    // return rl_drill ? rl_drill_php : 1;   (until 2026-12-04)
+    return rl_drill ? rl_drill_php : rl_php_cmd;
+}
+
+// PLAYERHP <mult> (2026-12-04, the waypoint drill's damaging floors): the
+// player's max HP x mult outside a drill, the body filled to it once (the
+// start, every respawn); 1 off. A drill's own PLAYERHP wins while it runs.
+void RL_PlayerHpCmd(int mult)
+{
+    rl_php_cmd = mult < 1 ? 1 : mult > 100 ? 100 : mult;
+    rl_php_mo = NULL;
 }
 
 int RL_DrillSelfDamage(int damage)
