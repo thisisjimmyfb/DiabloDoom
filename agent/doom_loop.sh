@@ -142,6 +142,7 @@ POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--tem
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
 # CAPTURE="${CAPTURE:-0}"   (off until 2026-12-03)
 CAPTURE="${CAPTURE:-1}"                   # 1: continuous 15 s replay segments into $SHOTDIR, listed in each consult request
+REPLAY_WAYPOINT="${REPLAY_WAYPOINT:-1}"   # 1: the waypoint drawn into the replays and the consult's recent frames (-replaywaypoint, 2026-12-04); 0 none
 DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
 # The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
 # CONSULT_STUCK struggle meter seconds (no new room, no waypoint progress) that ask,
@@ -280,8 +281,10 @@ launch_game() {
     if [ -n "${AVATAR_WAD:-}" ] && [ -f "$AVATAR_WAD" ]; then
         avatar_args=(-file "$AVATAR_WAD")
     fi
+    local wp_args=()
+    [ "$REPLAY_WAYPOINT" = 1 ] && wp_args=(-replaywaypoint)
     SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-dummy} nohup stdbuf -oL -eL "$GAME" -iwad "$DOOM_WAD" \
-        "${avatar_args[@]}" \
+        "${avatar_args[@]}" "${wp_args[@]}" \
         -width "$GAME_WIDTH" -height "$GAME_HEIGHT" -warp $WARP -skill "$SKILL" \
         --continuous-capture 9>&- > "$GAME_LOG" 2>&1 &
     disown
@@ -507,6 +510,7 @@ launch_driver() {
     fi
     [ "$HEADLESS" = 1 ] || args+=(--no-headless)
     [ "$CAPTURE" = 1 ] && args+=(--capture-dir "$SHOTDIR")
+    [ "$REPLAY_WAYPOINT" = 1 ] && args+=(--replay-waypoint)
     # shellcheck disable=SC2206
     [ -n "$POLICY_ARGS" ] && args+=($POLICY_ARGS)
     rm -f "$CMDFILE"

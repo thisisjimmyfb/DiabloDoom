@@ -68,7 +68,8 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
         extra.append("-nodraw")
     extra += avatar_args()
     # The waypoint skull in the replay video (2026-12-03): training's and its
-    # eval's captures; the farm's driver (drive.py) and a normal game show none.
+    # eval's captures; drive.py only with --replay-waypoint (doom_loop's default),
+    # a normal game only with -replaywaypoint.
     extra.append("-replaywaypoint")
     if not headless:
         extra.append("-window")      # a window each, never the user config's fullscreen

@@ -809,6 +809,9 @@ def parse_args(argv=None):
     p.add_argument("--lockstep", action=argparse.BooleanOptionalAction, default=True,
                    help="-rlenv paced to 35 tics a second (default), or -rldrive: real time, not waiting for the policy")
     p.add_argument("--capture-dir", default=None, help="continuous 15 s replay segments into this directory")
+    p.add_argument("--replay-waypoint", action=argparse.BooleanOptionalAction, default=False,
+                   help="draw the waypoint into the replays (-replaywaypoint, 2026-12-04), and so into the consult's "
+                        "recent frames; the policy's own frame never shows it (default: off)")
     p.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--max-decisions", type=int, default=0)
     p.add_argument("--seed", type=int, default=None)
@@ -839,7 +842,8 @@ def main(argv=None) -> int:
     if savedir is not None:
         savedir.mkdir(parents=True, exist_ok=True)
     cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
-                       extra_args=avatar_args(), step_timeout=120.0, capture_dir=args.capture_dir,
+                       extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else []),
+                       step_timeout=120.0, capture_dir=args.capture_dir,
                        savedir_template=str(savedir) if savedir is not None else None)
     cfg.iwad = str(Path(args.iwad).resolve())
     engine = Engine(cfg, tag="drive")
