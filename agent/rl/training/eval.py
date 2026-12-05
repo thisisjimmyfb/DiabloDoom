@@ -298,6 +298,7 @@ def main():
     args.obs_size = policy.obs_size          # the env frames match the checkpoint
     args.obs_depth = policy.obs_depth
     args.obs_map = policy.obs_map
+    args.obs_frames = policy.obs_frames
     if args.iwad:
         watch(args, ckpt, policy, device)
     else:

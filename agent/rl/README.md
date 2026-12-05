@@ -209,8 +209,8 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   (100) updates past the newest checkpoint, so rerunning the same command
   keeps going 100 at a time. `--iterations N` instead sets the run's
   total: it stops at update N, and does nothing if the run already has N.
-- **Policy:** a Nature CNN on the 8 x 80 x 128 stack ([gray, depth] for 4
-  frames); 9 key logits, each sampled on or off (2026-11-28; one softmax over
+- **Policy:** a Nature CNN on the 6 x 80 x 128 stack ([gray, depth] for 3
+  frames, 2026-12-04; 4 before, which older checkpoints keep), plus the map; 9 key logits, each sampled on or off (2026-11-28; one softmax over
   the 56 actions before); a value head on detached features plus HP and exit
   distance; and an auxiliary gun head (2026-11-28) on the same features: 9
   logits naming the ready gun, trained by cross-entropy against the state
@@ -494,7 +494,7 @@ then the most used actions.
 `--iwad <path>` launches the game locally on that IWAD file, in a window
 with sound, with the policy driving it. The game runs with `-rldrive` (real
 time, normal play), and `eval.py` turns each decision's frame into the same
-4-frame stack the policy trained on (its `--obs-size`, from the checkpoint).
+frame stack the policy trained on (its `--obs-size` and frame count, from the checkpoint).
 Waypoints follow `--waypoint-mode` (corner by default: a route of the walking
 path's turns to the next room, one drawn at a time, back on course after a
 fall); the summary counts those set and reached. `--temperature T` samples each key at temperature T: 1 as trained, lower is

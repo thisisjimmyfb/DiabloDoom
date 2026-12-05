@@ -37,7 +37,7 @@ N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, 
 # workers don't import torch; re-exported here under the same names.
 # ---------------------------------------------------------------------------
 
-from envmake import (AVATAR_PWAD, CKPT_NAME, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE,  # noqa: E402,F401
+from envmake import (AVATAR_PWAD, CKPT_NAME, DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE,  # noqa: E402,F401
                      ONNX_NAME, avatar_args, make_env)
 
 
@@ -61,7 +61,8 @@ def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: st
                              headless=getattr(args, "headless", True),
                              obs_size=getattr(args, "obs_size", None) or DEFAULT_OBS_SIZE,
                              obs_depth=getattr(args, "obs_depth", DEFAULT_OBS_DEPTH),
-                             obs_map=getattr(args, "obs_map", False), **rules)
+                             obs_map=getattr(args, "obs_map", False),
+                             obs_frames=getattr(args, "obs_frames", DEFAULT_OBS_FRAMES), **rules)
 
 
 def get_privileged_info(info: dict) -> list[float]:
@@ -117,6 +118,12 @@ def checkpoint_obs_depth(ckpt: dict) -> bool:
     """Whether a checkpoint's policy sees depth; one from before 2026-11-22
     (no obs_depth) saw grayscale only."""
     return bool(ckpt.get("obs_depth", False))
+
+
+def checkpoint_obs_frames(ckpt: dict) -> int:
+    """The stack a checkpoint was trained with (2026-12-04); one from before
+    (no obs_frames) had 4."""
+    return int(ckpt.get("obs_frames", 4))
 
 
 def checkpoint_obs_map(ckpt: dict) -> bool:
@@ -198,13 +205,14 @@ class Policy(nn.Module):
     starts at zero, so a policy initialised from one without the map acts the
     same until training moves it."""
 
-    def __init__(self, n_actions: int = N_KEYS, frames: int = 4,
+    def __init__(self, n_actions: int = N_KEYS, frames: int = DEFAULT_OBS_FRAMES,
                  obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH,
                  map: bool = False):
         super().__init__()
         self.obs_size = tuple(obs_size)          # (W, H) of each frame
         self.obs_depth = depth
         self.obs_map = map
+        self.obs_frames = frames                 # the stack (2026-12-04: 3 for new runs, 4 before)
         channels = frames * (2 if depth else 1)  # [gray, depth] a frame (2026-11-22)
         w, h = self.obs_size
         conv_w, conv_h = conv_out(w), conv_out(h)

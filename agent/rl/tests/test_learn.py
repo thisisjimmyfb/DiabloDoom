@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from learn import CHAIN_POINTS, GRAD_WARMUP, build_batch, chain_gamma_tic, entropy_loss, group_advantages, train_metrics, training_health, policy_update, value_targets
-from model import DEFAULT_OBS_SIZE, Policy
+from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, Policy
 
 @pytest.fixture
 def groups(rng, make_rollout):
@@ -90,7 +90,7 @@ def test_policy_update(rng, make_rollout):
     advs, collapsed = group_advantages(gs)
     batch = build_batch(back, advs, 0.999)
     w, h = DEFAULT_OBS_SIZE
-    assert collapsed == 1 and batch["obs"].shape == (sum(r["len"] for r in back[:2 * G]), 8, h, w)
+    assert collapsed == 1 and batch["obs"].shape == (sum(r["len"] for r in back[:2 * G]), 2 * DEFAULT_OBS_FRAMES, h, w)
     assert build_batch(back[2 * G:], advs[2 * G:], 0.999) is None, "nothing to train on"
     args = types.SimpleNamespace(epochs=1, minibatch=64, clip=0.2, ent_coef=0.01, vf_coef=0.5,
                                  beta=0.0, max_grad_norm=0.5)
@@ -299,7 +299,8 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
     opt.step()
     save_checkpoint(tmp_path / CKPT_NAME, {"policy": sd, "optimizer": opt.state_dict(), "iteration": 3,
                                            "total_steps": 0, "total_tics": 0, "rng": rng_state(), "run_id": "x",
-                                           "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True})
+                                           "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True,
+                                           "obs_frames": DEFAULT_OBS_FRAMES})
     a = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None)
     policy, optimizer, *_ = setup_learner(a, tmp_path, torch.device("cpu"))
     assert all(torch.equal(policy.state_dict()[k], v) for k, v in sd.items() if not k.startswith("policy_head."))

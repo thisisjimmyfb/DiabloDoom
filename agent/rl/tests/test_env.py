@@ -2068,7 +2068,7 @@ def test_depth_preprocess():
     assert (pre.nearest(r) == r[pre._sy].min(axis=1)[:, pre._sx].min(axis=2)).all(), "fast path = general"
     with pytest.raises(ValueError, match="depth buffer"):
         pre(pix, pal)
-    st = FrameStack(4, 80, 128)
+    st = FrameStack(4, 80, 128)                     # any stack size: 4 here
     assert st.reset(out).shape == (8, 80, 128) and (st.push(out)[6:] == out).all()
 
 

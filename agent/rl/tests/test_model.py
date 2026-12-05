@@ -409,15 +409,19 @@ def test_obs_size(tmp_path):
             parse_obs_size(bad)
     for size in ((84, 84), (160, 100), (320, 200)):
         p = Policy(obs_size=size)
-        logits, value = p(torch.zeros(2, 8, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
+        logits, value = p(torch.zeros(2, 2 * p.obs_frames, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
         assert logits.shape == (2, len(KEYS)) and value.shape == (2,)
     assert Policy().obs_size == DEFAULT_OBS_SIZE
-    # Depth (2026-11-22): 8 channels, [gray, depth] a frame; a checkpoint
-    # without obs_depth saw grayscale only (4 channels).
-    from model import checkpoint_obs_depth
-    gray = Policy(depth=False)
-    assert gray(torch.zeros(1, 4, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
+    # Depth (2026-11-22): [gray, depth] a frame; a checkpoint without
+    # obs_depth saw grayscale only. The stack (2026-12-04): a checkpoint
+    # without obs_frames had 4.
+    from model import checkpoint_obs_depth, checkpoint_obs_frames
+    gray = Policy(depth=False, frames=4)              # as a run from before both: 4 grayscale frames
+    assert gray(torch.zeros(1, gray.obs_frames, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
     assert not checkpoint_obs_depth({}) and checkpoint_obs_depth({"obs_depth": True})
+    assert checkpoint_obs_frames({}) == 4 and checkpoint_obs_frames({"obs_frames": 3}) == 3
+    four = Policy(frames=4)
+    assert four(torch.zeros(1, 8, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
 
     def args(size=None):
         return types.SimpleNamespace(lr=1e-4, seed=1, ref=None, init=None, obs_size=size)
@@ -429,7 +433,8 @@ def test_obs_size(tmp_path):
     save_checkpoint(run / CKPT_NAME, {"policy": policy.state_dict(), "optimizer": opt.state_dict(),
                                       "iteration": 0, "total_steps": 0, "total_tics": 0,
                                       "rng": rng_state(), "run_id": "x", "ref": None,
-                                      "obs_size": [160, 100], "obs_depth": True, "obs_map": a.obs_map})
+                                      "obs_size": [160, 100], "obs_depth": True, "obs_map": a.obs_map,
+                                      "obs_frames": a.obs_frames})
     a = args()
     policy, *_ = setup_learner(a, run, torch.device("cpu"))
     assert a.obs_size == (160, 100) and policy.obs_size == (160, 100), "a resumed run keeps its size"
@@ -444,6 +449,7 @@ def test_obs_size(tmp_path):
     a = args()
     policy, *_ = setup_learner(a, old, torch.device("cpu"))
     assert not a.obs_depth and not policy.obs_depth, "an old run stays grayscale"
+    assert a.obs_frames == 4 and policy.obs_frames == 4, "and keeps its 4 frames (no obs_frames)"
     assert not a.obs_map and not policy.obs_map, "and without the map"
     with pytest.raises(SystemExit, match="trained at 160x100"):
         setup_learner(args((84, 84)), run, torch.device("cpu"))
@@ -468,7 +474,7 @@ def test_policy_map():
     fresh = load_policy_weights(mapped, plain.state_dict())
     assert fresh and all(k.startswith("map_enc.") for k in fresh)
     w, h = plain.obs_size
-    obs = torch.randint(0, 256, (3, 8, h, w), dtype=torch.uint8)
+    obs = torch.randint(0, 256, (3, 2 * plain.obs_frames, h, w), dtype=torch.uint8)
     m = torch.randint(0, 256, (3, 1, h, w), dtype=torch.uint8)
     priv = torch.rand(3, N_PRIV)
     a, b = plain(obs, priv), mapped(torch.cat([obs, m], 1), priv)
@@ -522,7 +528,7 @@ def test_masked_keys(monkeypatch):
         for k in MASKED_KEYS:
             policy.policy_head.bias[KEYS.index(k)] = 50.0      # the head wants it
     w, h = policy.obs_size
-    obs = torch.zeros((4, 4 * (2 if policy.obs_depth else 1), h, w), dtype=torch.uint8)
+    obs = torch.zeros((4, policy.obs_frames * (2 if policy.obs_depth else 1), h, w), dtype=torch.uint8)
     logits, _ = policy(obs, torch.zeros((4, N_PRIV)))
     idx = [KEYS.index(k) for k in MASKED_KEYS]
     assert torch.all(logits[:, idx] == MASK_LOGIT)

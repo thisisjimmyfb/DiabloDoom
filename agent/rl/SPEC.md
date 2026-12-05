@@ -79,7 +79,7 @@ The engine source (`src/diablo/d_rlenv.c`, `t_turn.c`) is the full driver refere
 ### 5.1 Observation
 
 - The screen as displayed: the scene, status bar kept.
-- Downsampled (area-averaged) to 128×80 grayscale, last 4 frames stacked.
+- Downsampled (area-averaged) to 128×80 grayscale, last 3 frames stacked (2026-12-04; 4 before: a checkpoint keeps its own, `obs_frames`, none meaning 4), then the map.
 - With each frame (2026-11-22, `EnvConfig.depth`) the engine's depth buffer: each pixel's distance along the view direction, rendered with the frame (`-shm` segment version 2), shrunk to 128×80 by taking the nearest depth of each output pixel's area, and coded near-bright on a log2 scale (`env.obs.depth_code`: 254 at 16 map units .. 1 at 4096, 255 the status bar and the player's weapon, 0 the sky). The waypoint skull carried its own distance where nothing nearer was in front (2026-11-24 to 12-03, while the scene drew it). 8 × 80 × 128 stacked. For vision: a monster's silhouette stands apart from the background, which texture and Doom's dim lighting hide in grayscale. It is the policy's one input from the engine beyond the screen (the no-oracle exception). A checkpoint records it (`obs_depth`), a resumed run keeps its own, and eval follows the checkpoint.
 - Nothing from the state pipe.
 
@@ -221,7 +221,7 @@ screen + depth (128×80, 4 stacked)
 - **Actions are sampled**, not greedy, which is what makes a GRPO group's rollouts differ. eval.py's `--temperature T` samples each key at sigmoid(logit / T): 1 is the trained policy, toward 0 each key is on when its chance is over half. Training always samples at 1.
 - **Value head** (one linear layer on detached features, plus HP and exit distance as privileged inputs) trains from day one. GRPO ignores it; Phase 6 PPO needs it.
 - **Size:** about 2.5 million parameters.
-- **The GRU is required but not built yet.** With a decision every tic, the 4-frame stack holds about 0.1 s of play, so a feedforward policy is nearly memoryless. Adding the GRU, and carrying its state through rollouts and the update, is open work.
+- **The GRU is required but not built yet.** With a decision every tic, the 3-frame stack (4 before 2026-12-04) holds under 0.1 s of play, so a feedforward policy is nearly memoryless. Adding the GRU, and carrying its state through rollouts and the update, is open work.
 
 ## 7. Training
 

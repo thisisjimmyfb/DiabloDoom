@@ -41,7 +41,7 @@ def _policy() -> Policy:
 
 def _obs(policy: Policy, n: int) -> np.ndarray:
     w, h = policy.obs_size
-    return np.random.default_rng(1).integers(0, 256, (n, 4 * 2 + 1, h, w), dtype=np.uint8)
+    return np.random.default_rng(1).integers(0, 256, (n, policy.obs_frames * 2 + 1, h, w), dtype=np.uint8)
 
 
 def test_export_matches_torch(tmp_path):
@@ -78,7 +78,7 @@ def test_export_checkpoint(tmp_path):
     policy = _policy()
     ckpt = tmp_path / "doom-runner.pt"
     save_checkpoint(ckpt, {"policy": policy.state_dict(), "iteration": 5, "obs_size": list(policy.obs_size),
-                           "obs_depth": True, "obs_map": True})
+                           "obs_depth": True, "obs_map": True, "obs_frames": policy.obs_frames})
     out = export_checkpoint(ckpt)
     assert out == tmp_path / ONNX_NAME
     got = open_policy(out, None)

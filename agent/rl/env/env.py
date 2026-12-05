@@ -2,9 +2,10 @@
 
 The policy sees the rendered view only: per frame grayscale and
 (2026-11-22, EnvConfig.depth) the engine's depth buffer, 2 x height x
-width, over the last frame_stack decisions (8 x 80 x 128; 4 x 80 x 128
-grayscale before), and (2026-12-03, EnvConfig.map) the egocentric automap
-as one more grayscale channel after them, the current one only (9 x 80 x 128). Engine state from the STATE line drives rewards,
+width, over the last frame_stack decisions (6 x 80 x 128 with 3, since
+2026-12-04; 8 with 4 before; 4 x 80 x 128 grayscale before that), and
+(2026-12-03, EnvConfig.map) the egocentric automap as one more grayscale
+channel after them, the current one only (7 x 80 x 128). Engine state from the STATE line drives rewards,
 and episode ends, and is exposed in `info["state"]` for
 logging and the critic, never in the observation.
 """
@@ -560,7 +561,8 @@ class EnvConfig:
     engine: EngineConfig = field(default_factory=EngineConfig)
     rewards: RewardConfig = field(default_factory=RewardConfig)
     max_tics: int = 2100              # rollout length in game tics (60 s)
-    frame_stack: int = 4
+    # frame_stack: int = 4   (until 2026-12-04)
+    frame_stack: int = 3              # envmake.DEFAULT_OBS_FRAMES: new runs; a checkpoint keeps its own
     depth: bool = True                # a depth channel per frame (2026-11-22; grayscale only before)
     map: bool = False                 # the automap as a last channel (2026-12-03; an engine with shm v3)
     width: int = 128                   # observation size (--obs-size WxH)

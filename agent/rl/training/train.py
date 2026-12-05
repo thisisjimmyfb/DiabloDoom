@@ -274,7 +274,7 @@ def main():
     print(f"[train] run {run_id}: {n_envs} envs ({groups} groups x {G}), stage {args.stage}, "
           f"maps {maps}, eval {eval_maps}, {n_params / 1e6:.2f}M params, "
           f"obs {args.obs_size[0]}x{args.obs_size[1]} {'gray + depth' if args.obs_depth else 'gray'}"
-          f"{' + map' if args.obs_map else ''}, "
+          f" x{args.obs_frames}{' + map' if args.obs_map else ''}, "
           f"device {device}, map seed {args.map_seed}")
     print(f"[train] iwads {[iwad_label(w) for w in iwads]}; groups: "
           f"{[env_label(w, m, iwads) for w, m in group_pairs] if n_reg_groups else 'drills only'}")
@@ -550,6 +550,7 @@ def main():
                 "iteration": it, "total_steps": total_steps, "total_tics": total_tics,
                 "rng": rng, "run_id": run_id, "ref": args.ref, "args": vars(args),
                 "obs_size": list(args.obs_size), "obs_depth": args.obs_depth, "obs_map": args.obs_map,
+                "obs_frames": args.obs_frames,
                 "automix": automix.state_dict() if automix is not None else None,
             })
             saved_it = it

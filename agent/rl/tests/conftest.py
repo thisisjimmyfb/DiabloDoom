@@ -10,7 +10,7 @@ import pytest
 
 from env import ACTIONS, KEYS, cleanup_stale
 from env.obs import FrameStack
-from model import DEFAULT_OBS_DEPTH, DEFAULT_OBS_SIZE, N_PRIV
+from model import DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -31,7 +31,7 @@ def make_rollout(rng):
     FrameStack: a mix of pushed frames and dropped actions (no new frame)."""
     def make(n_steps: int, iwad: str = "FREEDOOM1") -> dict:
         w, h = DEFAULT_OBS_SIZE                          # the size a bare Policy() takes
-        st = FrameStack(4, h, w)
+        st = FrameStack(DEFAULT_OBS_FRAMES, h, w)
         shape = (2, h, w) if DEFAULT_OBS_DEPTH else (h, w)       # [gray, depth] a frame (2026-11-22)
         obs = [st.reset(rng.integers(0, 256, shape, dtype=np.uint8))]
         for _ in range(n_steps - 1):
