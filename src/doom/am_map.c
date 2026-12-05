@@ -1296,6 +1296,101 @@ void AM_drawWalls(void)
 }
 
 
+// Damaging floors filled solid orange (2026-12-04): nukage, slime, lava and
+// the exit floor (sector specials 4, 5, 7, 11, 16; d_rlenv.c's RL_HurtFloor),
+// under the walls, so the walls still show their edges. Each of the
+// sector's subsectors (convex) filled as the hull of its segs' vertices; a
+// subsector shown once the player has seen one of its lines, as the walls are.
+// In the policy's grayscale map input it is gray 167, the only filled area and
+// apart from every line: background 0, walls' red 76, waypoint 101, browns and
+// grays up to 138, yellow 226, white 239. Dark red (REDS + 10) was gray 38,
+// about a downscaled wall line's.
+// #define HURTCOLORS	(REDS + 10)   (dark red, the first try that day)
+#define HURTCOLORS	214             // orange: 255, 143, 59
+
+static boolean AM_hurtFloor(const sector_t *s)
+{
+    return s->special == 4 || s->special == 5 || s->special == 7 || s->special == 11 || s->special == 16;
+}
+
+static int AM_hullCmp(const void *a, const void *b)
+{
+    const double *p = a, *q = b;
+    return p[2] < q[2] ? -1 : p[2] > q[2];
+}
+
+static void AM_drawHurtFloors(void)
+{
+    int i, j, k, n, px, py;
+    double pt[64][3], cx, cy, minx, maxx, miny, maxy;
+
+    for (i = 0; i < numsubsectors; i++)
+    {
+        subsector_t *ss = &subsectors[i];
+        boolean seen = cheating != 0;
+        if (ss->sector == NULL || !AM_hurtFloor(ss->sector) || ss->numlines < 2)
+            continue;
+        n = 0;
+        for (j = 0; j < ss->numlines && n < 62; j++)
+        {
+            seg_t *sg = &segs[ss->firstline + j];
+            vertex_t *v[2];
+            v[0] = sg->v1;
+            v[1] = sg->v2;
+            if (sg->linedef != NULL && (sg->linedef->flags & ML_MAPPED))
+                seen = true;
+            for (k = 0; k < 2; k++)
+            {
+                fixed_t x = v[k]->x, y = v[k]->y;
+                AM_rotatePoint(&x, &y);
+                pt[n][0] = f_x + (double) FixedMul(x - m_x, scale_mtof) / FRACUNIT;
+                pt[n][1] = f_y + f_h - (double) FixedMul(y - m_y, scale_mtof) / FRACUNIT;
+                n++;
+            }
+        }
+        if (!seen && !plr->powers[pw_allmap])
+            continue;
+        cx = cy = 0;
+        for (k = 0; k < n; k++)
+        {
+            cx += pt[k][0];
+            cy += pt[k][1];
+        }
+        cx /= n;
+        cy /= n;
+        minx = maxx = pt[0][0];
+        miny = maxy = pt[0][1];
+        for (k = 0; k < n; k++)
+        {
+            pt[k][2] = atan2(pt[k][1] - cy, pt[k][0] - cx);   // around the centre: the convex outline in order
+            if (pt[k][0] < minx) minx = pt[k][0];
+            if (pt[k][0] > maxx) maxx = pt[k][0];
+            if (pt[k][1] < miny) miny = pt[k][1];
+            if (pt[k][1] > maxy) maxy = pt[k][1];
+        }
+        if (maxx < f_x || minx >= f_x + f_w || maxy < f_y || miny >= f_y + f_h)
+            continue;
+        qsort(pt, n, sizeof(pt[0]), AM_hullCmp);
+        if (minx < f_x) minx = f_x;
+        if (maxx > f_x + f_w - 1) maxx = f_x + f_w - 1;
+        if (miny < f_y) miny = f_y;
+        if (maxy > f_y + f_h - 1) maxy = f_y + f_h - 1;
+        for (py = (int) floor(miny); py <= (int) ceil(maxy) && py < f_y + f_h; py++)
+            for (px = (int) floor(minx); px <= (int) ceil(maxx) && px < f_x + f_w; px++)
+            {
+                double sx = px + 0.5, sy = py + 0.5;
+                boolean in = true;
+                for (k = 0; k < n && in; k++)
+                {
+                    const double *a = pt[k], *b = pt[(k + 1) % n];
+                    in = (b[0] - a[0]) * (sy - a[1]) - (b[1] - a[1]) * (sx - a[0]) >= -1e-6;
+                }
+                if (in && px >= f_x && py >= f_y)
+                    fb[py * f_w + px] = HURTCOLORS;
+            }
+    }
+}
+
 //
 // Rotation in 2D.
 // Used to rotate player arrow line character.
@@ -1583,6 +1678,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
 
     AM_setRotation();
     AM_clearFB(BACKGROUND);
+    AM_drawHurtFloors();
     AM_drawWalls();
     AM_drawWaypoint();
     AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before
@@ -1604,6 +1700,7 @@ void AM_Drawer (void)
     AM_clearFB(BACKGROUND);
     if (grid)
 	AM_drawGrid(GRIDCOLORS);
+    AM_drawHurtFloors();
     AM_drawWalls();
     AM_drawPlayers();
     if (cheating==2)
