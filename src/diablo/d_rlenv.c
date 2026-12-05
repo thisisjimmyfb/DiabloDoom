@@ -2381,6 +2381,15 @@ static boolean RL_HurtTrapped(mobj_t *mo)
     return !out;
 }
 
+// A "hurt_floor" event every tic the player stands on a damaging floor
+// (2026-12-04; P_PlayerInSpecialSector, so landed, as the game's own damage
+// rule): the env's per-tic penalty. The damage itself lands one tic in 32.
+void RL_HurtFloorTic(sector_t *s)
+{
+    if (rlenv && s != NULL && RL_HurtFloor(s))
+        RL_Emit("{\"event\":\"hurt_floor\",\"special\":%d,\"gametic\":%d}", s->special, gametic);
+}
+
 boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 {
     player_t *p = &players[consoleplayer];

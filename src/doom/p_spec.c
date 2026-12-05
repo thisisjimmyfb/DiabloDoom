@@ -1054,6 +1054,13 @@ void P_PlayerInSpecialSector (player_t* player)
     if (player->mo->z != sector->floorheight)
 	return;	
 
+    // Diablo -rlenv: a "hurt_floor" event every tic the player stands on a
+    // damaging floor (2026-12-04), for the env's per-tic penalty.
+    {
+        extern void RL_HurtFloorTic(sector_t *s);
+        RL_HurtFloorTic(sector);
+    }
+
     // Has hitten ground.
     switch (sector->special)
     {
