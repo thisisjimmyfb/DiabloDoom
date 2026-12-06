@@ -67,6 +67,7 @@ class EngineConfig:
     # aren't. An -rlenv game in a window still has no sound.
     drive: bool = False
     headless: bool = True
+    sound: bool = False             # keep the game's sound, so replays get audio (drive.py's, 2026-12-06)
 
 
 class Engine:
@@ -105,7 +106,8 @@ class Engine:
                 "-rldrive" if self.cfg.drive else "-rlenv",
                 "-cmdpipe", str(cmd_path), "-statepipe", str(state_path),
                 "-shm", self.shm_name, *self.cfg.extra_args]
-        if self.cfg.headless or not self.cfg.drive:
+        # if self.cfg.headless or not self.cfg.drive:   (before sound, 2026-12-06)
+        if not self.cfg.sound and (self.cfg.headless or not self.cfg.drive):
             # -rlenv runs as fast as it can: no sound even in a window.
             args.append("-nosound")
         if self.cfg.capture_dir:
@@ -115,7 +117,7 @@ class Engine:
         env = dict(os.environ)
         if self.cfg.headless:
             env.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
-        elif not self.cfg.drive:
+        elif not self.cfg.drive and not self.cfg.sound:
             env.update(SDL_AUDIODRIVER="dummy")
         self._log = open(self.workdir / "log.txt", "wb")
         self.proc = subprocess.Popen(args, cwd=self.workdir, env=env, stdout=self._log,

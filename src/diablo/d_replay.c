@@ -229,9 +229,10 @@ void D_ReplayInit(void)
         memset(replay_buffer, 0, REPLAY_MAXFRAMES * REPLAY_FRAME_SIZE);
         printf("[REPLAY] buffer ready: %d frames\n", REPLAY_MAXFRAMES);
     }
-    // Audio ring buffer. None under -rlenv: instances run -nosound,
-    // so segments are video-only (the snapshot returns no PCM).
-    if (!replay_audio_buf && !rlenv) {
+    // Audio ring buffer. None under -rlenv with -nosound (training's
+    // instances): segments are video-only (the snapshot returns no PCM).
+    // if (!replay_audio_buf && !rlenv) {   (every -rlenv game, until 2026-12-06: drive.py keeps its sound)
+    if (!replay_audio_buf && !(rlenv && M_CheckParm("-nosound"))) {
         replay_audio_buf = malloc(REPLAY_AUDIO_BYTES);
         if (replay_audio_buf) {
             memset(replay_audio_buf, 0, REPLAY_AUDIO_BYTES);

@@ -908,7 +908,7 @@ def main(argv=None) -> int:
         savedir.mkdir(parents=True, exist_ok=True)
     cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
                        extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else []),
-                       step_timeout=120.0, capture_dir=args.capture_dir,
+                       step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
                        savedir_template=str(savedir) if savedir is not None else None)
     cfg.iwad = str(Path(args.iwad).resolve())
     engine = Engine(cfg, tag="drive")
