@@ -354,6 +354,8 @@ class RewardConfig:
     # Melee exempt (2026-11-28): with fists or the chainsaw no flip costs -- stepping in
     # and out is melee itself, and the charge landed on the switch from the gun drills'
     # backing off to walking in (the policy backed off with fists, 47 % of steps).
+    # Only with a monster in sight (foe_dist) since 2026-12-06: fists backed up on 20 %
+    # of waypoint-drill steps all run while the guns, charged, fell to 10-14 %.
     momentum_flip_melee: bool = False
     # Falls (2026-11-16): a quick large drop usually means the player left
     # the path the map intends. A fall is an unbroken run of tics going
@@ -1267,7 +1269,8 @@ class DiabloDoomEnv(gym.Env):
                 #         and (vx * u[0] + vy * u[1]) / (sp * np.hypot(u[0], u[1])) < rc.momentum_flip_cos):   (before the melee exemption)
                 if (u is not None and self._tics - u[2] <= rc.momentum_flip_window
                         and (vx * u[0] + vy * u[1]) / (sp * np.hypot(u[0], u[1])) < rc.momentum_flip_cos
-                        and (rc.momentum_flip_melee or d.get("weapon") not in MELEE_GUNS)):
+                        # and (rc.momentum_flip_melee or d.get("weapon") not in MELEE_GUNS)):   (melee always exempt, until 2026-12-06)
+                        and (rc.momentum_flip_melee or d.get("weapon") not in MELEE_GUNS or d.get("foe_dist", -1) < 0)):
                     add("momentum_flip", rc.momentum_flip)
                 self._flip_v = (vx, vy, self._tics)
 

@@ -319,6 +319,23 @@ def test_momentum_flip():
     assert got == want, got
 
 
+def test_momentum_flip_melee():
+    """Fists reverse free only with a monster in line of sight (foe_dist);
+    a gun pays either way."""
+    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=-1.0, fall=0, wall_look=0, wall_look_dist=0, range=0, range_melee=0)
+
+    def flips(weapon, foe):
+        st = [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": weapon, "foe_dist": foe}, [])
+              for x in (10, 20, 10)]
+        e = _fake_explore(only, st)
+        return sum(e.step(ACTIONS.index("PRESS"))[1] for _ in st)
+
+    assert flips(0, 300) == 0
+    assert flips(0, -1) == only.momentum_flip
+    assert flips(1, 300) == flips(1, -1) == only.momentum_flip
+
+
 def _fake_explore(rewards, states):
     """An env on a faked engine: each step returns the next (state, events)."""
     e = make_env(rewards=rewards, max_tics=100000)
