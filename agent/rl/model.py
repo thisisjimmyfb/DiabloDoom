@@ -37,7 +37,9 @@ N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, 
 # workers don't import torch; re-exported here under the same names.
 # ---------------------------------------------------------------------------
 
+from env.obs import stack_offsets  # noqa: E402
 from envmake import (AVATAR_PWAD, CKPT_NAME, DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE,  # noqa: E402,F401
+                     DEFAULT_OBS_OFFSETS,
                      ONNX_NAME, avatar_args, make_env)
 
 
@@ -62,7 +64,8 @@ def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: st
                              obs_size=getattr(args, "obs_size", None) or DEFAULT_OBS_SIZE,
                              obs_depth=getattr(args, "obs_depth", DEFAULT_OBS_DEPTH),
                              obs_map=getattr(args, "obs_map", False),
-                             obs_frames=getattr(args, "obs_frames", DEFAULT_OBS_FRAMES), **rules)
+                             obs_frames=getattr(args, "obs_frames", DEFAULT_OBS_FRAMES),
+                             obs_offsets=getattr(args, "obs_offsets", None), **rules)
 
 
 def get_privileged_info(info: dict) -> list[float]:
@@ -124,6 +127,29 @@ def checkpoint_obs_frames(ckpt: dict) -> int:
     """The stack a checkpoint was trained with (2026-12-04); one from before
     (no obs_frames) had 4."""
     return int(ckpt.get("obs_frames", 4))
+
+
+def checkpoint_obs_offsets(ckpt: dict) -> tuple[int, ...]:
+    """Each stacked frame's decisions back, oldest first (2026-12-06); one from
+    before (no obs_offsets) stacked its last obs_frames decisions."""
+    if "obs_offsets" in ckpt:
+        return tuple(int(o) for o in ckpt["obs_offsets"])
+    return stack_offsets(checkpoint_obs_frames(ckpt))
+
+
+def convert_stack_weights(weights: dict, old: tuple[int, ...], new: tuple[int, ...], depth: bool) -> dict:
+    """A policy trained on the offsets old, for the offsets new (2026-12-06): the
+    trunk's first conv takes the current frame's weights for the current frame and
+    every older frame's, summed, for the nearest older one (4 for 0/1/2), the rest
+    starting at zero -- on a still scene it acts as before."""
+    k = 2 if depth else 1
+    w = weights["trunk.0.weight"]
+    out = torch.zeros(w.shape[0], len(new) * k, *w.shape[2:], dtype=w.dtype)
+    near = min(o for o in new if o > 0) if any(o > 0 for o in new) else 0
+    for i, o in enumerate(old):
+        j = new.index(0) if o == 0 else new.index(near)
+        out[:, j * k:(j + 1) * k] += w[:, i * k:(i + 1) * k]
+    return {**weights, "trunk.0.weight": out}
 
 
 def checkpoint_obs_map(ckpt: dict) -> bool:
@@ -207,8 +233,12 @@ class Policy(nn.Module):
 
     def __init__(self, n_actions: int = N_KEYS, frames: int = DEFAULT_OBS_FRAMES,
                  obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH,
-                 map: bool = False):
+                 map: bool = False, offsets: tuple[int, ...] | None = None):
         super().__init__()
+        if offsets is None:     # the default stack, else the last frames decisions (2026-12-06)
+            offsets = DEFAULT_OBS_OFFSETS if frames == len(DEFAULT_OBS_OFFSETS) else stack_offsets(frames)
+        frames = len(offsets)
+        self.obs_offsets = tuple(offsets)
         self.obs_size = tuple(obs_size)          # (W, H) of each frame
         self.obs_depth = depth
         self.obs_map = map
@@ -607,8 +637,20 @@ def move_groups(vec, frontier, budget, old_pairs: list, new_pairs: list) -> list
     return moved
 
 
+def parse_obs_offsets(text: str) -> tuple[int, ...]:
+    """--obs-offsets "64,16,4,0" -> (64, 16, 4, 0): oldest first, the current (0) last."""
+    out = tuple(int(t) for t in text.split(",") if t.strip())
+    if not out or out[-1] != 0 or any(a <= b for a, b in zip(out, out[1:])) or out[0] < 0:
+        raise argparse.ArgumentTypeError(f"{text!r}: decisions back, oldest first, ending at 0 (e.g. 64,16,4,0)")
+    return out
+
+
 def add_env_args(p) -> None:
     """Arguments shared by everything that spawns training envs."""
+    p.add_argument("--obs-offsets", type=parse_obs_offsets, default=None, metavar="A,B,...,0",
+                   help="each stacked frame's decisions back, oldest first (default: a resumed run's own, else "
+                        f"{','.join(map(str, DEFAULT_OBS_OFFSETS))}). Given for a run trained on others, its first "
+                        "conv is converted (model.convert_stack_weights). eval.py takes it from the checkpoint")
     p.add_argument("--obs-size", type=parse_obs_size, default=None, metavar="WxH",
                    help="observation frame size, width x height, or just the width, the height then "
                         "keeping the screen's 320x200 aspect (default: a resumed run's own, else "

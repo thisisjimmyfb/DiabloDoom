@@ -26,7 +26,12 @@ DEFAULT_OBS_MAP = True
 # The stack: the screens of the last this many decisions (2026-12-04; 4 before),
 # then the map. New runs have it, a checkpoint keeps its own (checkpoint_obs_frames).
 # DEFAULT_OBS_FRAMES = 4   (until 2026-12-04)
-DEFAULT_OBS_FRAMES = 3
+# DEFAULT_OBS_FRAMES = 3   (until 2026-12-06)
+# Spaced (2026-12-06): each frame's decisions back, oldest first -- motion at 4,
+# a monster that just left the screen at 16, the fight ~1.8 s ago at 64. A
+# checkpoint keeps its own (checkpoint_obs_offsets; the last N before).
+DEFAULT_OBS_OFFSETS = (64, 16, 4, 0)
+DEFAULT_OBS_FRAMES = len(DEFAULT_OBS_OFFSETS)
 # The run's one checkpoint, in --run-dir and in the Hub repo: replaced
 # (atomically) after every update. Its iteration is inside it ("iteration").
 # Here (2026-12-03, model.py's before) so hub.py and drive.py name it without torch.
@@ -41,7 +46,8 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
              portal_goal: int = 0, time_penalty: float = 0.0, key_goal: bool = False,
              waypoints: bool = False, combat: float = 0.5, waypoint_place: str | None = None,
              headless: bool = True, obs_size: tuple[int, int] = DEFAULT_OBS_SIZE,
-             obs_depth: bool = DEFAULT_OBS_DEPTH, obs_map: bool = False, obs_frames: int = DEFAULT_OBS_FRAMES):
+             obs_depth: bool = DEFAULT_OBS_DEPTH, obs_map: bool = False, obs_frames: int = DEFAULT_OBS_FRAMES,
+             obs_offsets: tuple[int, ...] | None = None):
     """time_penalty: reward per game second (negative pays, e.g. 1/3
     costs a point every 3 s), with portal_goal n > 0 ending a rollout
     once it reaches n new sectors, and key_goal ending it on a new key."""
@@ -84,6 +90,7 @@ def make_env(iwad: str | None, warp: str, stage: int, skill: int, max_tics: int,
     return DiabloDoomEnv(EnvConfig(
         engine=engine,
         width=obs_size[0], height=obs_size[1], depth=obs_depth, map=obs_map, frame_stack=obs_frames,
+        frame_offsets=tuple(obs_offsets) if obs_offsets is not None else None,
         max_tics=max_tics,
         start_slots=list(slots),
         portal_goal=portal_goal,

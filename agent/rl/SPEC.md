@@ -79,7 +79,7 @@ The engine source (`src/diablo/d_rlenv.c`, `t_turn.c`) is the full driver refere
 ### 5.1 Observation
 
 - The screen as displayed: the scene, status bar kept.
-- Downsampled (area-averaged) to 128×80 grayscale, last 3 frames stacked (2026-12-04; 4 before: a checkpoint keeps its own, `obs_frames`, none meaning 4), then the map.
+- Downsampled (area-averaged) to 128×80 grayscale, 4 frames stacked: the current one and those 4, 16 and 64 decisions back (2026-12-06, `EnvConfig.frame_offsets` / `obs_offsets`: motion over a whole monster step at 4, a monster that just left the screen at 16, the fight ~1.8 s ago at 64; the last 3 decisions from 2026-12-04, the last 4 before), then the map. A checkpoint keeps its own (`obs_offsets`; none meaning its last `obs_frames`, none of those meaning 4); `--obs-offsets` resumes one on others, its first conv converted (`model.convert_stack_weights`: the current frame's weights for the current frame, the older ones' summed onto the nearest older frame, the rest from zero, so a still scene acts as before).
 - With each frame (2026-11-22, `EnvConfig.depth`) the engine's depth buffer: each pixel's distance along the view direction, rendered with the frame (`-shm` segment version 2), shrunk to 128×80 by taking the nearest depth of each output pixel's area, and coded near-bright on a log2 scale (`env.obs.depth_code`: 254 at 16 map units .. 1 at 4096, 255 the status bar and the player's weapon, 0 the sky). The waypoint skull carried its own distance where nothing nearer was in front (2026-11-24 to 12-03, while the scene drew it). 8 × 80 × 128 stacked. For vision: a monster's silhouette stands apart from the background, which texture and Doom's dim lighting hide in grayscale. It is the policy's one input from the engine beyond the screen (the no-oracle exception). A checkpoint records it (`obs_depth`), a resumed run keeps its own, and eval follows the checkpoint.
 - Nothing from the state pipe.
 
@@ -191,7 +191,7 @@ The return is the plain sum over the rollout. GRPO compares rollouts within a gr
 
 #### Design notes
 
-- **Only what the policy can perceive is rewarded as a behaviour.** It sees 4 stacked grayscale-and-depth frames, so a cue must survive that: hence the unique border rather than a status message.
+- **Only what the policy can perceive is rewarded as a behaviour.** It sees 4 stacked grayscale-and-depth frames (up to 64 decisions back), so a cue must survive that: hence the unique border rather than a status message.
 - **Shaping state is reward-only.** `path_dist`, `path_rel`, `portal_dist`, `portal_rel`, `wall_dist`, `wall_use`, `door_sectors`, `foe_dist`, `foe_rel`, `aim_on`, `aim_ray`, `aim_streak`, `monstervis` and the events are never in the observation.
 - **Pairs that oppose by construction** (two outcomes of the same action) are left out of the conflict check (§7.4) rather than tuned apart.
 - Magnitudes are tuned from training curves; watch for a term growing in `rollouts.jsonl` without progress following.
@@ -210,7 +210,7 @@ The return is the plain sum over the rollout. GRPO compares rollouts within a gr
 ## 6. Policy architecture
 
 ```
-screen + depth (128×80, 4 stacked)
+screen + depth (128×80, 4 stacked: 0, 4, 16, 64 back)
    → Nature CNN (3 conv) → 512 features
    → (GRU core, 256 units: planned) ──▶ action head: 9 key logits (on/off each), sampled
                                      ├▶ value head (+ HP, exit distance)  [critic, training only]
@@ -222,7 +222,7 @@ screen + depth (128×80, 4 stacked)
 - **Actions are sampled**, not greedy, which is what makes a GRPO group's rollouts differ. eval.py's `--temperature T` samples each key at sigmoid(logit / T): 1 is the trained policy, toward 0 each key is on when its chance is over half. Training always samples at 1.
 - **Value head** (one linear layer on detached features, plus HP and exit distance as privileged inputs) trains from day one. GRPO ignores it; Phase 6 PPO needs it.
 - **Size:** about 2.5 million parameters.
-- **The GRU is required but not built yet.** With a decision every tic, the 3-frame stack (4 before 2026-12-04) holds under 0.1 s of play, so a feedforward policy is nearly memoryless. Adding the GRU, and carrying its state through rollouts and the update, is open work.
+- **The GRU is required but not built yet.** With a decision every tic, the stack holds 4 snapshots over ~1.8 s (2026-12-06; the last 3 decisions, under 0.1 s, before), with no sense of how the player turned between them, so a feedforward policy still has little memory. Adding the GRU, and carrying its state through rollouts and the update, is open work.
 
 ## 7. Training
 

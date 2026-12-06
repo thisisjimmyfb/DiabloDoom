@@ -66,12 +66,12 @@ import numpy as np
 from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
 from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
 from env.env import EXPLORE, USE, USE_PRESS  # noqa: E402
-from env.obs import FrameStack, Preprocessor  # noqa: E402
+from env.obs import FrameStack, Preprocessor, stack_offsets  # noqa: E402
 
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
 try:
     import torch
-    from model import (Policy, checkpoint_obs_depth, checkpoint_obs_frames, checkpoint_obs_map, checkpoint_obs_size,
+    from model import (Policy, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
                        get_privileged_info, key_logp, keys_to_actions, load_policy_weights, load_weights)
 except ModuleNotFoundError as e:
     if e.name != "torch":
@@ -181,6 +181,8 @@ class OnnxPolicy:
         self.obs_size = tuple(json.loads(meta["obs_size"]))
         self.obs_depth, self.obs_map = meta["obs_depth"] == "1", meta["obs_map"] == "1"
         self.obs_frames = int(meta.get("frames", 4))     # the stack (2026-12-04; 4 in older files)
+        self.obs_offsets = (tuple(json.loads(meta["offsets"])) if "offsets" in meta   # 2026-12-06
+                            else stack_offsets(self.obs_frames))
         self.iteration = int(meta["iteration"]) if "iteration" in meta else None
 
     def logits(self, obs: np.ndarray) -> np.ndarray:
@@ -218,14 +220,14 @@ def load_policy(path: Path, device: torch.device) -> Policy:
                          f"{len(KEYS)} ({', '.join(KEYS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
     policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt),
-                    map=checkpoint_obs_map(ckpt), frames=checkpoint_obs_frames(ckpt)).to(device)
+                    map=checkpoint_obs_map(ckpt), offsets=checkpoint_obs_offsets(ckpt)).to(device)
     load_policy_weights(policy, weights)
     policy.eval()
     return policy
 
 
 class Observer:
-    """A live game's frames as the policy's 4-frame stack (reset after a
+    """A live game's frames as the policy's stack (reset after a
     jump: a start, a respawn, a LOAD), and the automap after it when the
     policy has the map (2026-12-03, as DiabloDoomEnv adds it)."""
 
@@ -235,7 +237,8 @@ class Observer:
         self.pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
         self.map_pre = Preprocessor(engine.width, engine.height, w, h) if self.map else None
         # self.stack = FrameStack(4, h, w)   (4 always, until 2026-12-04)
-        self.stack = FrameStack(policy.obs_frames, h, w)
+        # self.stack = FrameStack(policy.obs_frames, h, w)   (the last N decisions, until 2026-12-06)
+        self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)
 
     def _screen(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()

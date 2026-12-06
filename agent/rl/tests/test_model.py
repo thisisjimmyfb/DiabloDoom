@@ -567,3 +567,42 @@ def test_training_replays_draw_waypoint():
         assert "-replaywaypoint" in e.cfg.engine.extra_args
     finally:
         e.close()
+
+
+def test_frame_stack_offsets():
+    """A FrameStack with offsets stacks the frames that many decisions back,
+    oldest first; reset fills the history with the first frame; without
+    offsets, the last n decisions as before."""
+    import argparse
+    from env.obs import FrameStack
+    st = FrameStack(4, 2, 3, offsets=(64, 16, 4, 0))
+    frame = lambda v: np.full((2, 2, 3), v, dtype=np.uint8)
+    assert (st.reset(frame(7))[::2, 0, 0] == 7).all()
+    for v in range(1, 101):
+        out = st.push(frame(v))
+    assert out.shape == (8, 2, 3) and list(out[::2, 0, 0]) == [100 - 64, 100 - 16, 100 - 4, 100]
+    plain = FrameStack(3, 2, 3)
+    plain.reset(frame(0))
+    for v in (1, 2, 3):
+        out = plain.push(frame(v))
+    assert list(out[::2, 0, 0]) == [1, 2, 3]
+    with pytest.raises(argparse.ArgumentTypeError):
+        from model import parse_obs_offsets
+        parse_obs_offsets("0,4")
+
+
+def test_convert_stack_weights():
+    """A policy on the last 3 decisions converted to spaced offsets acts the
+    same on a still scene (every stacked frame alike)."""
+    from model import DEFAULT_OBS_SIZE, checkpoint_obs_offsets, convert_stack_weights
+    old = Policy(frames=3)
+    assert old.obs_offsets == (2, 1, 0) and checkpoint_obs_offsets({"obs_frames": 3}) == (2, 1, 0)
+    new = Policy(offsets=(64, 16, 4, 0))
+    new.load_state_dict(convert_stack_weights(old.state_dict(), old.obs_offsets, new.obs_offsets, True))
+    w, h = DEFAULT_OBS_SIZE
+    frame = torch.randint(0, 256, (1, 2, h, w), dtype=torch.uint8)
+    mp = torch.randint(0, 256, (1, 1, h, w), dtype=torch.uint8)
+    priv = torch.zeros(1, 2)
+    a = old(torch.cat([frame] * 3 + [mp], 1) if old.obs_map else torch.cat([frame] * 3, 1), priv)[0]
+    b = new(torch.cat([frame] * 4 + [mp], 1) if new.obs_map else torch.cat([frame] * 4, 1), priv)[0]
+    assert torch.allclose(a, b, atol=1e-5)

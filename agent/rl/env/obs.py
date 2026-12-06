@@ -130,15 +130,28 @@ class Preprocessor:
         return depth[self._sy].min(axis=1)[:, self._sx].min(axis=2)
 
 
+def stack_offsets(n: int) -> tuple[int, ...]:
+    """The last n decisions' frames, oldest first: the stack before
+    2026-12-06's spaced offsets."""
+    return tuple(range(n - 1, -1, -1))
+
+
 class FrameStack:
-    def __init__(self, n: int, height: int = 84, width: int | None = None):
+    """offsets (2026-12-06): how many decisions back each stacked frame is,
+    oldest first, the current (0) last -- (64, 16, 4, 0) spans ~1.8 s; the
+    last n decisions (stack_offsets) when None, as before."""
+
+    def __init__(self, n: int, height: int = 84, width: int | None = None, offsets: tuple[int, ...] | None = None):
+        self.offsets = tuple(offsets) if offsets is not None else stack_offsets(n)
+        if len(self.offsets) != n:
+            raise ValueError(f"{n} frames but offsets {self.offsets}")
         self.n = n
         self.height, self.width = height, width or height
-        self._frames: deque[np.ndarray] = deque(maxlen=n)
+        self._frames: deque[np.ndarray] = deque(maxlen=max(self.offsets) + 1)
 
     def reset(self, frame: np.ndarray) -> np.ndarray:
         self._frames.clear()
-        for _ in range(self.n):
+        for _ in range(self._frames.maxlen):
             self._frames.append(frame)
         return self.get()
 
@@ -147,6 +160,7 @@ class FrameStack:
         return self.get()
 
     def get(self) -> np.ndarray:
-        if self._frames[0].ndim == 3:                                 # C x H x W each (depth: 2)
-            return np.concatenate(self._frames, axis=0)
-        return np.stack(self._frames, axis=0)
+        frames = [self._frames[-1 - o] for o in self.offsets]
+        if frames[0].ndim == 3:                                       # C x H x W each (depth: 2)
+            return np.concatenate(frames, axis=0)
+        return np.stack(frames, axis=0)

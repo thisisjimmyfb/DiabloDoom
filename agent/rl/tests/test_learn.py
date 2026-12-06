@@ -323,3 +323,31 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
     off = policy_update(policy, optimizer, None, dict(batch), types.SimpleNamespace(**{**vars(args), "aux_gun_coef": 0.0}),
                         torch.device("cpu"))
     assert "gun_acc" not in off, "--aux-gun-coef 0: off"
+
+
+def test_resume_converts_offsets(tmp_path):
+    """A run trained on the last 3 decisions resumed with --obs-offsets gets
+    the spaced stack: its first conv converted (a still scene acts the same),
+    the rest of its weights as saved, the first conv's Adam moments fresh."""
+    from model import CKPT_NAME, make_optimizer, rng_state, save_checkpoint
+    from learn import setup_learner
+    old = Policy(frames=3)
+    opt = make_optimizer(old, 1e-3)
+    opt.zero_grad()
+    (0 * sum(q.sum() for q in old.parameters())).backward()
+    opt.step()
+    save_checkpoint(tmp_path / CKPT_NAME, {"policy": old.state_dict(), "optimizer": opt.state_dict(), "iteration": 3,
+                                           "total_steps": 0, "total_tics": 0, "rng": rng_state(), "run_id": "x",
+                                           "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True,
+                                           "obs_frames": 3})
+    kept = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None)
+    assert setup_learner(kept, tmp_path, torch.device("cpu"))[0].obs_offsets == (2, 1, 0), "no --obs-offsets: its own"
+    a = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None, obs_offsets=(64, 16, 4, 0))
+    policy, optimizer, *_ = setup_learner(a, tmp_path, torch.device("cpu"))
+    assert policy.obs_offsets == (64, 16, 4, 0) and a.obs_frames == 4
+    assert all(torch.equal(policy.state_dict()[k], v) for k, v in old.state_dict().items() if k != "trunk.0.weight")
+    w, h = DEFAULT_OBS_SIZE
+    frame = torch.randint(0, 256, (1, 2, h, w), dtype=torch.uint8)
+    priv = torch.zeros(1, 2)
+    assert torch.allclose(old(torch.cat([frame] * 3, 1), priv)[0], policy(torch.cat([frame] * 4, 1), priv)[0], atol=1e-5)
+    assert policy.trunk[0].weight not in optimizer.state, "the reshaped conv's moments start fresh"

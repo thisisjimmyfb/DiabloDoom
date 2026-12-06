@@ -55,8 +55,8 @@ def test_export_matches_torch(tmp_path):
     policy = _policy()
     path = export_policy(policy, tmp_path / "p.onnx", iteration=12, run_id="r")
     onnx_p = OnnxPolicy(path)
-    assert (onnx_p.obs_size, onnx_p.obs_depth, onnx_p.obs_map, onnx_p.iteration) == \
-           (policy.obs_size, policy.obs_depth, policy.obs_map, 12)
+    assert (onnx_p.obs_size, onnx_p.obs_depth, onnx_p.obs_map, onnx_p.obs_offsets, onnx_p.iteration) == \
+           (policy.obs_size, policy.obs_depth, policy.obs_map, policy.obs_offsets, 12)
     for n in (1, 3):
         obs = _obs(policy, n)
         with torch.no_grad():
@@ -78,11 +78,12 @@ def test_export_checkpoint(tmp_path):
     policy = _policy()
     ckpt = tmp_path / "doom-runner.pt"
     save_checkpoint(ckpt, {"policy": policy.state_dict(), "iteration": 5, "obs_size": list(policy.obs_size),
-                           "obs_depth": True, "obs_map": True, "obs_frames": policy.obs_frames})
+                           "obs_depth": True, "obs_map": True, "obs_frames": policy.obs_frames,
+                           "obs_offsets": list(policy.obs_offsets)})
     out = export_checkpoint(ckpt)
     assert out == tmp_path / ONNX_NAME
     got = open_policy(out, None)
-    assert isinstance(got, OnnxPolicy) and got.iteration == 5
+    assert isinstance(got, OnnxPolicy) and got.iteration == 5 and got.obs_offsets == policy.obs_offsets
     assert isinstance(open_policy(ckpt, torch.device("cpu")), Policy)
 
 

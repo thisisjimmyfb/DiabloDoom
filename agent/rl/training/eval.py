@@ -299,6 +299,7 @@ def main():
     args.obs_depth = policy.obs_depth
     args.obs_map = policy.obs_map
     args.obs_frames = policy.obs_frames
+    args.obs_offsets = policy.obs_offsets
     if args.iwad:
         watch(args, ckpt, policy, device)
     else:

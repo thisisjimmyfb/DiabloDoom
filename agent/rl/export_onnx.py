@@ -23,7 +23,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from model import (KEYS, ONNX_NAME, Policy, checkpoint_obs_depth, checkpoint_obs_frames, checkpoint_obs_map,
+from model import (KEYS, ONNX_NAME, Policy, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_offsets,
                    checkpoint_obs_size, load_policy_weights)
 
 # FRAMES = 4   # the stack (env.obs.FrameStack, drive.Observer); policy.obs_frames since 2026-12-04
@@ -43,7 +43,8 @@ class Actor(nn.Module):
 def onnx_meta(policy: Policy, iteration: int | None = None, run_id: str | None = None) -> dict[str, str]:
     """The metadata drive.OnnxPolicy reads back (strings, as ONNX keeps them)."""
     meta = {"keys": json.dumps(list(KEYS)), "obs_size": json.dumps(list(policy.obs_size)),
-            "obs_depth": str(int(policy.obs_depth)), "obs_map": str(int(policy.obs_map)), "frames": str(policy.obs_frames)}
+            "obs_depth": str(int(policy.obs_depth)), "obs_map": str(int(policy.obs_map)), "frames": str(policy.obs_frames),
+            "offsets": json.dumps(list(policy.obs_offsets))}
     if iteration is not None:
         meta["iteration"] = str(int(iteration))
     if run_id is not None:
@@ -79,7 +80,7 @@ def export_checkpoint(ckpt_path: Path, out: Path | None = None) -> Path:
     ckpt_path = Path(ckpt_path)
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt), map=checkpoint_obs_map(ckpt),
-                    frames=checkpoint_obs_frames(ckpt))
+                    offsets=checkpoint_obs_offsets(ckpt))
     load_policy_weights(policy, ckpt["policy"])
     return export_policy(policy, out or ckpt_path.with_name(ONNX_NAME), ckpt.get("iteration"), ckpt.get("run_id"))
 
