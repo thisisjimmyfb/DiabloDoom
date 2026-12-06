@@ -484,6 +484,7 @@ fresh_policy_save() {
     if [ -n "$run" ] && [ "$(cat "$POLICY_SAVEDIR/.run" 2>/dev/null)" = "$run" ]; then
         return 0
     fi
+    [ -f "$GAME_LOG" ] && mv -f "$GAME_LOG" "$GAME_LOG.prev"   # a new run, a new driver log
     if [ -d "$POLICY_SAVEDIR" ]; then
         rm -rf "$POLICY_SAVEDIR.prev"
         mv "$POLICY_SAVEDIR" "$POLICY_SAVEDIR.prev"
