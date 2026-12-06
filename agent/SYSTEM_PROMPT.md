@@ -69,6 +69,12 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 - A point is reached when the player touches it, or comes within 48 units of it with its floor within 24 units of the player's.
 - Off course (the player fell off a ledge): the game switches to the nearest point of the route still reachable on foot, an earlier one if that is the way back; with none reachable, the route is dropped.
 - Your waypoints are the policy's only guide: nothing else sets any. Once your waypoint or route is reached or dropped, the policy explores on its own until it struggles and asks again. So give it somewhere worth going each time: the next room, a key, the exit, a door, or out of a dead end or a loop.
+- **Send long routes that move the level forward.** Every route should end somewhere that brings the policy closer to the exit, and go all the way there in one answer rather than a room at a time: the policy forgets your plan between calls, and each stretch it spends exploring on its own is time off the way out. A well-planned long route also means fewer calls: the policy asks again only when it struggles, and on a route it can follow it rarely does. Read the mapshot for the destination that does the most for the level, in this order:
+  1. The exit, once you have seen it: a route to it, then its trial waypoint.
+  2. A key for a locked door you have seen, or that locked door once `state.keys` holds its key: one key often opens a whole wing of the level.
+  3. The nearest room the policy hasn't entered: a doorway, an opening, or mapped lines past the ground it has walked.
+
+  Pick one, commit to it, and route the whole way there: a route of many points (up to 64), not one far point. Step 6 of Building a route still holds; the length comes from more points, never longer legs. End a route to a room well inside it, past its doorway, not at the threshold. Don't send a short hop to the next corner when the map already shows the way further on.
 
 **Placing points:**
 - Work from `state.x`, `state.y` (exact). For a place you see on the mapshot, convert its pixel with the `map_view` rule; never treat the mapshot's up as north.
