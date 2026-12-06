@@ -1026,6 +1026,53 @@ def test_frontier_waypoints():
 
 
 
+def test_frontier_reset():
+    """A frontier waypoint left behind (2026-12-05, frontier_reset_slack): once it
+    is that much farther than when it was placed (a teleport, another branch),
+    a second or more after the last, WAYPOINT FRONTIER goes out again from where
+    the player is -- a new point is a new waypoint, never a reached one; one
+    that comes back the same is kept, not counted again, and now measured from
+    there. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=96.0)
+    sent = []
+    front = lambda: {"event": "frontierpoint", "door": -1, "far": 0}
+    slack = e.cfg.frontier_reset_slack
+    script = iter([
+        ({"waypoint": [100, 0]}, [front()]),                             # placed 100 away
+        ({"x": -slack - 50, "waypoint": [100, 0], "tics": 40}, []),     # teleported: 100 + slack + 50 away
+        ({"x": -slack - 50, "waypoint": [-slack - 350, 0]}, [front()]),  # placed again, 300 away
+        ({"x": -slack - 50, "waypoint": [-slack - 350, 0], "tics": 40}, []),
+        ({"x": 400, "waypoint": [-slack - 350, 0], "tics": 40}, []),    # walked off the other way
+        ({"x": 400, "waypoint": [-slack - 350, 0]}, [front()]),          # placed again: the same point
+        ({"x": 400, "waypoint": [-slack - 350, 0], "tics": 40}, []),
+        ({"x": 400, "waypoint": [-slack - 350, 0], "tics": 40}, []),
+    ])
+
+    def command(line):
+        sent.append(line)
+        st, ev = next(script)
+        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 90}, **st), ev
+    e.engine.command = command
+    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 90}
+    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+    e._best_sectors = e._start_sectors = 0
+    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+    e._type, e._wp_on, e._wp_count, e._wp_gap = "mixed", True, 0, 0
+    e._stack.reset(e._frame())
+    p = ACTIONS.index("PRESS")
+    infos = [e.step(p)[4] for _ in range(8)]
+    fronts = [i for i, line in enumerate(sent) if line.startswith("WAYPOINT FRONTIER")]
+    assert fronts == [0, 2, 5], sent
+    assert infos[3]["waypoints"] == [2, 0] and infos[3]["wp_resets"] == 1
+    assert infos[7]["waypoints"] == [2, 0] and infos[7]["wp_resets"] == 2, "the same point: not a new one"
+    assert e._wp == (-slack - 350, 0) and abs(e._wp_d0 - (slack + 750)) < 1e-6
+    assert all(i["terms"].get("waypoint", 0.0) == 0.0 for i in infos)
+
+
 @pytest.mark.game
 def test_corner_point():
     """The engine's WAYPOINT CORNER (2026-11-29): a cornerpoint event and a

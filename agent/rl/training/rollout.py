@@ -125,6 +125,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
         r["proj_stats"] = list(r["end_info"].get("proj_stats", [0, 0, 0]))      # [fired, hitting any, monsters hit]
         r["hurt_floor_tics"] = int(r["end_info"].get("hurt_floor_tics", 0))   # tics on a damaging floor (2026-12-04)
         r["drill_wp"] = bool(r["end_info"].get("drill_wp", False))   # an aim or proj drill rollout with waypoints (2026-12-05)
+        r["wp_resets"] = int(r["end_info"].get("wp_resets", 0))      # frontier waypoints placed again, left behind (2026-12-05)
         r["band_stats"] = list(r["end_info"].get("band_stats", [0, 0]))   # projectiles with a monster in sight: [fired, in band] (2026-12-04)
     return recs
 
@@ -159,7 +160,7 @@ def rollout_log_rows(recs: list[dict], options: list[dict], labels: list[str], *
             "mode": s1.get("mode"), "keys": s1.get("keys"), "items": r.get("items"),
             "waypoints": r.get("waypoints"), "door_wp": r.get("door_wp"), "shuts": r.get("shuts"), "scenes": r.get("scenes") or None,
             "combat": r.get("combat"), "type": r.get("type"), "fire": r.get("fire_stats"), "gun": GUN_NAMES.get(r.get("gun"), r.get("gun")),
-            "proj": r.get("proj_stats"), "band": r.get("band_stats"), "hurt_floor": r.get("hurt_floor_tics"), "drill_wp": r.get("drill_wp") or None,
+            "proj": r.get("proj_stats"), "band": r.get("band_stats"), "hurt_floor": r.get("hurt_floor_tics"), "drill_wp": r.get("drill_wp") or None, "wp_resets": r.get("wp_resets") or None,
             "actions": dict(zip(ACTIONS, acts.tolist())),
             "wall_start": _clock(r["wall_start"]) if "wall_start" in r else None,
             "wall_end": _clock(r["wall_end"]) if "wall_end" in r else None,

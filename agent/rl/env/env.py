@@ -662,6 +662,11 @@ class EnvConfig:
     # waypoint_place's random sector points, waypoint_count (5) of them, which a
     # portal end paid in full unreached (mixed: 0.24 reached, +81 a rollout).
     mixed_waypoint_place: str = "frontier"
+    # A frontier waypoint left behind (2026-12-05): kept until reached, it was left
+    # far off by a teleport or a turn down another branch. Placed again from where
+    # the player is once it is off the policy's map (DRILL_WP_VIEW) or this many map
+    # units farther than when it was placed; at most once a second.
+    frontier_reset_slack: float = 256.0
     # drill_door_max: int = 384
     # Reached within this many map units of the player (2026-11-20, every
     # type; before, only the engine's touch, as a pickup): the env clears it.
@@ -783,6 +788,9 @@ class DiabloDoomEnv(gym.Env):
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim or proj drill rollout with waypoints (EnvConfig.aim_/proj_waypoint_share)
+        self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
+        self._wp_reset = None                # the frontier waypoint a pending reset replaces
+        self._wp_resets = 0                  # frontier waypoints placed again, left behind (frontier_reset_slack)
         self._wp_count, self._wp_gap = self.cfg.waypoint_count, self.cfg.waypoint_gap
         self._wp_pending = False
         self._wp_door, self._door_wp = False, [0, 0]   # the waypoint is past a door; [set, reached]
@@ -1046,6 +1054,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
+        self._wp_d0, self._wp_reset, self._wp_resets = 0.0, None, 0
         self._wp_door, self._door_wp = False, [0, 0]
         self._shuts = 0
         self._wp_front_sent, self._wp_retry = False, 0
@@ -1108,13 +1117,17 @@ class DiabloDoomEnv(gym.Env):
         # (the door drill's DOORSPOT event handling, until 2026-11-29)
         if self._wp_pending:            # WAYPOINT RANDOM: the point the engine picked, if any
             self._wp_pending = False
+            reset, self._wp_reset = self._wp_reset, None
             if d.get("waypoint") is not None:
                 self._wp = tuple(d["waypoint"])
-                self._wp_stats[0] += 1
+                if "x" in d:
+                    self._wp_d0 = float(np.hypot(self._wp[0] - d["x"], self._wp[1] - d["y"]))
+                same = reset is not None and self._wp == reset   # a reset that found the same point: kept, not a new one
+                self._wp_stats[0] += not same
                 # (WAYPOINT DOOR's doorpoint event too, until 2026-12-03)
                 self._wp_door = self._wp_front_sent and any(      # WAYPOINT FRONTIER past a door (2026-11-25)
                     e.get("event") == "frontierpoint" and e.get("door", -1) >= 0 for e in events)
-                self._door_wp[0] += self._wp_door
+                self._door_wp[0] += self._wp_door and not same
                 self._wp_retry = 0
                 # WAYPOINT FRONTIER (2026-11-25): reached by touch only -- within
                 # waypoint_reach of a small unvisited sector's edge it counted without
@@ -1123,7 +1136,7 @@ class DiabloDoomEnv(gym.Env):
                 # A waypoint on the way (far) keeps waypoint_reach: the next is ~384 units on.
                 self._wp_touch = self._wp_front_sent and not any(
                     e.get("event") == "frontierpoint" and e.get("far") for e in events)
-                if self._wp_front_sent and self._wp == self._wp_last:
+                if self._wp_front_sent and self._wp == self._wp_last and not same:
                     # The one just reached again: none, try again in a second.
                     self._wp_stats[0] -= 1
                     self._door_wp[0] -= self._wp_door
@@ -1489,6 +1502,7 @@ class DiabloDoomEnv(gym.Env):
         info["band_stats"] = list(self._band_stats)
         info["hurt_floor_tics"] = self._hurt_floor_tics
         info["drill_wp"] = self._drill_wp
+        info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)
         info["type"] = self._type
@@ -1677,6 +1691,11 @@ class DiabloDoomEnv(gym.Env):
                 return None
             self._wp_tic, self._route_asked = self._tics, True
             return f"WAYPOINTS ROUTE {int(cfg.waypoint_corner_max)}"
+        if (self._wp is not None and self._type == "mixed" and cfg.mixed_waypoint_place == "frontier"
+                and age >= 35 and self._frontier_strayed(d)):
+            self._wp_reset, self._wp_resets = self._wp, self._wp_resets + 1
+            self._wp_tic, self._wp_pending, self._wp_front_sent = self._tics, True, True
+            return "WAYPOINT FRONTIER"
         if self._wp is not None and cfg.waypoint_every <= 0:
             return None
         if age < (self._wp_gap if self._wp is None else cfg.waypoint_every):
@@ -1718,6 +1737,14 @@ class DiabloDoomEnv(gym.Env):
         r = float(np.hypot(dx, dy))
         rel = np.arctan2(dy, dx) - np.radians(d["angle"])
         return abs(r * np.sin(rel)) > DRILL_WP_VIEW[0] or abs(r * np.cos(rel)) > DRILL_WP_VIEW[1]
+
+    def _frontier_strayed(self, d: dict) -> bool:
+        """The frontier waypoint is left behind (EnvConfig.frontier_reset_slack): off
+        the policy's map, or that much farther than when it was placed."""
+        if "x" not in d:
+            return False
+        r = float(np.hypot(self._wp[0] - d["x"], self._wp[1] - d["y"]))
+        return r > self._wp_d0 + self.cfg.frontier_reset_slack or self._off_map(d, self._wp)
 
     def _drill_wp_due(self, d: dict, age: int) -> str | None:
         """The aim and proj drills' lure (EnvConfig.drill_wp_ring): a WAYPOINT RING
