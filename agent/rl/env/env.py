@@ -75,6 +75,10 @@ ORBITS = frozenset(i for i, a in enumerate(ACTIONS)
 # with the other keys (2026-11-29; alone, overriding them, before).
 # KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE", "CONSULT")   (CONSULT won over everything; removed 2026-11-30)
 KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE")
+# The policy's map, in map units from the player (egocentric, facing up): half its
+# width and height (the engine's RL_MAP_UPP 8 x 320 x 200), less the waypoint
+# marker's half (WP_DISC 7 x 6 pixels). EnvConfig.drill_wp_ring stays inside it.
+DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 # Rollout types (2026-11-20; reset's options["type"]): what the world holds,
 # never how it is scored -- every type has the same reward function.
 #   combat:   the combat drill: map monsters hidden, DRILL ON (one awake
@@ -716,6 +720,20 @@ class EnvConfig:
     # proj_drill_self: int = 1          # the proj drill's: the player's own splash, percent
     proj_drill_self: int = 100        # full (2026-11-28): the game's own splash damage; proj_drill_player_hp makes it survivable instead (1 % before)
     proj_drill_player_hp: int = 10    # the player's max HP multiplier in the proj drill (2026-11-28, the engine's PLAYERHP <mult>)
+    # Waypoints among the aim and proj drills' monsters (2026-12-05): this share of
+    # each one's rollouts (by seed) also get a waypoint, so a waypoint and enemies on
+    # screen meet in training and waypoint_foe applies. A lure, never meant to be
+    # reached: WAYPOINT RING puts it on floor the player can walk to, drill_wp_ring
+    # map units away, else as far as there is floor, at least drill_wp_floor (every
+    # room is visited, so no route); it hops to another such
+    # point once the player is within drill_wp_near, or once it is off the policy's
+    # map (DRILL_WP_VIEW).
+    # proj_waypoint_share: float = 0.33   (the proj drill's alone, earlier that day)
+    proj_waypoint_share: float = 0.20
+    aim_waypoint_share: float = 0.20
+    drill_wp_ring: tuple = (448, 736)  # at most 776 keeps it on the map at any facing
+    drill_wp_near: float = 192.0       # twice waypoint_reach: a step never covers the gap
+    drill_wp_floor: float = 256.0      # a small area: the farthest floor, if this far (else no lure)
     drill_item_unique: int = 50
 
 
@@ -764,6 +782,7 @@ class DiabloDoomEnv(gym.Env):
         self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, 0
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
+        self._drill_wp = False               # an aim or proj drill rollout with waypoints (EnvConfig.aim_/proj_waypoint_share)
         self._wp_count, self._wp_gap = self.cfg.waypoint_count, self.cfg.waypoint_gap
         self._wp_pending = False
         self._wp_door, self._door_wp = False, [0, 0]   # the waypoint is past a door; [set, reached]
@@ -1009,18 +1028,21 @@ class DiabloDoomEnv(gym.Env):
         self._fall_top, self._fall_peak = None, 0.0
         # Waypoints (EnvConfig.waypoints): this group's on or off, from
         # its seed; the first one goes out with the first action.
+        share = {"proj": self.cfg.proj_waypoint_share, "aim": self.cfg.aim_waypoint_share}.get(self._type, 0.0)
+        self._drill_wp = (int(rng_seed) * 3266489917 % 1000) / 1000.0 < share
         if self._type is None:
             self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place == "corner" or
                                                   (int(rng_seed) * 2654435761 % 1000) / 1000.0 >= self.cfg.waypoint_off)
         else:
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "door", "mixed")   (the door drill, until 2026-11-29)
-            self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")
+            # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")   (before the proj drill's, 2026-12-05)
+            self._wp_on = self.cfg.waypoints and (self._type in ("waypoint", "mixed") or self._drill_wp)
         # The waypoint drill: no limit, the next one at once.
         # endless = self._type in ("waypoint", "door")
         endless = self._type == "waypoint" or (   # "door" too until 2026-11-29
             self._type == "mixed" and self.cfg.mixed_waypoint_place == "frontier") or (
-            self._type is None and self.cfg.waypoint_place == "corner")
+            self._type is None and self.cfg.waypoint_place == "corner") or self._drill_wp
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
@@ -1108,7 +1130,8 @@ class DiabloDoomEnv(gym.Env):
                     self._wp, self._wp_door, self._wp_touch, self._wp_retry, self._wp_clear = None, False, False, 35, True
             else:
                 self._wp = None
-                self._wp_retry = 35 if self._wp_front_sent else 0   # no path: try again in a second
+                # self._wp_retry = 35 if self._wp_front_sent else 0   (before the drill lure, 2026-12-05)
+                self._wp_retry = 35 if self._wp_front_sent or self._drill_wp else 0   # no point: try again in a second
         wp = self._wp                     # the waypoint this step ran toward
 
         self.state = d
@@ -1465,6 +1488,7 @@ class DiabloDoomEnv(gym.Env):
         info["proj_stats"] = list(self._proj_stats)
         info["band_stats"] = list(self._band_stats)
         info["hurt_floor_tics"] = self._hurt_floor_tics
+        info["drill_wp"] = self._drill_wp
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)
         info["type"] = self._type
@@ -1643,6 +1667,8 @@ class DiabloDoomEnv(gym.Env):
                 self._wp_count > 0 and self._wp is None and self._wp_stats[0] >= self._wp_count):
             return None
         age = self._tics - self._wp_tic
+        if self._drill_wp:
+            return self._drill_wp_due(d, age)
         # (the door drill's DOORSPOT, the next door when the waypoint behind the last was
         # reached or after door_every tics, 2026-11-24 to 2026-11-29)
         if self._route_mode():
@@ -1681,6 +1707,38 @@ class DiabloDoomEnv(gym.Env):
         self._wp, self._wp_tic = (x, y), self._tics
         self._wp_stats[0] += 1
         return f"WAYPOINT {x} {y}"
+
+    @staticmethod
+    def _off_map(d: dict, pt) -> bool:
+        """pt is off the policy's map (DRILL_WP_VIEW), the player at d; False when
+        d has no position or facing."""
+        if "x" not in d or d.get("angle") is None:
+            return False
+        dx, dy = pt[0] - d["x"], pt[1] - d["y"]
+        r = float(np.hypot(dx, dy))
+        rel = np.arctan2(dy, dx) - np.radians(d["angle"])
+        return abs(r * np.sin(rel)) > DRILL_WP_VIEW[0] or abs(r * np.cos(rel)) > DRILL_WP_VIEW[1]
+
+    def _drill_wp_due(self, d: dict, age: int) -> str | None:
+        """The aim and proj drills' lure (EnvConfig.drill_wp_ring): a WAYPOINT RING
+        when there is none (again a second after one found no point: that clears the
+        lure, so it is never left to be walked to), or when the player is within
+        drill_wp_near of it or it is off the policy's map."""
+        if self._wp is None:
+            if age < self._wp_retry:
+                return None
+        elif "x" in d and d.get("angle") is not None:
+            r = float(np.hypot(self._wp[0] - d["x"], self._wp[1] - d["y"]))
+            if r >= self.cfg.drill_wp_near and not self._off_map(d, self._wp):
+                return None
+            if age < self._wp_retry:
+                return None
+        else:
+            return None
+        lo, hi = self.cfg.drill_wp_ring
+        self._wp_tic, self._wp_pending, self._wp_front_sent = self._tics, True, False
+        return (f"WAYPOINT RING {int(self.np_random.integers(0, 2 ** 31))} {int(lo)} {int(hi)}"
+                f" {int(self.cfg.drill_wp_floor)}")
 
     def _route_mode(self) -> bool:
         """This rollout's waypoints are an engine route (WAYPOINTS ROUTE, 2026-11-29):

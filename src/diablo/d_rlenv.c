@@ -707,7 +707,7 @@ static byte *rl_glift;          // per cell: 1 in a lift or moving-platform sect
 // way around -- routes, path_dist and the corner and frontier points with it.
 #define RL_HURT_COST 1024
 static boolean RL_HurtFloor(const sector_t *s);
-static short *rl_gsec;
+static short *rl_gsec;          // the sector at the cell's centre, -1 not standable
 
 // The cost of the step from cell c in direction d: its length plus the ledge
 // margin of the cell it leaves, its lift and damaging-floor costs.
@@ -720,7 +720,6 @@ static int RL_StepCost(int c, int d)
 
 static int rl_gw, rl_gh, rl_gx0, rl_gy0;   // grid size; origin, map units
 static byte *rl_gedge;          // bit d: the player can step from the cell to neighbour d
-static short *rl_gsec;          // the sector at the cell's centre, -1 not standable (declared above)
 static short *rl_gdoor;         // [cell * 8 + d]: the door sector edge d crosses, -1 none
 static int *rl_gdist;           // distance to the nearest target, -1 none reachable
 static byte *rl_doorok;         // per sector, for the current field: a door the player can pass
@@ -2269,6 +2268,85 @@ boolean RL_SectorPoint(unsigned seed, int min_dist, int *x, int *y)
     free(queue);
     free(seen);
     free(size);
+    return count > 0;
+}
+
+// WAYPOINT RING <seed> <min> <max> [floor] (2026-12-05, the aim and proj drills'
+// waypoints): a cell the player can walk to from where it stands (the path grid's
+// steps, through no door and onto no damaging floor), min_dist..max_dist map units
+// from it in a straight line, seed picking it; with none that far (a small area),
+// one of the farthest quarter of those within max_dist, if at least floor away.
+// False when there is none.
+boolean RL_RingPoint(unsigned seed, int min_dist, int max_dist, int floor_dist, int *x, int *y)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    int n, start, head = 0, tail = 0, count = 0, c, d;
+    int *queue;
+    byte *seen;
+
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist)
+        return false;
+    if (rl_graph_dirty || rl_graph_for != sectors)
+        RL_BuildGraph(mo);
+    if (rl_gsec == NULL)
+        return false;
+    n = rl_gw * rl_gh;
+    {
+        int px = ((mo->x >> FRACBITS) - rl_gx0) / RL_CELL, py = ((mo->y >> FRACBITS) - rl_gy0) / RL_CELL;
+        if (px < 0 || py < 0 || px >= rl_gw || py >= rl_gh || rl_gsec[py * rl_gw + px] < 0)
+            return false;
+        start = py * rl_gw + px;
+    }
+    queue = malloc(n * sizeof(int));
+    seen = calloc(n, 1);
+    queue[tail++] = start;
+    seen[start] = 1;
+    while (head < tail)
+    {
+        int cur = queue[head++];
+        for (d = 0; d < 8; d++)
+        {
+            int nc = (cur / rl_gw + rl_dy[d]) * rl_gw + cur % rl_gw + rl_dx[d];
+            if (!(rl_gedge[cur] & (1 << d)) || rl_gdoor[cur * 8 + d] >= 0 || seen[nc]
+                || rl_gsec[nc] < 0 || RL_HurtFloor(&sectors[rl_gsec[nc]]))
+                continue;
+            seen[nc] = 1;
+            queue[tail++] = nc;
+        }
+    }
+    {
+        double far2 = 0.0, lo2 = (double) min_dist * min_dist, hi2 = (double) max_dist * max_dist;
+        int pass;
+        for (pass = 0; pass < 2 && count == 0; pass++)
+        {
+            if (pass == 1)               // none in the band: the farthest quarter (by distance), at least floor
+            {
+                lo2 = far2 * 0.5625;     // (0.75 r)^2
+                if (lo2 < (double) floor_dist * floor_dist)
+                    lo2 = (double) floor_dist * floor_dist;
+                if (far2 < lo2)
+                    break;
+            }
+            for (c = 0; c < tail; c++)   // the band's cells to the front of the queue
+            {
+                double dx = (RL_CellX(queue[c]) - mo->x) / (double) FRACUNIT;
+                double dy = (RL_CellY(queue[c]) - mo->y) / (double) FRACUNIT;
+                double r2 = dx * dx + dy * dy;
+                if (r2 <= hi2 && r2 > far2)
+                    far2 = r2;
+                if (r2 >= lo2 && r2 <= hi2)
+                    queue[count++] = queue[c];
+            }
+        }
+    }
+    if (count > 0)
+    {
+        int pick = queue[(seed * 2654435761u >> 8) % (unsigned) count];
+        *x = RL_CellX(pick) >> FRACBITS;
+        *y = RL_CellY(pick) >> FRACBITS;
+    }
+    free(queue);
+    free(seen);
     return count > 0;
 }
 

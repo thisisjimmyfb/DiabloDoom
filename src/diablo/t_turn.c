@@ -2556,6 +2556,24 @@ static void cmd_dispatch_one(const char *cmd)
             else
                 printf("[WAYPOINT] frontier: no path to an unvisited room\n");
         }
+        else if (!strncmp(cmd, "WAYPOINT RING ", 14))
+        {
+            // WAYPOINT RING <seed> <min> <max> [floor] (2026-12-05, the aim and proj
+            // drills'): a point the player can walk to, min..max away, else among the
+            // farthest at least floor (default min) away (RL_RingPoint); none clears the
+            // waypoint (a lure left in place could be walked to).
+            int lo = 0, hi = 0, fl = -1, got = sscanf(cmd + 14, "%u %d %d %d", &seed, &lo, &hi, &fl);
+            if (got >= 3 && RL_RingPoint(seed, lo, hi, got >= 4 ? fl : lo, &x, &y))
+            {
+                D_WaypointSet(x, y);
+                printf("[WAYPOINT] ring %d %d\n", x, y);
+            }
+            else
+            {
+                D_WaypointClear();
+                printf("[WAYPOINT] ring: no point %d..%d away, cleared\n", lo, hi);
+            }
+        }
         else if (cmd[8] != '\0' && !strncmp(cmd + 9, "RANDOM ", 7) && sscanf(cmd + 16, "%u", &seed) == 1)
         {
             int min = 0;

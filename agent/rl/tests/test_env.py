@@ -1025,6 +1025,7 @@ def test_frontier_waypoints():
     assert e._wp is None and e._wp_retry == 35
 
 
+
 @pytest.mark.game
 def test_corner_point():
     """The engine's WAYPOINT CORNER (2026-11-29): a cornerpoint event and a
@@ -1996,6 +1997,71 @@ def test_waypoint_drill_hurt():
         sent.clear()
         e.reset(options={"seed": 5, "type": "waypoint"})
         assert not any(l.startswith("SPOT HURT") for l in sent), sent
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_drill_waypoints():
+    """Waypoints in the aim and proj drills (2026-12-05), a lure never meant to be
+    reached: with the drill's share 1 a rollout gets one (WAYPOINT RING) on floor
+    drill_wp_ring away and says so (info["drill_wp"]); it hops to a new point
+    once the player is within drill_wp_near, not counted as reached, and once it
+    is off the policy's map (DRILL_WP_VIEW: wider than tall); with share 0 none;
+    melee never."""
+    from pathlib import Path
+    from env.env import DRILL_WP_VIEW
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 9", iwad=str(wad)), max_tics=100000,
+                                waypoints=True, proj_waypoint_share=1.0, aim_waypoint_share=1.0))
+    sent = []
+    command = e.engine.command
+
+    def logged(line):
+        sent.append(line)
+        return command(line)
+    e.engine.command = logged
+    stay = ACTIONS.index("PRESS")
+
+    def run(kind, n=10):
+        sent.clear()
+        e.reset(options={"seed": 3, "type": kind})
+        info = None
+        for _ in range(n):
+            info = e.step(stay)[4]
+        return info
+    try:
+        lo, hi = e.cfg.drill_wp_ring
+        for kind in ("proj", "aim"):
+            info = run(kind)
+            s = info["state"]
+            assert info["drill_wp"] and any(l.startswith("WAYPOINT RING") for l in sent), (kind, sent[-20:])
+            assert s.get("waypoint") is not None and e._wp == tuple(s["waypoint"]), kind
+            assert lo - 32 <= np.hypot(s["waypoint"][0] - s["x"], s["waypoint"][1] - s["y"]) <= hi + 32, kind   # FREEDOOM1 E1M9: room for the band
+        # Too close: a new point every step, never reached.
+        first = e._wp
+        e.cfg.drill_wp_near = 10000.0
+        seen = {first}
+        for _ in range(4):
+            info = e.step(stay)[4]
+            seen.add(e._wp)
+        assert len(seen) > 2 and info["waypoints"][1] == 0, (seen, info["waypoints"])
+        e.cfg.drill_wp_near = 192.0
+        # Off the map: the map is wider than tall, so 1000 units ahead is off it, to the side on it.
+        s = e.state
+        ang = np.radians(s["angle"])
+        far = lambda a: (s["x"] + 1000 * np.cos(ang + a), s["y"] + 1000 * np.sin(ang + a))
+        assert DRILL_WP_VIEW[1] < 1000 < DRILL_WP_VIEW[0]
+        e._wp, e._wp_pending, e._wp_retry = far(np.pi / 2), False, 0
+        assert e._drill_wp_due(s, 100) is None, "to the side: on the map"
+        e._wp = far(0.0)
+        assert (e._drill_wp_due(s, 100) or "").startswith("WAYPOINT RING"), "ahead: off the map"
+        assert not run("melee")["drill_wp"] and not any(l.startswith("WAYPOINT") for l in sent)
+        e.cfg.proj_waypoint_share = e.cfg.aim_waypoint_share = 0.0
+        for kind in ("proj", "aim"):
+            assert not run(kind)["drill_wp"] and not any(l.startswith("WAYPOINT") for l in sent), kind
     finally:
         e.close()
 

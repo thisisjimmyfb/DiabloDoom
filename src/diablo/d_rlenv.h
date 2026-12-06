@@ -63,6 +63,7 @@ void RL_EmitState(const char *why, int tics);
 // WAYPOINT RANDOM: a random standable point of the player's current
 // sector (the part it can walk to within it), min_dist or more away.
 boolean RL_SectorPoint(unsigned seed, int min_dist, int *x, int *y);
+boolean RL_RingPoint(unsigned seed, int min_dist, int max_dist, int floor_dist, int *x, int *y);   // WAYPOINT RING (2026-12-05)
 
 // DOORSPOT (2026-11-24, the door drill): the player teleported in front of
 // a random closed door it can open, facing it, the waypoint behind it.

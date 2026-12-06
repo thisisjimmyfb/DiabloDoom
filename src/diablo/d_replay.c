@@ -48,6 +48,7 @@
 #include "m_argv.h"
 #include "d_rlenv.h"
 #include "d_waypoint.h"
+#include "w_wad.h"      // W_CacheLumpName (PLAYPAL)
 
 // Declared here once (their definitions' headers aren't included).
 boolean D_OnMuseVM(void);   // d_progress.c
@@ -383,7 +384,6 @@ static int framedump_write(const char *name, const byte *src, const byte *pal)
 int D_ReplayDumpFrames(const char *stem, int count, int span)
 {
 #ifdef HAVE_LIBPNG
-    extern byte *W_CacheLumpName(const char *name, int tag);
     byte *pal;
     int n, start, i, k, written = 0;
     char name[256];
@@ -1667,7 +1667,6 @@ int D_ReplaySaveMP4(const char *filename)
 #endif
     }
     {
-        extern byte *W_CacheLumpName(const char *name, int tag);
         byte *pal = W_CacheLumpName("PLAYPAL", 1);
         if (pal)
             memcpy(job->palette, pal, 256 * 3);
