@@ -86,7 +86,8 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 3. Mark a point at every place the path turns, at each door (one in front, one past it), at the foot and the top of stairs or a ramp, and on long straight stretches every 100 to 300 units.
 4. Convert each mapshot pixel to map coordinates with the `map_view` rule.
 5. Check every leg, player to the first point included, is a straight walk on floor it can walk.
-6. Send the points in walking order, the destination last, on one line.
+6. Keep every point near the one before it: the first within about 300 units of the player, and no leg longer than about 300 units. The policy follows a route best when its current point is close by: it learned on routes with points at most about 384 units apart, and a point far off can drop beyond the edge of its automap, where it cannot see it. Split a long leg with extra points rather than sending one far point.
+7. Send the points in walking order, the destination last, on one line.
 
 Example: the player stands at (1024, -512) in a hall; the door out is to its east past a pillar, and the room beyond turns north. Around the pillar, through the door, then north:
 `WAYPOINTS 1180 -420 1400 -420 1490 -420 1600 -420 1600 -200`
