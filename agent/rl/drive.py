@@ -466,6 +466,8 @@ class Consult:
         n = self.n
         self.n += 1
         res.consults[why] = res.consults.get(why, 0) + 1
+        if engine.cfg.capture_dir:
+            engine.command("REPLAYSKIP 1")    # the consult's frames stay out of the replay (2026-12-06)
         # The recent frames replace the screenshot (2026-12-04, FRAMEDUMP): the
         # last is the screen at the call. A loot request shows the backpack: the
         # inventory opened after the mapshot (the character screen would show
@@ -636,6 +638,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                         if d.get("inventory"):                   # never drive with the character screen up
                             log("[drive] closing the inventory left open")
                             d, _ = _latest(engine, *engine.command("INVENTORY"))
+                        if engine.cfg.capture_dir:
+                            d, _ = _latest(engine, *engine.command("REPLAYSKIP 0"))
                         if frozen_at is not None:
                             res.timing["frozen"] += time.monotonic() - frozen_at
                             if cfg.lockstep:

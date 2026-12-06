@@ -155,6 +155,10 @@ static int replay_count = 0;
 // saved MP4 variable-frame-rate instead of assumed-35fps.
 static uint32_t replay_frame_ts[REPLAY_MAXFRAMES];
 static int replay_frame_audio[REPLAY_MAXFRAMES];
+// Consult frames (2026-12-06, REPLAYSKIP): kept in the ring for FRAMEDUMP,
+// left out of the MP4s, their audio not taken.
+static byte replay_frame_skip[REPLAY_MAXFRAMES];
+static volatile int replay_skip = 0;
 static int replay_autocapture = 0;   // -autocapture: save every segment
 // Frames in the ring since the last capture restart, capped at a full ring
 // (2026-12-04, FRAMEDUMP): a segment save clears replay_count but leaves
@@ -165,6 +169,11 @@ static volatile int replay_encode_busy = 0;  // an encode job is in flight
 void D_ReplaySetAutoCapture(int on)
 {
     replay_autocapture = on;
+}
+
+void D_ReplaySkip(int on)
+{
+    replay_skip = on;
 }
 
 // Pending capture-restart request (see D_ReplayRequestRestartOnLoad).
@@ -249,7 +258,7 @@ void D_ReplayAudioHook(void *udata, uint8_t *stream, int len)
     int samples = len / 2; // 16-bit samples (stereo interleaved)
     int i;
     (void)udata;
-    if (!replay_audio_buf)
+    if (!replay_audio_buf || replay_skip)
         return;
     for (i = 0; i < samples; i++) {
         // Ring buffer holds interleaved stereo samples.
@@ -284,6 +293,7 @@ void D_ReplayTick(void)
     else
         replay_frame_ts[replay_head] = (uint32_t)I_GetTimeMS();
     replay_frame_audio[replay_head] = replay_audio_write;
+    replay_frame_skip[replay_head] = (byte)replay_skip;
     memcpy(replay_buffer + (replay_head * REPLAY_FRAME_SIZE),
            I_VideoBuffer, REPLAY_FRAME_SIZE);
     // The waypoint skull, in the video only (2026-12-03): the scene the
@@ -1544,14 +1554,30 @@ int D_ReplaySaveMP4(const char *filename)
         uint32_t ts[REPLAY_MAXFRAMES];
         int aud[REPLAY_MAXFRAMES];
         uint32_t prev_dur_ms = (uint32_t)(90000 / REPLAY_FPS / 90);
+        uint32_t cut = 0;    // the skipped frames' time so far
+        int kept = 0;
         for (i = 0; i < n; i++) {
             int idx = (replay_head - n + i + REPLAY_MAXFRAMES * 2) % REPLAY_MAXFRAMES;
-            memcpy(job->video + (size_t)i * REPLAY_FRAME_SIZE,
+            if (replay_frame_skip[idx]) {    // a consult frame: out, its time closed up
+                if (i + 1 < n)
+                    cut += replay_frame_ts[(idx + 1) % REPLAY_MAXFRAMES] - replay_frame_ts[idx];
+                continue;
+            }
+            memcpy(job->video + (size_t)kept * REPLAY_FRAME_SIZE,
                    replay_buffer + (size_t)idx * REPLAY_FRAME_SIZE,
                    REPLAY_FRAME_SIZE);
-            ts[i] = replay_frame_ts[idx];
-            aud[i] = replay_frame_audio[idx];
+            ts[kept] = replay_frame_ts[idx] - cut;
+            aud[kept] = replay_frame_audio[idx];
+            kept++;
         }
+        if (kept == 0) {
+            free(job->video);
+            free(job->frame_durs);
+            free(job);
+            replay_count = 0;
+            return 1;
+        }
+        n = job->n = kept;
         for (i = 0; i < n; i++) {
             uint32_t dur_ms;
             if (i + 1 < n) {

@@ -2941,6 +2941,12 @@ static void cmd_dispatch_one(const char *cmd)
         else
             printf("[SEED] usage: SEED <0-255>\n");
     }
+    else if (!strncmp(cmd, "REPLAYSKIP ", 11))
+    {
+        // REPLAYSKIP 1|0 (2026-12-06, drive.py's consults): frames kept for
+        // FRAMEDUMP but left out of the replay MP4s.
+        D_ReplaySkip(atoi(cmd + 11) != 0);
+    }
     else if (!strcmp(cmd, "REPLAY"))
     {
         // Dump the last 15 seconds of gameplay to MP4 (MJPEG).
