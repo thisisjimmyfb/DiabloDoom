@@ -462,6 +462,7 @@ class Consult:
         the decision after the last command's tic."""
         n = self.n
         self.n += 1
+        res.consults[why] = res.consults.get(why, 0) + 1
         # The recent frames replace the screenshot (2026-12-04, FRAMEDUMP): the
         # last is the screen at the call. A loot request shows the backpack: the
         # inventory opened after the mapshot (the character screen would show
@@ -560,6 +561,17 @@ class DriveResult:
     wp_stats: list = field(default_factory=lambda: [0, 0])      # [set, reached], whoever set them
     practice: dict = field(default_factory=lambda: dict(seen=0, spawned=0, picked=0, uniques=0))
     saves: int = 0
+    # The harness's own time (2026-12-05), wall-clock seconds summed over the run
+    # (run_summary): infer the policy (decide, every call), obs the frame stack and
+    # automap after a step, engine the step's send and wait for the game, sleep
+    # lockstep's hold to game speed, frozen waiting for the VLM, wall the run.
+    timing: dict = field(default_factory=lambda: dict(infer=0.0, obs=0.0, engine=0.0, sleep=0.0,
+                                                      frozen=0.0, wall=0.0))
+    infers: int = 0                   # decide calls (steps and combat-dropped ones)
+    late: int = 0                     # lockstep steps already behind game speed (no hold)
+    consults: dict = field(default_factory=dict)   # why -> requests
+    inbox: int = 0                    # outside commands run (RESUME not counted)
+    reloads: int = 0                  # LOADs and RESPAWNs (inbox and after deaths)
 
 
 def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dict]]:
@@ -592,6 +604,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
+    t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
@@ -619,13 +632,17 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                         if d.get("inventory"):                   # never drive with the character screen up
                             log("[drive] closing the inventory left open")
                             d, _ = _latest(engine, *engine.command("INVENTORY"))
-                        if frozen_at is not None and cfg.lockstep:
-                            t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
+                        if frozen_at is not None:
+                            res.timing["frozen"] += time.monotonic() - frozen_at
+                            if cfg.lockstep:
+                                t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
                         frozen_at = None
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
                 log(f"[drive] inbox: {line}")
+                res.inbox += 1
+                res.reloads += line.split()[0] in ("LOAD", "RESPAWN")
                 looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
                 log_from = (engine.workdir / "log.txt").stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
@@ -662,6 +679,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 again = "RESPAWN" if slot is None else f"LOAD {slot}"
                 log(f"[drive] the player died ({res.deaths}); {again}")
                 engine.send(again)
+                res.reloads += 1
                 d, _ = _latest(engine, *engine.wait_decision())
                 obs = obs_maker.reset()
                 give_gun = cfg.give_gun and again == "RESPAWN"
@@ -671,7 +689,10 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 continue
             # keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
             #                    device, cfg.temperature)   (a Policy alone until 2026-12-03)
+            t0 = time.perf_counter()
             a = decide(policy, obs, d, device, cfg.temperature, act_rng)
+            res.timing["infer"] += time.perf_counter() - t0
+            res.infers += 1
             if d.get("mode") != EXPLORE:
                 # Combat (turn-based only): in training every action is dropped here.
                 dropped += 1
@@ -693,16 +714,27 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if pre:
                 line = f"{pre};{line}"
             # (a periodic SAVE {SAVE_SLOT} here until 2026-12-03: the VLM's decision now, through the inbox)
+            t0 = time.perf_counter()
             engine.send(line)
             res.counts[a] += 1
             prev = d
             d, events = _latest(engine, *engine.wait_decision())
+            t1 = time.perf_counter()
             obs = obs_maker.push()
+            t2 = time.perf_counter()
+            res.timing["engine"] += t1 - t0
+            res.timing["obs"] += t2 - t1
             res.n += 1
             step_tics = max(int(d.get("tics") or 0), 0)
             res.tics += step_tics
             if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
-                time.sleep(max(0.0, res.tics / 35.0 - (time.monotonic() - t_start)))
+                # time.sleep(max(0.0, res.tics / 35.0 - (time.monotonic() - t_start)))   (before the timing, 2026-12-05)
+                hold = res.tics / 35.0 - (time.monotonic() - t_start)
+                if hold > 0:
+                    time.sleep(hold)
+                    res.timing["sleep"] += hold
+                else:
+                    res.late += 1
             # Reached: only the waypoint counted as set (wp_cur), once.
             if wp_cur is not None and any(ev.get("event") == "waypoint_reached" for ev in events):
                 res.wp_stats[1] += 1
@@ -754,8 +786,39 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
         else:
             log(f"[drive] game error: {e}")
             res.why = "game error"
+    if frozen_at is not None:         # stopped waiting for the VLM
+        res.timing["frozen"] += time.monotonic() - frozen_at
+    res.timing["wall"] = time.monotonic() - t_wall
     res.last = d
     return res
+
+
+def run_summary(res: DriveResult, policy=None, lockstep: bool = True) -> list[str]:
+    """The run's harness report (2026-12-05), for the end of a drive: the policy's
+    inference time a decision and a tic, where the rest of the wall time went, the
+    pace against game speed, and the consults, inbox and reloads."""
+    t, ms = res.timing, lambda s, n: 1000.0 * s / n if n else 0.0
+    game_s, wall = res.tics / 35.0, t["wall"]
+    playing = max(wall - t["frozen"], 1e-9)          # wall time the game was running
+    kind = "onnxruntime (CPU)" if isinstance(policy, OnnxPolicy) else (
+        f"torch ({next(policy.parameters()).device})" if policy is not None else "?")
+    tpd = res.tics / res.n if res.n else 0.0
+    lines = [
+        f"[summary] policy {kind}: {res.infers} inferences, {ms(t['infer'], res.infers):.2f} ms each, "
+        f"{ms(t['infer'], res.tics):.2f} ms a tic ({tpd:.1f} tics a decision)",
+        f"[summary] a decision: engine step {ms(t['engine'], res.n):.2f} ms, obs {ms(t['obs'], res.n):.2f} ms, "
+        f"inference {ms(t['infer'], res.n):.2f} ms" + (f", lockstep hold {ms(t['sleep'], res.n):.2f} ms" if lockstep else ""),
+        f"[summary] time: wall {wall:.1f} s = playing {playing:.1f} s + waiting for the VLM {t['frozen']:.1f} s; "
+        f"game {game_s:.1f} s, {game_s / playing:.2f}x game speed while playing"
+        + (f"; {res.late}/{res.n} steps behind game speed" if lockstep else ""),
+        f"[summary] harness overhead (playing, outside engine, obs, inference and hold): "
+        f"{max(playing - t['engine'] - t['obs'] - t['infer'] - t['sleep'], 0.0):.1f} s",
+        f"[summary] consults {sum(res.consults.values())}"
+        + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(res.consults.items())) + ")" if res.consults else "")
+        + (f", {t['frozen'] / sum(res.consults.values()):.1f} s average wait" if res.consults else "")
+        + f"; inbox commands {res.inbox}; saves {res.saves}; reloads {res.reloads}; walked {res.dist:.0f} units",
+    ]
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -867,6 +930,8 @@ def main(argv=None) -> int:
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "
         f"saves {res.saves}, waypoints {res.wp_stats[1]}/{res.wp_stats[0]}")
+    for line in run_summary(res, policy, args.lockstep):
+        log(line)
     # (a SAVE {SAVE_SLOT} before closing on QUIT / stop / interrupt until 2026-12-03: the driver never saves on its own)
     engine.close()
     return {"game error": GAME_ERROR, "reached the exit": EXIT_REACHED, "the game was quit": GAME_QUIT}.get(res.why, 0)

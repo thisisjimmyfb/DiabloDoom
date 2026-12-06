@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, write_png
+from drive import SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, write_png
 from env.engine import DEFAULT_IWAD
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -217,3 +217,15 @@ def test_farm_driver(tmp_path, checkpoint):
                           capture_output=True, text=True, timeout=300).stdout
     assert f"loading slot {SAVE_SLOT}" in out2 and "stopped after 20 decisions" in out2, out2[-3000:]
     assert "saves 0," in out2 and "SAVE" not in out2.split("stopped after")[1], "the driver never saves on its own"
+
+
+def test_run_summary():
+    """run_summary (2026-12-05): inference time a decision and a tic from the
+    run's sums, the VLM's wait taken out of the pace, consults by why."""
+    res = DriveResult(n=100, tics=400, infers=110, late=3, consults={"timer": 2, "spawn": 1}, inbox=4, reloads=1)
+    res.timing.update(infer=0.22, obs=0.1, engine=0.3, sleep=10.0, frozen=30.0, wall=42.0)
+    text = "\n".join(run_summary(res))
+    assert "110 inferences, 2.00 ms each, 0.55 ms a tic (4.0 tics a decision)" in text
+    assert "playing 12.0 s + waiting for the VLM 30.0 s" in text and "0.95x game speed" in text
+    assert "3/100 steps behind" in text
+    assert "consults 3 (spawn 1, timer 2), 10.0 s average wait" in text
