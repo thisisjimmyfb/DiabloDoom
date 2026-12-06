@@ -34,6 +34,7 @@
 #include "i_swap.h"
 #include "g_game.h"
 #include "d_replay.h"
+#include "i_sound.h"
 #include "p_local.h"
 #include "r_main.h"
 #include "m_misc.h"
@@ -1541,6 +1542,8 @@ static boolean rl_decision_due(void)
 static void rl_decision_point(void)
 {
     struct pollfd pfd;
+    boolean paused = false;
+    int n;
 
     if (!rl_decision_due())
         return;
@@ -1556,10 +1559,19 @@ static void rl_decision_point(void)
     while (cmd_q_count == 0)
     {
         pfd.revents = 0;
-        if (poll(&pfd, 1, -1) < 0 && errno != EINTR)
+        // if (poll(&pfd, 1, -1) < 0 && errno != EINTR)   (sound played on through a wait, until 2026-12-06)
+        n = poll(&pfd, 1, paused ? -1 : 100);
+        if (n < 0 && errno != EINTR)
             break;
+        if (n == 0)
+        {
+            I_PauseAudio(true);     // a consult wait: freeze sound and music with the game
+            paused = true;
+        }
         cmd_ingest();
     }
+    if (paused)
+        I_PauseAudio(false);
 }
 
 // -rldrive: the same decision points, published without blocking -- the

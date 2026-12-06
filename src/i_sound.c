@@ -290,6 +290,19 @@ void I_ShutdownSound(void)
     }
 }
 
+// The whole audio device, sound effects and music alike (-rlenv's consult waits).
+void I_PauseAudio(boolean paused)
+{
+#ifndef DISABLE_SDL2MIXER
+    if (Mix_QuerySpec(NULL, NULL, NULL))
+#if SDL_MIXER_VERSION_ATLEAST(2, 8, 0)
+        Mix_PauseAudio(paused ? 1 : 0);
+#else
+        SDL_PauseAudio(paused ? 1 : 0);
+#endif
+#endif
+}
+
 int I_GetSfxLumpNum(sfxinfo_t *sfxinfo)
 {
     if (sound_module != NULL)
