@@ -404,6 +404,13 @@ class RewardConfig:
     # damaging floor's edge (EnvConfig.drill_hurt_share).
     # hurt_floor: float = -2.0
     hurt_floor: float = -10.0 / 35    # a second on it (35 tics) wipes out a door's mechanism reward (+10)
+    # Stepping onto a damaging floor costs this, stepping off pays it back, in the
+    # hurt_floor term (2026-12-06; the state's hurt_floor flag; not across a
+    # teleport, a death or the exit). Chained: the moves that got the player off
+    # share the bonus, and the ones that got it on, the cost -- on the per-tic
+    # cost alone, a policy on the floor seconds from its edge paid the same
+    # whatever it did. 0: off.
+    hurt_edge: float = 10.0
     # Combat (2026-11-18), half again as much as the maze run (a kill
     # 22.5 against a new sector's 15; hits, health and death x1.5 too):
     # damage per a monster's full HP dealt (so a kill pays the same for
@@ -776,6 +783,7 @@ class DiabloDoomEnv(gym.Env):
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
         self._hurt_floor_tics = 0            # tics on a damaging floor (2026-12-04)
+        self._hurt_edges = [0, 0]            # steps onto and off a damaging floor (RewardConfig.hurt_edge)
         self._nstep, self._proj_step = 0, {}
         self._track_paid = -1             # the last step track credited (or passed over)
         self._pellets_ok = False          # the engine reports shots by pellet (RewardConfig.aim_per_pellet)
@@ -1025,6 +1033,7 @@ class DiabloDoomEnv(gym.Env):
         self._proj_stats = [0, 0, 0]         # projectiles: [fired, ended hitting any, monsters hit]
         self._band_stats = [0, 0]            # projectiles fired with a monster in sight: [fired, from in the gun's RANGE_BANDS] (2026-12-04)
         self._hurt_floor_tics = 0            # tics on a damaging floor (2026-12-04)
+        self._hurt_edges = [0, 0]            # steps onto and off a damaging floor (RewardConfig.hurt_edge)
         self._track_paid = -1
         self._press_foe = 0
         self._deaths = 0
@@ -1402,6 +1411,12 @@ class DiabloDoomEnv(gym.Env):
         if floor_tics:
             add("hurt_floor", rc.hurt_floor * floor_tics)
             self._hurt_floor_tics += floor_tics
+        on = bool(d.get("hurt_floor"))
+        if rc.hurt_edge and on != bool(prev.get("hurt_floor")) and not jump and d.get("hp", 1) > 0 \
+                and not any(e.get("event") == "exit" for e in events) \
+                and not ("x" in prev and "x" in d and np.hypot(d["x"] - prev["x"], d["y"] - prev["y"]) > 64):
+            add("hurt_floor", -rc.hurt_edge if on else rc.hurt_edge)
+            self._hurt_edges[0 if on else 1] += 1
         hp = max(d.get("hp", self._prev_hp), 0)
         self._prev_hp = hp
 
@@ -1501,6 +1516,7 @@ class DiabloDoomEnv(gym.Env):
         info["proj_stats"] = list(self._proj_stats)
         info["band_stats"] = list(self._band_stats)
         info["hurt_floor_tics"] = self._hurt_floor_tics
+        info["hurt_edges"] = list(self._hurt_edges)
         info["drill_wp"] = self._drill_wp
         info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage

@@ -1026,6 +1026,52 @@ def test_frontier_waypoints():
 
 
 
+def test_hurt_edge():
+    """hurt_edge (2026-12-06): stepping onto a damaging floor (the state's
+    hurt_floor flag) costs it and stepping off pays it back, in the chained
+    hurt_floor term, counted in hurt_edges; never across a teleport (over 64
+    units in a step), a death or the exit. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, waypoint=0,
+                        waypoint_look_approach=0, hurt_floor=0, hurt_edge=10.0)
+    def run(steps):
+        e = make_env(rewards=only, max_tics=100000)
+        script = iter(steps)
+
+        def command(line):
+            st, ev = next(script)
+            return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0}, **st), ev
+        e.engine.command = command
+        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+        e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0}
+        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+        e._best_sectors = e._start_sectors = 0
+        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+        e._type, e._wp_on = "mixed", False
+        e._stack.reset(e._frame())
+        got = []
+        for _ in steps:
+            out = e.step(ACTIONS.index("PRESS"))
+            got.append(out[4]["terms"].get("hurt_floor", 0.0))
+            if out[2] or out[3]:
+                break
+        return e, got, out[4]["hurt_edges"]
+    e, got, edges = run([
+        ({"x": 10, "hurt_floor": True}, []),            # on: -10
+        ({"x": 20, "hurt_floor": True}, []),            # still on: nothing
+        ({"x": 30}, []),                                 # off: +10
+        ({"x": 500, "hurt_floor": True}, []),           # teleported on: nothing
+        ({"x": 1000}, []),                               # teleported off: nothing
+        ({"x": 1010, "hurt_floor": True}, []),          # on: -10
+        ({"x": 1020, "hp": 0}, []),                      # off by dying: nothing
+    ])
+    assert got == [-10.0, 0.0, 10.0, 0.0, 0.0, -10.0, 0.0], got
+    assert edges == [2, 1]
+    _, got, _ = run([({"x": 10, "hurt_floor": True}, []), ({"x": 20}, [{"event": "exit"}])])
+    assert got == [-10.0, 0.0], "off by the exit: nothing"
+    assert "hurt_floor" not in e.cfg.rewards.immediate, "chained"
+
+
 def test_frontier_reset():
     """A frontier waypoint left behind (2026-12-05, frontier_reset_slack): once it
     is that much farther than when it was placed (a teleport, another branch),
