@@ -19,6 +19,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>   // qsort (AM_drawHurtFloors)
 
 #include "deh_main.h"
 
@@ -930,6 +931,10 @@ void AM_Ticker (void)
 
     if (!automapactive)
 	return;
+    // No player to follow (2026-12-05): a training game crashed here, in
+    // AM_doFollowPlayer, with plr or plr->mo NULL.
+    if (plr == NULL || plr->mo == NULL)
+	return;
 
     amclock++;
 
@@ -1695,6 +1700,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
 void AM_Drawer (void)
 {
     if (!automapactive) return;
+    if (plr == NULL || plr->mo == NULL) return;   // as AM_Ticker (2026-12-05)
 
     AM_setRotation();
     AM_clearFB(BACKGROUND);
