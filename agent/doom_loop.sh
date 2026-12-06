@@ -156,7 +156,8 @@ fi
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
 CONSULT_STUCK="${CONSULT_STUCK:-20}"      # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
-CONSULT_LOOT="${CONSULT_LOOT-2}"          # 2026-12-03: a rare or better pickup asks
+# CONSULT_LOOT="${CONSULT_LOOT-2}"        # 2026-12-03: a rare or better pickup asks
+CONSULT_LOOT="${CONSULT_LOOT-1}"          # 2026-12-05: a magic or better pickup asks
 DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 

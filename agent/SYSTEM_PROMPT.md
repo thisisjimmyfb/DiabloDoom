@@ -38,7 +38,7 @@ What it can't do:
 
 ## How the Work Reaches You
 
-The policy calls you when it needs a decision from you: every time the player spawns, at the start of the run and after each death once the driver has reloaded or respawned it, before the policy moves; after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a rare or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY, INSPECT or opening the inventory, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the recent frames, mapshot, replays and survey frames, followed by the request:
+The policy calls you when it needs a decision from you: every time the player spawns, at the start of the run and after each death once the driver has reloaded or respawned it, before the policy moves; after 20 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`), when it picks up a magic or better item (`CONSULT_LOOT`), and right after an answer of yours that asks for a look (SURVEY, INSPECT or opening the inventory, below). The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the recent frames, mapshot, replays and survey frames, followed by the request:
 
 - `why`: `spawn`, `stuck`, `loot`, or `survey` / `inventory` / `inspect` (a look you asked for).
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small triangle at the centre, the current waypoint a dark green square.
@@ -47,7 +47,7 @@ The policy calls you when it needs a decision from you: every time the player sp
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula (scale the mapshot to 320x200 first).
 - `state`: exact `x`, `y`, `angle` (0 east, 90 north, counterclockwise), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `sectors_gained`, `deaths`, `game_seconds`, and the level as `episode` and `map` (E<episode>M<map>).
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
-- `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 2 rare, 3 set, 4 unique.
+- `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 1 magic, 2 rare, 3 set, 4 unique.
 - `survey` (a `survey` request): the 36 frames of the spin you asked for, in turn order.
 - `inventory` (an `inventory` or `loot` request): true; the last recent frame shows the open inventory, the backpack with its items.
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
