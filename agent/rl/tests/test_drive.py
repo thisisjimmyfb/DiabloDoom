@@ -147,6 +147,7 @@ def test_consult_freeze(tmp_path, checkpoint):
             time.sleep(1)
         req = json.loads((consult / "request-1.json").read_text())
         assert req["why"] == "spawn" and req["frozen"] and req["state"]["game_seconds"] == 0, "the spawn asks first (2026-12-04)"
+        assert "replays" not in req, "a spawn request has no replays (2026-12-06)"
         def next_request(n):
             for _ in range(60):
                 if (consult / f"request-{n}.json").exists():
@@ -160,7 +161,7 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
         assert Path(req["recent"][-1]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
         assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
-        assert all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
+        assert "replays" in req and all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
         assert req["recent"] and all(Path(f).exists() for f in req["recent"]), "the last seconds as frames (FRAMEDUMP)"
         # inbox.write_text("SCREENSHOT\nRESUME\n")   (until 2026-12-03: a look is its own consult now)
         inbox.write_text("SURVEY\nRESUME\n")

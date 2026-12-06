@@ -500,7 +500,8 @@ class Consult:
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
         req.update(self.looks)
         self.looks = {}
-        if engine.cfg.capture_dir:            # the newest 15 s replay segments, oldest first (2026-12-03)
+        # if engine.cfg.capture_dir:   (every request, until 2026-12-06)
+        if engine.cfg.capture_dir and why != "spawn":   # the newest 15 s replay segments, oldest first (2026-12-03)
             segs = sorted(Path(engine.cfg.capture_dir).glob("diablodoom_*.mp4"))[-self.REPLAYS:]
             req["replays"] = [str(p) for p in segs]
         tmp = self.dir / f"request-{n}.json.tmp"
