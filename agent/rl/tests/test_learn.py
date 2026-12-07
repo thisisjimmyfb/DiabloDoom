@@ -351,3 +351,34 @@ def test_resume_converts_offsets(tmp_path):
     priv = torch.zeros(1, 2)
     assert torch.allclose(old(torch.cat([frame] * 3, 1), priv)[0], policy(torch.cat([frame] * 4, 1), priv)[0], atol=1e-5)
     assert policy.trunk[0].weight not in optimizer.state, "the reshaped conv's moments start fresh"
+
+
+def test_resume_lr(tmp_path):
+    """--lr: a new run without it gets the default; a resumed run keeps the lr
+    saved with its Adam state unless --lr is given; args.lr ends as the one in use."""
+    from model import CKPT_NAME, make_optimizer, rng_state, save_checkpoint
+    import argparse
+    from learn import add_learn_args, setup_learner
+    p = argparse.ArgumentParser()
+    add_learn_args(p)
+    lrs = lambda opt: {g["lr"] for g in opt.param_groups}
+    default = p.parse_args([]).lr
+    new = _ns(p, [])
+    assert lrs(setup_learner(new, tmp_path / "new", torch.device("cpu"))[1]) == {default} and new.lr == default
+    saved = default * 3
+    old = Policy()
+    save_checkpoint(tmp_path / CKPT_NAME, {"policy": old.state_dict(), "optimizer": make_optimizer(old, saved).state_dict(),
+                                           "iteration": 3, "total_steps": 0, "total_tics": 0, "rng": rng_state(),
+                                           "run_id": "x", "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True})
+    kept = _ns(p, [])
+    assert lrs(setup_learner(kept, tmp_path, torch.device("cpu"))[1]) == {saved} and kept.lr == saved
+    given = _ns(p, ["--lr", str(saved / 2)])
+    assert lrs(setup_learner(given, tmp_path, torch.device("cpu"))[1]) == {saved / 2}
+
+
+def _ns(p, argv):
+    """The learn arguments parsed from argv, plus setup_learner's others."""
+    a = p.parse_args(argv)
+    for k, v in dict(seed=1, ref=None, init=None, obs_size=None).items():
+        setattr(a, k, getattr(a, k, v))
+    return a

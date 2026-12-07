@@ -560,10 +560,19 @@ def _share(text: str) -> float:
     return v
 
 
+class _Given(argparse.Action):
+    """Stores the value and marks it given (args.<dest>_given)."""
+    def __call__(self, parser, ns, values, option_string=None):
+        setattr(ns, self.dest, values)
+        setattr(ns, self.dest + "_given", True)
+
+
 def add_learn_args(p) -> None:
     """Optimizer and checkpoint arguments shared with train.py."""
     p.add_argument("--iterations", type=int, default=1000)
-    p.add_argument("--lr", type=float, default=2.5e-4)
+    # p.add_argument("--lr", type=float, default=2.5e-4)
+    p.add_argument("--lr", type=float, default=1.5e-4, action=_Given,   # 2026-12-06: KL had climbed to 0.020, clipfrac 0.20 (2.5e-4 before)
+                   help="Adam step size (default 1.5e-4; a resumed run keeps its checkpoint's unless given)")
     # p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--epochs", type=int, default=3)   # 2026-11-27: at 4 the clip fraction reached 0.4 and accuracy oscillated (4 before)
     p.add_argument("--minibatch", type=int, default=4096,   # 8192 before 2026-11-20
@@ -696,6 +705,9 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
         if fresh := load_policy_weights(policy, ckpt["policy"]):
             print(f"[ckpt] not in the checkpoint or reshaped, starting fresh: {', '.join(fresh)}")
         load_optimizer_state(optimizer, ckpt["optimizer"])
+        if getattr(args, "lr_given", False):   # else the lr saved with the Adam state
+            for g in optimizer.param_groups:
+                g["lr"] = args.lr
         restore_rng(ckpt["rng"], sampler)
         start_it = ckpt["iteration"] + 1
         total_steps, total_tics = ckpt["total_steps"], ckpt["total_tics"]
@@ -707,6 +719,7 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
         if fresh := load_policy_weights(policy, load_weights(args.init)):
             print(f"[init] not in {args.init} or reshaped, starting fresh: {', '.join(fresh)}")
         print(f"[init] weights from {args.init}")
+    args.lr = optimizer.param_groups[0]["lr"]   # the one in use, for config.json
     ref = None
     if args.ref:
         require_obs_size(args.ref, args.obs_size, "--ref", args.obs_depth)
