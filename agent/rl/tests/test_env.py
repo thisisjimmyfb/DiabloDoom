@@ -2113,19 +2113,19 @@ def test_waypoint_drill_hurt():
 
 @pytest.mark.game
 def test_drill_waypoints():
-    """Waypoints in the aim and proj drills (2026-12-05), a lure never meant to be
+    """Waypoints in the aim, proj and melee drills (2026-12-05), a lure never meant to be
     reached: with the drill's share 1 a rollout gets one (WAYPOINT RING) on floor
     drill_wp_ring away and says so (info["drill_wp"]); it hops to a new point
     once the player is within drill_wp_near, not counted as reached, and once it
-    is off the policy's map (DRILL_WP_VIEW: wider than tall); with share 0 none;
-    melee never."""
+    is off the policy's map (DRILL_WP_VIEW: wider than tall); with share 0 none."""
     from pathlib import Path
     from env.env import DRILL_WP_VIEW
     wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
     if not wad.exists():
         pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 9", iwad=str(wad)), max_tics=100000,
-                                waypoints=True, proj_waypoint_share=1.0, aim_waypoint_share=1.0))
+                                waypoints=True, proj_waypoint_share=1.0, aim_waypoint_share=1.0,
+                                melee_waypoint_share=1.0))
     sent = []
     command = e.engine.command
 
@@ -2144,7 +2144,7 @@ def test_drill_waypoints():
         return info
     try:
         lo, hi = e.cfg.drill_wp_ring
-        for kind in ("proj", "aim"):
+        for kind in ("proj", "aim", "melee"):
             info = run(kind)
             s = info["state"]
             assert info["drill_wp"] and any(l.startswith("WAYPOINT RING") for l in sent), (kind, sent[-20:])
@@ -2168,9 +2168,8 @@ def test_drill_waypoints():
         assert e._drill_wp_due(s, 100) is None, "to the side: on the map"
         e._wp = far(0.0)
         assert (e._drill_wp_due(s, 100) or "").startswith("WAYPOINT RING"), "ahead: off the map"
-        assert not run("melee")["drill_wp"] and not any(l.startswith("WAYPOINT") for l in sent)
-        e.cfg.proj_waypoint_share = e.cfg.aim_waypoint_share = 0.0
-        for kind in ("proj", "aim"):
+        e.cfg.proj_waypoint_share = e.cfg.aim_waypoint_share = e.cfg.melee_waypoint_share = 0.0
+        for kind in ("proj", "aim", "melee"):
             assert not run(kind)["drill_wp"] and not any(l.startswith("WAYPOINT") for l in sent), kind
     finally:
         e.close()

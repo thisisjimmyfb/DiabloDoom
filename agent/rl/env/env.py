@@ -741,7 +741,7 @@ class EnvConfig:
     # proj_drill_self: int = 1          # the proj drill's: the player's own splash, percent
     proj_drill_self: int = 100        # full (2026-11-28): the game's own splash damage; proj_drill_player_hp makes it survivable instead (1 % before)
     proj_drill_player_hp: int = 10    # the player's max HP multiplier in the proj drill (2026-11-28, the engine's PLAYERHP <mult>)
-    # Waypoints among the aim and proj drills' monsters (2026-12-05): this share of
+    # Waypoints among the aim, proj and melee drills' monsters (2026-12-05): this share of
     # each one's rollouts (by seed) also get a waypoint, so a waypoint and enemies on
     # screen meet in training and waypoint_foe applies. A lure, never meant to be
     # reached: WAYPOINT RING puts it on floor the player can walk to, drill_wp_ring
@@ -752,6 +752,7 @@ class EnvConfig:
     # proj_waypoint_share: float = 0.33   (the proj drill's alone, earlier that day)
     proj_waypoint_share: float = 0.20
     aim_waypoint_share: float = 0.20
+    melee_waypoint_share: float = 0.20   # 2026-12-06: fists and the chainsaw too
     drill_wp_ring: tuple = (448, 736)  # at most 776 keeps it on the map at any facing
     drill_wp_near: float = 192.0       # twice waypoint_reach: a step never covers the gap
     drill_wp_floor: float = 256.0      # a small area: the farthest floor, if this far (else no lure)
@@ -804,7 +805,7 @@ class DiabloDoomEnv(gym.Env):
         self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, 0
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
-        self._drill_wp = False               # an aim or proj drill rollout with waypoints (EnvConfig.aim_/proj_waypoint_share)
+        self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
         self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
         self._wp_reset = None                # the frontier waypoint a pending reset replaces
         self._wp_resets = 0                  # frontier waypoints placed again, left behind (frontier_reset_slack)
@@ -1054,7 +1055,9 @@ class DiabloDoomEnv(gym.Env):
         self._fall_top, self._fall_peak = None, 0.0
         # Waypoints (EnvConfig.waypoints): this group's on or off, from
         # its seed; the first one goes out with the first action.
-        share = {"proj": self.cfg.proj_waypoint_share, "aim": self.cfg.aim_waypoint_share}.get(self._type, 0.0)
+        # share = {"proj": self.cfg.proj_waypoint_share, "aim": self.cfg.aim_waypoint_share}.get(self._type, 0.0)   (before melee's, 2026-12-06)
+        share = {"proj": self.cfg.proj_waypoint_share, "aim": self.cfg.aim_waypoint_share,
+                 "melee": self.cfg.melee_waypoint_share}.get(self._type, 0.0)
         self._drill_wp = (int(rng_seed) * 3266489917 % 1000) / 1000.0 < share
         if self._type is None:
             self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place == "corner" or
@@ -1773,7 +1776,7 @@ class DiabloDoomEnv(gym.Env):
         return r > self._wp_d0 + self.cfg.frontier_reset_slack or self._off_map(d, self._wp)
 
     def _drill_wp_due(self, d: dict, age: int) -> str | None:
-        """The aim and proj drills' lure (EnvConfig.drill_wp_ring): a WAYPOINT RING
+        """The aim, proj and melee drills' lure (EnvConfig.drill_wp_ring): a WAYPOINT RING
         when there is none (again a second after one found no point: that clears the
         lure, so it is never left to be walked to), or when the player is within
         drill_wp_near of it or it is off the policy's map."""
