@@ -1516,6 +1516,21 @@ next rotation slot on:
 
 Combat entry and corpse recovery saved too until 2026-12-07.
 
+**Safe autosaves (2026-12-08).** An event autosave (loot pickup,
+inventory change) is postponed while the situation is bad, and lands on
+the first safe tic (`D_ProgressTick`); a death first drops it, so the
+previous save stays the one to come back to. Unsafe means any of: HP
+below 20% of max (and below 20 HP at least); damage taken in the last
+3 s; a live monster targeting the player in sight within 512 units;
+standing on a hurting floor without the radiation suit; in the air; or
+recoverable HP under 60% of max. Recoverable HP is current HP plus the
+health items still on the map within 1536 units (straight line; half
+value when a live monster stands within 256 units of the item) plus 20 s
+of Replenish. Level starts and explicit `SAVE` / `SAVE 0` commands
+always save at once (`D_AutoSaveGameForce`). The thresholds are the
+`SAFE_*` defines in `d_progress.c`. The log says `[AUTOSAVE] postponed
+(<reason>)`, `pending save: safe now`, or `pending save dropped`.
+
 Auto-save never fires from a demo or a netgame (2026-10-22):
 `D_AutoSaveGame` returns immediately while `demoplayback`, `netdemo`,
 or `netgame` is set, and `G_DoCompleted` likewise skips its profile

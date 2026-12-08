@@ -1621,6 +1621,11 @@ P_DamageMobj
 
 	
 	player->attacker = source;
+	if (damage > 0)
+	{
+	    extern int d_player_hit_tic;	// d_progress.c: autosave waits out a recent hit (2026-12-08)
+	    d_player_hit_tic = gametic;
+	}
 	player->damagecount += damage;	// add damage after armor / invuln
 
 	if (player->damagecount > 100)

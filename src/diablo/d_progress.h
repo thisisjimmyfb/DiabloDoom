@@ -30,6 +30,7 @@ boolean D_OnMuseVM(void);
 void D_ProgressTick(void);
 
 void D_AutoSaveGame(void);
+void D_AutoSaveGameForce(void);   // no safety wait: level starts, explicit SAVE (2026-12-08)
 
 // Load Diablo progress from an auto-save slot (1-based).
 void D_ProgressLoadAutoSlot(int auto_slot);

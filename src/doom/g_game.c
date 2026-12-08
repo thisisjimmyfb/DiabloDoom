@@ -786,8 +786,9 @@ void G_DoLoadLevel (void)
     // save taken before the setup archives the PREVIOUS level's world
     // under the new level's label -- an unloadable pair (2026-10-22).
     {
-        extern void D_AutoSaveGame(void);
-        D_AutoSaveGame();
+        extern void D_AutoSaveGameForce(void);
+        // D_AutoSaveGame();
+        D_AutoSaveGameForce();      // never postponed (2026-12-08)
     }
 
     if (testcontrols)

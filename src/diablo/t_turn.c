@@ -50,6 +50,7 @@
 void AM_Start(void);   // am_map.c
 boolean D_UIIsOpen(void);   // d_diablo_ui.c
 void D_AutoSaveGame(void);   // d_progress.c
+void D_AutoSaveGameForce(void);
 extern int t_last_miss_tics;   // t_action.c
 
 // Kill banner (defined near the kill counters below): forward declarations
@@ -3001,7 +3002,8 @@ static void cmd_dispatch_one(const char *cmd)
             n = 0;
         if (n == 0)
         {
-            D_AutoSaveGame();
+            // D_AutoSaveGame();
+            D_AutoSaveGameForce();      // an explicit save never waits (2026-12-08)
             printf("[SAVE] autosave saved (progress_auto3.dat + doomsav2.dsg)\n");
         }
         else if (n >= 3 && n <= 5 && gamestate == GS_LEVEL)

@@ -25,6 +25,9 @@
 #include "g_game.h"
 #include "r_main.h"
 #include "m_misc.h"
+#include "p_local.h"
+#include "d_diablo.h"
+#include "deh_misc.h"
 
 // Declared here once (their definitions' headers aren't included).
 extern gameaction_t gameaction;   // g_game.c; no header declares it
@@ -89,7 +92,7 @@ void D_AutosaveTeleportCheck(void)
         player_t *pl = &players[consoleplayer];
         if (pl->mo)
         {
-            extern boolean P_TeleportMove(mobj_t *thing, fixed_t x, fixed_t y);
+            // extern boolean P_TeleportMove(...);   (p_local.h declares it, 2026-12-08)
             fixed_t x = (fixed_t)autosave_teleport_x;
             fixed_t y = (fixed_t)autosave_teleport_y;
             if (P_TeleportMove(pl->mo, x, y))
@@ -363,13 +366,139 @@ boolean D_ProgressInit(void)
     return D_ProgressInitSlot(PROGRESS_AUTOSAVE_SLOT);
 }
 
+// Safe autosaves (2026-12-08): an autosave in a bad situation (low on
+// recoverable health, under attack, just hit, on a hurting floor, in the
+// air) waits as pending and lands on the first safe tic (D_ProgressTick);
+// a death drops it. Level starts and explicit SAVE commands save at once
+// (D_AutoSaveGameForce).
+#define SAFE_RECOVER_PCT    60    // HP + nearby health + regen, % of max HP
+#define SAFE_FLOOR_PCT      20    // current HP never below this % of max ...
+#define SAFE_FLOOR_HP       20    // ... nor below this many HP
+#define SAFE_HEALTH_RANGE   1536  // health items counted within this (straight line)
+#define SAFE_GUARD_RANGE    256   // a live monster this close to an item halves its value
+#define SAFE_REGEN_SECONDS  20    // seconds of Replenish counted
+#define SAFE_THREAT_RANGE   512   // a monster targeting the player in sight this close
+#define SAFE_HIT_TICS       (3 * TICRATE)   // no damage taken this recently
+
+int d_player_hit_tic = -100000;   // gametic of the player's last damage (p_inter.c)
+static boolean autosave_pending;
+
+static boolean SafeLiveMonster(mobj_t *mo)
+{
+    return (mo->flags & MF_COUNTKILL) && (mo->flags & MF_SHOOTABLE) && mo->health > 0;
+}
+
+static int SafeHealthValue(mobj_t *mo)
+{
+    switch (mo->sprite)
+    {
+        case SPR_STIM: return 10;
+        case SPR_MEDI: return 25;
+        case SPR_BON1: return 1;
+        case SPR_SOUL: return deh_soulsphere_health;
+        case SPR_MEGA: return gamemode == commercial ? deh_megasphere_health : 0;
+        default:       return 0;
+    }
+}
+
+// The reason the autosave isn't safe right now, or NULL when it is.
+static const char *AutoSaveUnsafe(void)
+{
+    player_t *pl = &players[consoleplayer];
+    mobj_t *pmo = pl->mo;
+    int maxhp, floor, recover = 0;
+    thinker_t *th;
+
+    if (pmo == NULL || pl->playerstate != PST_LIVE || pl->health <= 0)
+        return "dead";
+    maxhp = D_MaxHealth(pl);
+    floor = maxhp * SAFE_FLOOR_PCT / 100;
+    if (floor < SAFE_FLOOR_HP)
+        floor = SAFE_FLOOR_HP;
+    if (pl->health < floor)
+        return "low hp";
+    if (gametic - d_player_hit_tic < SAFE_HIT_TICS)
+        return "just hit";
+    if (pmo->z > pmo->floorz)
+        return "in the air";
+    {
+        int sp = pmo->subsector->sector->special;
+        if ((sp == 5 || sp == 7 || sp == 16 || sp == 4 || sp == 11)
+            && !pl->powers[pw_ironfeet])
+            return "hurting floor";
+    }
+
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *mo;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        mo = (mobj_t *) th;
+        if (SafeLiveMonster(mo) && mo->target == pmo
+            && P_AproxDistance(mo->x - pmo->x, mo->y - pmo->y) < SAFE_THREAT_RANGE * FRACUNIT
+            && P_CheckSight(mo, pmo))
+            return "under attack";
+    }
+
+    if (pl->health * 100 >= maxhp * SAFE_RECOVER_PCT)
+        return NULL;
+
+    // Recoverable health: nearby health items (half value when guarded)
+    // and Replenish regeneration.
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *mo;
+        int v;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        mo = (mobj_t *) th;
+        if (!(mo->flags & MF_SPECIAL) || (v = SafeHealthValue(mo)) == 0)
+            continue;
+        if (P_AproxDistance(mo->x - pmo->x, mo->y - pmo->y) > SAFE_HEALTH_RANGE * FRACUNIT)
+            continue;
+        {
+            thinker_t *t2;
+            for (t2 = thinkercap.next; t2 != &thinkercap; t2 = t2->next)
+            {
+                mobj_t *m2;
+                if (t2->function.acp1 != (actionf_p1) P_MobjThinker)
+                    continue;
+                m2 = (mobj_t *) t2;
+                if (SafeLiveMonster(m2)
+                    && P_AproxDistance(m2->x - mo->x, m2->y - mo->y) < SAFE_GUARD_RANGE * FRACUNIT)
+                {
+                    v /= 2;
+                    break;
+                }
+            }
+        }
+        recover += v;
+    }
+    recover += pl->diablo_stats[DSTAT_REPLENISH] * SAFE_REGEN_SECONDS;
+    if ((pl->health + recover) * 100 < maxhp * SAFE_RECOVER_PCT)
+        return "low recoverable hp";
+    return NULL;
+}
+
 void D_ProgressTick(void)
 {
-    // Periodic auto-save disabled: saves are event-driven only
-    // (before combat via T_EnterCombat, after loot pickup via p_inter.c).
-    // Keeping the tick hook as a no-op in case we want timed saves back.
+    // Periodic auto-save disabled: saves are event-driven only.
+    // The tick lands a pending (postponed) autosave once it is safe.
     (void)progress_initialized;
     (void)progress_tic_count;
+    if (!autosave_pending || gamestate != GS_LEVEL)
+        return;
+    if (players[consoleplayer].playerstate != PST_LIVE)
+    {
+        autosave_pending = false;
+        printf("[AUTOSAVE] pending save dropped (player died)\n");
+        return;
+    }
+    if (AutoSaveUnsafe() == NULL)
+    {
+        printf("[AUTOSAVE] pending save: safe now\n");
+        D_AutoSaveGame();
+    }
 }
 
 // Auto-save to Doom savegame slots 7-9 (0-indexed 6-8).
@@ -377,7 +506,7 @@ void D_ProgressTick(void)
 // loot pickup.
 // Auto-save is progress.dat only — no legacy Doom savegame format.
 // The Doom savegame slots 7-9 are not used; progress.dat is the save.
-void D_AutoSaveGame(void)
+static void AutoSave(boolean force)
 {
     extern boolean g_loading_savegame;
 
@@ -427,6 +556,19 @@ void D_AutoSaveGame(void)
         if (!precache || demoplayback || netdemo || netgame)
             return;
     }
+
+    if (!force)
+    {
+        const char *why = AutoSaveUnsafe();
+        if (why != NULL)
+        {
+            if (!autosave_pending)
+                printf("[AUTOSAVE] postponed (%s)\n", why);
+            autosave_pending = true;
+            return;
+        }
+    }
+    autosave_pending = false;
 
     // Write the current progress to the rotating auto-save slot.
     // This is independent of the player's manual slot; auto-saves
@@ -493,6 +635,19 @@ void D_AutoSaveGame(void)
         G_DoSaveGameSlot(PROGRESS_AUTOSAVE_SLOT - 1, desc);
         printf("[AUTOSAVE] Doom savegame written to slot %d\n", PROGRESS_AUTOSAVE_SLOT - 1);
     }
+}
+
+// An autosave from the game's events (loot pickup, inventory change):
+// postponed while the situation is bad (AutoSaveUnsafe).
+void D_AutoSaveGame(void)
+{
+    AutoSave(false);
+}
+
+// An autosave that never waits: level starts and explicit SAVE commands.
+void D_AutoSaveGameForce(void)
+{
+    AutoSave(true);
 }
 
 // Load Diablo progress from an auto-save slot (1-based: 1..PROGRESS_NUM_AUTO_SLOTS).
