@@ -122,11 +122,14 @@ void P_ExplodeMissile (mobj_t* mo)
     mo->momx = mo->momy = mo->momz = 0;
 
     // BFG splash (2026-11-23): the ball hits the monsters bunched up where it lands.
+    // The BFG's BF Storm since 2026-12-07; each item with the MECH_BFSTORM modifier widens it.
     if (mo->type == MT_BFG && mo->target != NULL)
     {
         mobj_t *direct = mo->tracer;
         mo->tracer = NULL;
-        P_BFGSphere(mo, mo->target, direct);
+        // P_BFGSphere(mo, mo->target, direct);   (before BF Storm, 2026-12-07)
+        P_BFStorm(mo, mo->target, direct, BFG_SPLASH_RADIUS
+                  + (mo->target->player ? BFSTORM_RADIUS * D_MechCount(mo->target->player, MECH_BFSTORM) : 0));
     }
 
     P_SetMobjState (mo, mobjinfo[mo->type].deathstate);

@@ -1682,6 +1682,7 @@ P_DamageMobj
     // hitscan global, then the ready weapon for a synchronous
     // hitscan/melee hit (inflictor is the player mobj itself).
     // P_FrustumSpraying() blocks re-entry from spray damage itself.
+#if 0   // 2026-12-07: BF Storm is the BFG's alone; the modifier only widens its sphere
     if (source && source->player && target->player == NULL
         && !P_FrustumSpraying())
     {
@@ -1696,6 +1697,7 @@ P_DamageMobj
             && (D_ActiveMechs(source->player) & MECH_BFSTORM))
             P_FrustumSpray(source, source->angle);
     }
+#endif
 
     if (target->health <= 0)
     {

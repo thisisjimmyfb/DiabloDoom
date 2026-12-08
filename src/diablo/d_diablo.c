@@ -841,6 +841,30 @@ int D_ActiveMechs(struct player_s *pl)
     return mechs;
 }
 
+// How many equipped (and enabled) items carry a MECH_* bit (2026-12-07):
+// for modifiers that stack, as BF Storm's sphere does.
+int D_MechCount(struct player_s *pl, int mech_bit)
+{
+    player_t *player = (player_t *)pl;
+    int i, n = 0;
+    boolean disabled[NUM_ESLOTS];
+
+    if (!player)
+        return 0;
+    D_StrDisabledMask(pl, disabled);
+    for (i = 0; i < NUM_ESLOTS; i++)
+    {
+        int id = player->diablo_equipped[i];
+        const diablo_itemdef_t *def;
+        if (disabled[i] || id == D_NOITEM)
+            continue;
+        def = D_GetItemDef(D_ITEMTIER(id), D_ITEMIDX(id));
+        if (def && (def->mech & mech_bit))
+            n++;
+    }
+    return n;
+}
+
 // One-line display text for a single MECH_* bit. NULL for unknown bits.
 const char *D_MechDesc(int mech_bit)
 {
@@ -860,7 +884,8 @@ const char *D_MechDesc(int mech_bit)
         case MECH_REAPER:    return "Reaper: kills refund 2 points";
         case MECH_LUCKY:     return "Lucky: every 3rd shot crits";
         case MECH_GLACIER:   return "Glacier: hits slow foes";
-        case MECH_BFSTORM:   return "BF Storm: hits everything in view";
+        // case MECH_BFSTORM:   return "BF Storm: hits everything in view";   (the cone, before 2026-12-07)
+        case MECH_BFSTORM:   return "BF Storm+: the BFG's storm sphere +32 units (stacks)";
         case MECH_RAISE:     return "Raise: kills resurrect a dead enemy";
         default:             return NULL;
     }

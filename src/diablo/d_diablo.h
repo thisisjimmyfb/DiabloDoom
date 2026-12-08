@@ -127,7 +127,7 @@ typedef enum
 #define MECH_REAPER     (1 << 11)  // kills refund 2 TP (any)
 #define MECH_LUCKY      (1 << 12)  // every 3rd pistol shot crits (pistol)
 #define MECH_GLACIER    (1 << 13)  // hits slow foes (STRETCH: enemy-phase hook)
-#define MECH_BFSTORM    (1 << 14)  // attack hits everything in view (BF Storm)
+#define MECH_BFSTORM    (1 << 14)  // BF Storm modifier: +32 units on the BFG's 32-unit storm sphere per item carrying it (2026-12-07; every hit sprayed the cone in view before)
 #define MECH_RAISE      (1 << 15)  // kills resurrect a previously killed enemy (Ram Altman)
 
 typedef struct
@@ -201,6 +201,7 @@ boolean D_EquippedSlotStrDisabled(struct player_s *player, int slot);
 void D_SyncDoomWeapon(struct player_s *player); // gun -> readyweapon/sprite
 int D_EquippedWeaponMech(struct player_s *player); // MECH_* of equipped gun
 int D_ActiveMechs(struct player_s *player); // OR of MECH_* from all equipped
+int D_MechCount(struct player_s *player, int mech_bit); // equipped items carrying it (2026-12-07: stacking modifiers)
 const char *D_MechDesc(int mech_bit); // short display text for one MECH_* bit
 int D_Stat(struct player_s *player, int stat);
 void D_RamAltmanOnKill(struct mobj_s *source, struct mobj_s *target);

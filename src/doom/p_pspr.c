@@ -1298,6 +1298,7 @@ boolean P_FrustumSpraying(void)
 //
 void A_BFGSpray (mobj_t* mo)
 {
+#if 0   // 2026-12-07: BF Storm is the BFG's impact sphere (P_BFStorm, from P_ExplodeMissile), not the cone
     player_t *player;
 
     if (!mo || !mo->target)
@@ -1308,6 +1309,8 @@ void A_BFGSpray (mobj_t* mo)
     if (!(D_ActiveMechs(player) & MECH_BFSTORM))
         return;
     P_FrustumSpray(mo->target, mo->angle);
+#endif
+    (void) mo;
 }
 
 

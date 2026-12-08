@@ -350,7 +350,7 @@ boolean PIT_CheckThing (mobj_t* thing)
 	// damage / explode
 	damage = ((P_Random()%8)+1)*tmthing->info->damage;
 	// BFG sphere (2026-11-23): the ball's direct victim, so its sphere
-	// (P_BFGSphere, from P_ExplodeMissile this same move) skips it.
+	// (P_BFStorm, from P_ExplodeMissile this same move) skips it.
 	if (tmthing->type == MT_BFG)
 	    tmthing->tracer = thing;
 	P_DamageMobj (thing, tmthing, tmthing->target, damage);
@@ -1275,11 +1275,17 @@ boolean PIT_RadiusAttack (mobj_t* thing)
 // units of the impact; then only on a direct hit, 32 units edge to edge
 // from the victim.)
 //
+// P_BFStorm (2026-12-07): the sphere IS the BFG's BF Storm now, radius
+// units (BFG_SPLASH_RADIUS, plus BFSTORM_RADIUS per equipped item with the
+// MECH_BFSTORM modifier, which only widens it). Every monster in the sphere shows the BFG flash
+// (MT_EXTRABFG), the direct victim too.
+//
 // #define BFG_SPHERE_RADIUS 128   (too wide, 2026-11-23)
 // #define BFG_SPHERE_RADIUS 64    (2026-11-23)
-#define BFG_SPLASH_RADIUS 32
+// #define BFG_SPLASH_RADIUS 32   (p_local.h since 2026-12-07, with BFSTORM_RADIUS)
 
 static mobj_t *bfgball, *bfgsource, *bfgvictim;
+static int bfgradius = BFG_SPLASH_RADIUS;   // 2026-12-07: P_BFStorm's radius
 
 static boolean PIT_BFGSphere(mobj_t *thing)
 {
@@ -1293,17 +1299,29 @@ static boolean PIT_BFGSphere(mobj_t *thing)
     dy = abs(thing->y - bfgball->y);
     dist = dx > dy ? dx : dy;
     dist = (dist - thing->radius) >> FRACBITS;
-    if (dist >= BFG_SPLASH_RADIUS)
+    // if (dist >= BFG_SPLASH_RADIUS)   (before the BF Storm modifier, 2026-12-07)
+    if (dist >= bfgradius)
         return true;
+    // if (P_CheckSight(thing, bfgball))
+    //     P_DamageMobj(thing, bfgball, bfgsource, ((P_Random() % 8) + 1) * bfgball->info->damage);   (before BF Storm, 2026-12-07)
     if (P_CheckSight(thing, bfgball))
+    {
+        P_SpawnMobj(thing->x, thing->y, thing->z + (thing->height >> 2), MT_EXTRABFG);
         P_DamageMobj(thing, bfgball, bfgsource, ((P_Random() % 8) + 1) * bfgball->info->damage);
+    }
     return true;
 }
 
-void P_BFGSphere(mobj_t *ball, mobj_t *source, mobj_t *victim)
+// void P_BFGSphere(mobj_t *ball, mobj_t *source, mobj_t *victim)   (before BF Storm, 2026-12-07)
+void P_BFStorm(mobj_t *ball, mobj_t *source, mobj_t *victim, int radius)
 {
     int x, y, xl, xh, yl, yh;
-    fixed_t dist = (BFG_SPLASH_RADIUS << FRACBITS) + MAXRADIUS;   // MAXRADIUS is fixed point already
+    // fixed_t dist = (BFG_SPLASH_RADIUS << FRACBITS) + MAXRADIUS;   (before the modifier, 2026-12-07)
+    fixed_t dist = (radius << FRACBITS) + MAXRADIUS;   // MAXRADIUS is fixed point already
+
+    if (victim != NULL)
+        P_SpawnMobj(victim->x, victim->y, victim->z + (victim->height >> 2), MT_EXTRABFG);
+    bfgradius = radius;
 
     yh = (ball->y + dist - bmaporgy) >> MAPBLOCKSHIFT;
     yl = (ball->y - dist - bmaporgy) >> MAPBLOCKSHIFT;
