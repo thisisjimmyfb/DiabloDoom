@@ -74,10 +74,13 @@ else
 fi
 CMDFILE="${CMDFILE:-/tmp/doom_cmd.txt}"
 # Autosave location: chocolate-doom stores per-IWAD saves under
-# savegames/<wad-basename>/; a legacy flat doomsav0.dsg may also exist.
+# savegames/<wad-basename>/; a legacy flat one may also exist. The autosave
+# pair is auto slot 3: doomsav2.dsg + progress_auto3.dat, LOAD 2 (slot 1,
+# doomsav0.dsg / LOAD 0, until 2026-12-07).
+AUTOSAVE_DSG=doomsav2.dsg
 AUTOSAVE_DIR="$HOME/.local/share/chocolate-doom/savegames/$(basename "${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}")"
 autosave_exists() {
-    [ -f "$AUTOSAVE_DIR/doomsav0.dsg" ] || [ -f "$HOME/.local/share/chocolate-doom/doomsav0.dsg" ]
+    [ -f "$AUTOSAVE_DIR/$AUTOSAVE_DSG" ] || [ -f "$HOME/.local/share/chocolate-doom/$AUTOSAVE_DSG" ]
 }
 SETUP_LOCK="${SETUP_LOCK:-/tmp/doom_setup.lock}"
 PROMPT="${PROMPT:-$REPO/agent/PROMPT.md}"
@@ -391,18 +394,18 @@ wait_for_fifo() {
     return 1
 }
 
-# Load autosave slot 1 if it exists (resume where the last cycle left off).
-# Doom savegame slot 0 + progress_auto1.dat.
+# Load the autosave (auto slot 3) if it exists (resume where the last cycle left off).
+# Doom savegame slot 2 + progress_auto3.dat.
 # Full-loop mode only: --subagent dispatches below and must NOT send here.
 # The policy driver loads its own saves (drive.py --savedir).
 if [ "$SUBAGENT" != true ] && [ "$DRIVER" != policy ]; then
 if autosave_exists; then
-    echo "[$(date)] Autosave found, loading slot 0" >> "$LOG"
-    send_cmd "LOAD 0\n"
+    echo "[$(date)] Autosave found, loading auto slot 3" >> "$LOG"
+    send_cmd "LOAD 2\n"
     sleep 5
 else
-    echo "[$(date)] No autosave found, starting new game with autosave slot 1" >> "$LOG"
-    # Initialize autosave slot 1 immediately.
+    echo "[$(date)] No autosave found, starting new game with autosave slot 3" >> "$LOG"
+    # Initialize the autosave immediately.
     send_cmd "SAVE 0\n"
     sleep 5
 fi
@@ -690,7 +693,7 @@ with open('/tmp/stub_opus.c', 'w') as out:
 }
 
 # setup: ensure the game is running (launch only if needed), then
-# LOAD 0 if autosave slot 1 exists, else SAVE 0 to initialize it.
+# LOAD 2 if the autosave (auto slot 3) exists, else SAVE 0 to initialize it.
 # ensure_notebook_level: automate the "New level = cleared notebook"
 # prompt rule without asking the agent to do it. Called from
 # subagent_setup after any stale game is stopped (so the save on
@@ -706,10 +709,10 @@ ensure_notebook_level() {
     local notebook="${NOTEBOOK:-$HOME/workspace/MEMORY.md}"
     local save_file="" level="" current="" ep="" mp="" warp_ep="" warp_map=""
     local autosave_dir="$HOME/.local/share/chocolate-doom/savegames/$(basename "${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}")"
-    if [ -f "$autosave_dir/doomsav0.dsg" ]; then
-        save_file="$autosave_dir/doomsav0.dsg"
-    elif [ -f "$HOME/.local/share/chocolate-doom/doomsav0.dsg" ]; then
-        save_file="$HOME/.local/share/chocolate-doom/doomsav0.dsg"
+    if [ -f "$autosave_dir/$AUTOSAVE_DSG" ]; then
+        save_file="$autosave_dir/$AUTOSAVE_DSG"
+    elif [ -f "$HOME/.local/share/chocolate-doom/$AUTOSAVE_DSG" ]; then
+        save_file="$HOME/.local/share/chocolate-doom/$AUTOSAVE_DSG"
     fi
     if [ -n "$save_file" ] && [ "$(stat -c %s "$save_file" 2>/dev/null || echo 0)" -ge 43 ]; then
         ep="$(od -An -tu1 -j41 -N1 "$save_file" 2>/dev/null | tr -d ' ')"
@@ -806,7 +809,7 @@ subagent_setup() {
     stage_log "setup mark fifo-live ms=$(( $(now_ms) - t_setup_start ))"
     save_status="fresh"
     if autosave_exists; then
-        send_cmd "LOAD 0\n"
+        send_cmd "LOAD 2\n"
         sleep 5
         save_status="loaded"
     else

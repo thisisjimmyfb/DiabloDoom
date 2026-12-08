@@ -305,7 +305,7 @@ These work in turn-based combat (when `T_Active()`). They queue actions (1 point
 | `SCREENSHOT` | Capture a timestamped screenshot (`diablodoom_<ts>_NN.png` under `doomshots/`) from the game framebuffer. |
 | `INVENTORY` | Toggle character/inventory screen (C key equivalent). |
 | `RESPAWN` | Confirm respawn after death (manual corpse-run). Player stays dead at 0% until this is sent. |
-| `SAVE` | Save the game. `SAVE` (or `SAVE 0`) writes the autosave slot 0 (`progress_auto1.dat` + `doomsav0.dsg`); `SAVE n` with n = 3–5 writes manual Doom savegame slot n (only inside a level). Other slots are refused with a log line. The autosave is skipped when there is nothing to save — outside a level (intermission, finale, title) or during a load. |
+| `SAVE` | Save the game. `SAVE` (or `SAVE 0`) writes the autosave, auto slot 3 (`progress_auto3.dat` + `doomsav2.dsg`, loaded with `LOAD 2`; auto slot 1 until 2026-12-07); `SAVE n` with n = 3–5 writes manual Doom savegame slot n (only inside a level). Other slots are refused with a log line. The autosave is skipped when there is nothing to save — outside a level (intermission, finale, title) or during a load. |
 | `QUIT` | Quit without saving: a clean shutdown from inside the game (use it instead of killing the process, which throws away the buffered log). It flushes the log and any queued screenshots and exits, skipping the ENDOOM screen (which would wait forever for a keypress). To save first, send `SAVE` (or `SAVE n`) before `QUIT`: the driver runs one command per tic, so the save lands before the quit. The old `QUIT n` form still quits, but saves nothing and logs that `SAVE n` must come first. Under `-rlenv` a capturing instance writes its last replay segment first. |
 
 ### Combat Movement (Kiting)
@@ -1531,7 +1531,8 @@ manual slots (positions 4–6 = Doom slots 3–5). An auto-save is a
 `SAVEGAMESIZE` at 4MB the old buffer-overrun rationale is gone).
 Loading an auto slot restores both halves
 (`D_ProgressLoadAutoSlot` → `G_LoadGame`). The auto-save keeps a
-**single slot** (slot 1), so slots 2–3 have no pair and **refuse to
+**single slot** (slot 3; slot 1 until 2026-12-07, whose old pair still
+loads), so the other auto slots have no pair and **refuse to
 load** — "auto slot N has no saved world." There is no
 progress-only fallback: the old warp fallback (load the gear file
 alone, start a fresh level, teleport the player in) silently

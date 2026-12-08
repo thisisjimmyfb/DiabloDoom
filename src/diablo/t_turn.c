@@ -2990,19 +2990,19 @@ static void cmd_dispatch_one(const char *cmd)
              && (cmd[4] == '\0' || cmd[4] == ' '))
     {
         // Driver save -- these handlers did not exist before, so the
-        // farm's SAVE 0 was silently ignored. Slot 0 is the farm's
-        // autosave: D_AutoSaveGame writes progress_auto1.dat plus
-        // doomsav0.dsg, the same save loot pickups and combat entry
-        // already trigger. Slots 3-5 are plain Doom savegames, like
-        // the menu's manual slots. Slots 1-2 have no writer: the
-        // autosave always uses slot 0 (no rotation, by design).
+        // farm's SAVE 0 was silently ignored. SAVE 0 is the farm's
+        // autosave: D_AutoSaveGame writes progress_auto3.dat plus
+        // doomsav2.dsg (auto slot 3, LOAD 2; auto slot 1 until
+        // 2026-12-07), the same save loot pickups already trigger.
+        // Slots 3-5 are plain Doom savegames, like the menu's manual
+        // slots. No rotation, by design.
         int n = 0;
         if (sscanf(cmd + 4, "%d", &n) != 1)
             n = 0;
         if (n == 0)
         {
             D_AutoSaveGame();
-            printf("[SAVE] slot 0 saved (progress_auto1.dat + doomsav0.dsg)\n");
+            printf("[SAVE] autosave saved (progress_auto3.dat + doomsav2.dsg)\n");
         }
         else if (n >= 3 && n <= 5 && gamestate == GS_LEVEL)
         {

@@ -41,6 +41,7 @@ extern gameaction_t gameaction;   // g_game.c; no header declares it
 
 // Number of auto-save rotation slots.
 #define PROGRESS_NUM_AUTO_SLOTS 3
+#define PROGRESS_AUTOSAVE_SLOT  3    // the autosave pair: progress_auto3.dat + doomsav2.dsg (slot 1 until 2026-12-07)
 
 // 4MB per slot is plenty for a Doom save (typically 100KB-1MB).
 #define PROGRESS_SLOT_SIZE (4 * 1024 * 1024)
@@ -109,7 +110,7 @@ void D_AutosaveTeleportCheck(void)
 }
 static int progress_tic_count = 0;
 static boolean progress_initialized = false;
-static int progress_auto_slot = 0; // next auto-save slot (0..PROGRESS_NUM_AUTO_SLOTS-1)
+// static int progress_auto_slot = 0; // next auto-save slot (0..PROGRESS_NUM_AUTO_SLOTS-1)
 
 // Forward declaration
 static boolean D_ProgressLoadFromSlot(int slot);
@@ -358,7 +359,8 @@ static boolean D_ProgressLoadFromSlot(int slot)
 // any code that doesn't select a slot.
 boolean D_ProgressInit(void)
 {
-    return D_ProgressInitSlot(0);
+    // return D_ProgressInitSlot(0);   (progress_auto1.dat, until 2026-12-07)
+    return D_ProgressInitSlot(PROGRESS_AUTOSAVE_SLOT);
 }
 
 void D_ProgressTick(void)
@@ -478,15 +480,18 @@ void D_AutoSaveGame(void)
     {
         msync(progress_map, PROGRESS_FILE_SIZE, MS_SYNC);
         printf("[AUTOSAVE] progress msync'd (slot %d)\n",
-               progress_auto_slot + 1);
+               PROGRESS_AUTOSAVE_SLOT);
     }
 
     // Auto slots are 0-2 (display 1-3); manual are 3-5 (display 4-6).
     // With SAVEGAMESIZE expanded to 4MB, Diablo data fits.
-    // No rotation: auto-save always uses slot 1 (Doom slot 0).
+    // No rotation: auto-save always uses PROGRESS_AUTOSAVE_SLOT (slot 1, Doom slot 0, until 2026-12-07).
     {
-        G_DoSaveGameSlot(0, "AUTO 1");
-        printf("[AUTOSAVE] Doom savegame written to slot 0\n");
+        char desc[16];
+        M_snprintf(desc, sizeof(desc), "AUTO %d", PROGRESS_AUTOSAVE_SLOT);
+        // G_DoSaveGameSlot(0, "AUTO 1");
+        G_DoSaveGameSlot(PROGRESS_AUTOSAVE_SLOT - 1, desc);
+        printf("[AUTOSAVE] Doom savegame written to slot %d\n", PROGRESS_AUTOSAVE_SLOT - 1);
     }
 }
 
@@ -561,7 +566,7 @@ void D_ProgressLoadAutoSlot(int auto_slot)
         // resurrecting every monster (the user's report, 2026-10-21:
         // 'saved games are reviving dead monsters'). It bit auto
         // slots 2 and 3 in practice: the auto-save keeps a single
-        // slot (slot 1 -- progress_auto1.dat + doomsav0.dsg), so
+        // slot (slot 3 -- progress_auto3.dat + doomsav2.dsg; slot 1 until 2026-12-07), so
         // their .dsg partners never exist, while stale
         // progress_auto2/3.dat files from the rotating era made the
         // fake load look real. A load is the full savegame or an

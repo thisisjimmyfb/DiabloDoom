@@ -35,8 +35,8 @@
 As a script it is the farm's driver: it launches the game under -rlenv (or
 -rldrive with --no-lockstep) and drives it until QUIT arrives in the inbox,
 SIGTERM, the level's exit, or --max-decisions. Saves are kept in --savedir
-across runs: copied into the game at launch (the newer of SAVE_SLOT and slot 0,
-the game's autosave, loaded) and copied back after every SAVE, every
+across runs: copied into the game at launch (the newer of SAVE_SLOT and
+AUTO_SLOT, the game's autosave, loaded) and copied back after every SAVE, every
 SYNC_EVERY decisions and at the stop. The game's own autosaves (loot pickups,
 level starts, ...) run under -rlenv too with --autosave (-rlautosave, the
 default since 2026-12-07); training's and eval's games never pass it.
@@ -88,16 +88,18 @@ EXIT_REACHED = 3      # the script's exit code when the policy reached the level
 GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
 GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
 SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
+# AUTO_SLOT = 0       (auto slot 1, until 2026-12-07)
+AUTO_SLOT = 2         # the game's autosave pair: doomsav2.dsg + progress_auto3.dat, LOAD 2 (-rlautosave)
 SYNC_EVERY = 35       # decisions between copies of the game's autosaves out to --savedir (-rlautosave)
 
 
 def save_slot(savedir: Path) -> int | None:
-    """The slot to load from a save folder: the newer of SAVE_SLOT and 0
-    (the game's autosave pair, -rlautosave), else None."""
+    """The slot to load from a save folder: the newer of SAVE_SLOT and
+    AUTO_SLOT (the game's autosave pair, -rlautosave), else None."""
     # for n in (SAVE_SLOT, 0):   (SAVE_SLOT first, before -rlautosave, 2026-12-07)
     #     if (savedir / f"doomsav{n}.dsg").exists():
     #         return n
-    have = [n for n in (SAVE_SLOT, 0) if (savedir / f"doomsav{n}.dsg").exists()]
+    have = [n for n in (SAVE_SLOT, AUTO_SLOT) if (savedir / f"doomsav{n}.dsg").exists()]
     return max(have, key=lambda n: (savedir / f"doomsav{n}.dsg").stat().st_mtime) if have else None
 
 
@@ -866,8 +868,8 @@ def parse_args(argv=None):
                    help="a .pt policy's device (a .onnx runs on the CPU)")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--savedir", default=None,
-                   help="where the saves live across runs: copied into the game at launch (SAVE_SLOT, else slot 0, "
-                        "loaded when there is one), copied back after every SAVE")
+                   help="where the saves live across runs: copied into the game at launch (the newer of SAVE_SLOT and "
+                        "AUTO_SLOT, loaded when there is one), copied back after every SAVE")
     p.add_argument("--inbox", default=None, help="a file of outside commands, one a line (the farm's /tmp/doom_cmd.txt)")
     # --save-every (game seconds between the driver's own saves, 60) until 2026-12-03: it never saves on its own
     p.add_argument("--consult-dir", default=None,
