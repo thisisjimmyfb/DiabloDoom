@@ -636,11 +636,13 @@ void T_EnterCombat(mobj_t *spotter)
     // where Tab was swallowed in explore and the map only worked
     // in turn mode).
     automapactive = false;
+#if 0   // 2026-12-07: no autosave on entering combat
     // Auto-save before combat: don't lose the pre-fight state.
     // Saves both the Doom savegame (slots 7-9) and progress.dat.
     {
         D_AutoSaveGame();
     }
+#endif
 
     turnctrl.state = TS_PLANNING;
     turnctrl.tp = turnctrl.tp_max;

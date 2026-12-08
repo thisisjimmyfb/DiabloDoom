@@ -153,6 +153,7 @@ if [ "$ON_MUSE_VM" = true ]; then
 else
     CONSULT_DIR="${CONSULT_DIR:-$LOCAL_STATE/consult}"
 fi
+RESUME="${RESUME:-1}"                     # 1 (2026-12-07): a new run resumes from the last run's saves; 0: a fresh game each run
 CONSULT="${CONSULT:-1}"                   # 0 (2026-12-07): never consult -- no --consult-dir, so no waypoints either; the policy plays alone
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
@@ -475,7 +476,8 @@ capture_replay() {
 # stopped -- never other games (training's, a player's).
 DRIVE_PID=""
 
-# A new run starts a fresh game (2026-12-03; the last save resumed before): the
+# RESUME=1 (2026-12-07): a new run keeps the last run's saves and drive.py
+# loads the newest. RESUME=0: a new run starts a fresh game (2026-12-03): the
 # last run's saves move aside to $POLICY_SAVEDIR.prev (replacing the one there),
 # so drive.py finds none and starts at $WARP on $SKILL. A relaunch within the
 # same run ($1, its id: the same id as the folder's .run marker) keeps them, so
@@ -486,7 +488,9 @@ fresh_policy_save() {
         return 0
     fi
     [ -f "$GAME_LOG" ] && mv -f "$GAME_LOG" "$GAME_LOG.prev"   # a new run, a new driver log
-    if [ -d "$POLICY_SAVEDIR" ]; then
+    if [ "$RESUME" = 1 ] && ls "$POLICY_SAVEDIR"/doomsav*.dsg >/dev/null 2>&1; then
+        echo "[$(date)] New run: resuming from the saves in $POLICY_SAVEDIR (RESUME=1)" >> "$LOG"
+    elif [ -d "$POLICY_SAVEDIR" ]; then
         rm -rf "$POLICY_SAVEDIR.prev"
         mv "$POLICY_SAVEDIR" "$POLICY_SAVEDIR.prev"
         echo "[$(date)] New run: the last run's saves moved to $POLICY_SAVEDIR.prev; starting a fresh game" >> "$LOG"
@@ -594,7 +598,7 @@ stop_stale_driver() {
     rm -f "$DRIVE_PIDFILE"
 }
 
-# QUIT through the inbox (drive.py saves first), then SIGTERM (it saves too), then SIGKILL.
+# QUIT through the inbox, then SIGTERM, then SIGKILL; drive.py copies the game's last autosave out on QUIT and SIGTERM.
 stop_driver() {
     driver_alive || return 0
     printf 'QUIT\n' >> "$CMDFILE"

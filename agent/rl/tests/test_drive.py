@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, write_png
+from drive import SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, save_slot, write_png
 from env.engine import DEFAULT_IWAD
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -56,6 +56,20 @@ def test_inbox(tmp_path):
     with open(path, "a") as f:
         f.write("QUIT\n")
     assert box.take() == ["QUIT"]
+
+
+def test_save_slot(tmp_path):
+    """The slot to load: the newer of SAVE_SLOT and the autosave (slot 0), else None."""
+    assert save_slot(tmp_path) is None
+    auto, mine = tmp_path / "doomsav0.dsg", tmp_path / f"doomsav{SAVE_SLOT}.dsg"
+    auto.write_bytes(b"a")
+    assert save_slot(tmp_path) == 0
+    mine.write_bytes(b"m")
+    os.utime(auto, (100, 100))
+    os.utime(mine, (200, 200))
+    assert save_slot(tmp_path) == SAVE_SLOT
+    os.utime(auto, (300, 300))
+    assert save_slot(tmp_path) == 0
 
 
 def test_png(tmp_path):

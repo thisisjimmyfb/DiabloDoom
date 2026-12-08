@@ -16,8 +16,9 @@
 - drive: one live game driven by the policy, decision by decision: a gun at
   the start (optional), death handling, an inbox
   of outside commands (SAVE, LOAD, REPLAY, SCREENSHOT, QUIT, ...) put in front
-  of the policy's next action. It never saves on its own (2026-12-03: periodic
-  saves and a save at the stop before): saving is the VLM's decision, an inbox SAVE. Waypoints come only from
+  of the policy's next action. It never sends a SAVE on its own (2026-12-03: periodic
+  saves and a save at the stop before): saving is the VLM's decision, an inbox SAVE,
+  and the game's own autosaves (--autosave, 2026-12-07). Waypoints come only from
   outside -- the VLM's, through the inbox -- or a caller's before_action hook:
   automatic ones (the engine's routes, from its whole map) are training's
   alone, training/autowaypoint.py (2026-12-03; drive's own before).
@@ -34,8 +35,11 @@
 As a script it is the farm's driver: it launches the game under -rlenv (or
 -rldrive with --no-lockstep) and drives it until QUIT arrives in the inbox,
 SIGTERM, the level's exit, or --max-decisions. Saves are kept in --savedir
-across runs: copied into the game at launch (SAVE_SLOT loaded when there is
-one, else slot 0, the plain game's autosave) and copied back after every SAVE.
+across runs: copied into the game at launch (the newer of SAVE_SLOT and slot 0,
+the game's autosave, loaded) and copied back after every SAVE, every
+SYNC_EVERY decisions and at the stop. The game's own autosaves (loot pickups,
+level starts, ...) run under -rlenv too with --autosave (-rlautosave, the
+default since 2026-12-07); training's and eval's games never pass it.
 Under -rlenv the game's SAVE 0 (the autosave pair) writes nothing, so an
 inbox SAVE or SAVE 0 goes to SAVE_SLOT, a plain Doom savegame (the Diablo
 inventory included).
@@ -84,15 +88,17 @@ EXIT_REACHED = 3      # the script's exit code when the policy reached the level
 GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
 GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
 SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
+SYNC_EVERY = 35       # decisions between copies of the game's autosaves out to --savedir (-rlautosave)
 
 
 def save_slot(savedir: Path) -> int | None:
-    """The slot to load from a save folder: SAVE_SLOT, else 0 (the plain
-    game's autosave pair), else None."""
-    for n in (SAVE_SLOT, 0):
-        if (savedir / f"doomsav{n}.dsg").exists():
-            return n
-    return None
+    """The slot to load from a save folder: the newer of SAVE_SLOT and 0
+    (the game's autosave pair, -rlautosave), else None."""
+    # for n in (SAVE_SLOT, 0):   (SAVE_SLOT first, before -rlautosave, 2026-12-07)
+    #     if (savedir / f"doomsav{n}.dsg").exists():
+    #         return n
+    have = [n for n in (SAVE_SLOT, 0) if (savedir / f"doomsav{n}.dsg").exists()]
+    return max(have, key=lambda n: (savedir / f"doomsav{n}.dsg").stat().st_mtime) if have else None
 
 
 # ---------------------------------------------------------------------------
@@ -546,7 +552,7 @@ class DriveConfig:
     seed: int = 0                     # a .onnx policy's key sampling
     inbox: str | None = None
     # save_every: float = 0.0   (periodic saves to SAVE_SLOT, until 2026-12-03: saving is the VLM's decision)
-    save_hook: Callable[[], None] | None = None   # after every SAVE's decision (the farm copies the saves out)
+    save_hook: Callable[[], None] | None = None   # after every SAVE's decision and every SYNC_EVERY decisions (the farm copies the saves out)
     consult_dir: str | None = None    # the VLM's requests (Consult); None: never asks
     consult_every: float = 0.0        # game seconds between timer requests (0: never)
     consult_stuck: float = 0.0        # struggle meter seconds that ask (0: never)
@@ -733,6 +739,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             res.timing["engine"] += t1 - t0
             res.timing["obs"] += t2 - t1
             res.n += 1
+            if cfg.save_hook and res.n % SYNC_EVERY == 0:
+                cfg.save_hook()           # the game's autosaves since (-rlautosave): only newer files are copied
             step_tics = max(int(d.get("tics") or 0), 0)
             res.tics += step_tics
             if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
@@ -885,6 +893,9 @@ def parse_args(argv=None):
     p.add_argument("--replay-waypoint", action=argparse.BooleanOptionalAction, default=False,
                    help="draw the waypoint into the replays (-replaywaypoint, 2026-12-04), and so into the consult's "
                         "recent frames; the policy's own frame never shows it (default: off)")
+    p.add_argument("--autosave", action=argparse.BooleanOptionalAction, default=True,
+                   help="the game's own autosaves (loot pickups, level starts, ...) under -rlenv (-rlautosave, "
+                        "2026-12-07), copied to --savedir as they happen and at the stop (default: on)")
     p.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--max-decisions", type=int, default=0)
     p.add_argument("--seed", type=int, default=None)
@@ -915,7 +926,8 @@ def main(argv=None) -> int:
     if savedir is not None:
         savedir.mkdir(parents=True, exist_ok=True)
     cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
-                       extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else []),
+                       extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else [])
+                       + (["-rlautosave"] if args.autosave else []),
                        step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
                        savedir_template=str(savedir) if savedir is not None else None)
     cfg.iwad = str(Path(args.iwad).resolve())
@@ -941,6 +953,8 @@ def main(argv=None) -> int:
     for line in run_summary(res, policy, args.lockstep):
         log(line)
     # (a SAVE {SAVE_SLOT} before closing on QUIT / stop / interrupt until 2026-12-03: the driver never saves on its own)
+    if save_hook:
+        save_hook()                   # the last autosave (-rlautosave)
     engine.close()
     return {"game error": GAME_ERROR, "reached the exit": EXIT_REACHED, "the game was quit": GAME_QUIT}.get(res.why, 0)
 

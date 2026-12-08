@@ -37,6 +37,7 @@
 #include "am_map.h"
 
 boolean rlenv = false;
+boolean rl_autosave = false;           // -rlautosave (d_rlenv.h)
 static int rl_attack_tic = -1;          // the last tic a monster began an attack on the player
 static mobj_t *rl_track_mo = NULL;      // aim_streak: the monster the aim probes found last tic
 static int rl_track_n = 0, rl_track_tic = -1;
@@ -79,6 +80,8 @@ void RL_Init(void)
 
     if (M_CheckParm("-rlenv") > 0)
         rlenv = true;
+    if (M_CheckParm("-rlautosave") > 0)
+        rl_autosave = true;
     // -rlenv implies -rldrive: control and output are common to both.
     if (rlenv || M_CheckParm("-rldrive") > 0)
         rldrive = true;

@@ -32,6 +32,12 @@
 
 extern boolean rlenv;
 
+// -rlautosave (2026-12-07): with -rlenv, the game's own autosaves
+// (D_AutoSaveGame: loot pickups, level starts, ...) still run -- the farm
+// driver's game, the player's own. Training and eval never pass it, so
+// their many games never write the autosave pair.
+extern boolean rl_autosave;
+
 // -rldrive: control and output only, for driving a normal game (real
 // time, its window, sound and everything else unchanged) with the
 // trained policy. It turns on the driver anywhere on -cmdpipe (between

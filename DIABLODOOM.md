@@ -1508,12 +1508,13 @@ two 4MB slots; a failed write keeps the previous valid slot.
 no-op). `D_AutoSaveGame()` snapshots the whole progress file into the
 next rotation slot on:
 
-- combat entry (`T_EnterCombat`),
 - loot drop (`P_DropDiabloLoot`),
 - inventory change — equip, unequip, or moving gear between slots
   (character-screen inventory actions),
 - level completion (`G_DoCompleted`),
 - level start (`G_DoLoadLevel`).
+
+Combat entry and corpse recovery saved too until 2026-12-07.
 
 Auto-save never fires from a demo or a netgame (2026-10-22):
 `D_AutoSaveGame` returns immediately while `demoplayback`, `netdemo`,

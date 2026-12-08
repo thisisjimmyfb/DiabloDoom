@@ -388,7 +388,8 @@ void D_AutoSaveGame(void)
     // Never under --eval (2026-11-17; the `eval_mode` flag): eval and
     // stage-1 training runs aren't the player's game to save. Explicit
     // SAVE commands (training's start slots) are unaffected.
-    if (eval_mode || rlenv)     // nor in training (2026-11-18: it has map monsters now)
+    // if (eval_mode || rlenv)     // nor in training (2026-11-18: it has map monsters now)
+    if (eval_mode || (rlenv && !rl_autosave))   // the farm driver's -rlenv game passes -rlautosave (2026-12-07)
         return;
 
     // Don't autosave while a savegame load is pending (ga_loadgame).

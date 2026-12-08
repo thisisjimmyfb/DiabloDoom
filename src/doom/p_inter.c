@@ -789,10 +789,6 @@ P_TouchSpecialThing
 
 	if (equipped_changed)
 	    D_RecalcStats(player);
-	if (moved > 0)
-	{
-	    D_AutoSaveGame();
-	}
 
 	if (remaining == 0)
 	{
