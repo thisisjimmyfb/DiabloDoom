@@ -153,6 +153,7 @@ if [ "$ON_MUSE_VM" = true ]; then
 else
     CONSULT_DIR="${CONSULT_DIR:-$LOCAL_STATE/consult}"
 fi
+CONSULT="${CONSULT:-1}"                   # 0 (2026-12-07): never consult -- no --consult-dir, so no waypoints either; the policy plays alone
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
 CONSULT_STUCK="${CONSULT_STUCK:-20}"      # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
@@ -501,10 +502,11 @@ launch_driver() {
         echo "No Python at $RL_PY (set up agent/rl: see its README)" >&2
         exit 1
     fi
-    local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --skill "$SKILL" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE"
-                --consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY"
-                --consult-stuck "$CONSULT_STUCK")
-    [ -n "$CONSULT_LOOT" ] && args+=(--consult-loot "$CONSULT_LOOT")
+    local args=(drive.py --iwad "$DOOM_WAD" --warp "$WARP" --skill "$SKILL" --savedir "$POLICY_SAVEDIR" --inbox "$CMDFILE")
+    if [ "$CONSULT" = 1 ]; then
+        args+=(--consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY" --consult-stuck "$CONSULT_STUCK")
+        [ -n "$CONSULT_LOOT" ] && args+=(--consult-loot "$CONSULT_LOOT")
+    fi
     if [ -n "$POLICY_HUB" ]; then
         args+=(--hub-repo "$POLICY_HUB")
     elif [ -n "$POLICY_CKPT" ]; then
