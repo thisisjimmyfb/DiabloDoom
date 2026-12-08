@@ -2781,6 +2781,12 @@ static boolean RL_SwitchTexture(const line_t *li)
 static boolean RL_SpotLineOk(const line_t *li, int kind)
 {
     double dx, dy;
+    // Door scenes (2026-12-08): never from a side more than 24 below the door's
+    // floor, no step up into it -- the door's other side, its own line, instead
+    // (Doom E3M6's one door sits 88 up from its north room).
+    if ((kind == RL_SPOT_DOOR || kind == RL_SPOT_DOOROPEN) && li->frontsector != NULL && li->backsector != NULL
+        && li->backsector->floorheight - li->frontsector->floorheight > 24 * FRACUNIT)
+        return false;
     switch (kind)
     {
       case RL_SPOT_DOOR:
