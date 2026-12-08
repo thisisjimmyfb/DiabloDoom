@@ -262,7 +262,8 @@ P_LineAttack
 
 // void P_BFGSphere (mobj_t* ball, mobj_t* source, mobj_t* victim);   // 2026-11-23
 void P_BFStorm (mobj_t* ball, mobj_t* source, mobj_t* victim, int radius);   // 2026-12-07
-#define BFG_SPLASH_RADIUS 32        // the BFG's BF Storm sphere (p_map.c)
+// #define BFG_SPLASH_RADIUS 32
+#define BFG_SPLASH_RADIUS 48        // the BFG's BF Storm sphere (p_map.c)
 #define BFSTORM_RADIUS    32        // more per equipped item with the MECH_BFSTORM modifier (2026-12-07, stacking)
 
 void
