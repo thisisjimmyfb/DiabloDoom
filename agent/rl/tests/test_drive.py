@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, save_slot, write_png
+from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
 from env.engine import DEFAULT_IWAD
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -56,6 +56,13 @@ def test_inbox(tmp_path):
     with open(path, "a") as f:
         f.write("QUIT\n")
     assert box.take() == ["QUIT"]
+
+
+def test_waypoint_to():
+    """The VLM's single WAYPOINT x y is routed (WAYPOINT TO); other waypoint commands pass through."""
+    assert waypoint_to("WAYPOINT 100 -250") == "WAYPOINT TO 100 -250"
+    for line in ("WAYPOINT", "WAYPOINTS 1 2 3 4", "WAYPOINT FRONTIER", "WAYPOINT TO 1 2", "SAVE 3"):
+        assert waypoint_to(line) == line
 
 
 def test_save_slot(tmp_path):

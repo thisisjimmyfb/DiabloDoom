@@ -2601,6 +2601,18 @@ static void cmd_dispatch_one(const char *cmd)
             else
                 printf("[WAYPOINT] random: no point %d+ away in this sector\n", min);
         }
+        else if (!strncmp(cmd, "WAYPOINT TO ", 12) && sscanf(cmd + 12, "%d %d", &x, &y) == 2)
+        {
+            // WAYPOINT TO <x> <y> (2026-12-08, the farm's): a route there by the
+            // walking path (RL_RouteTo), clamped to the nearest reachable spot;
+            // no walk at all, the plain point.
+            D_WaypointClear();
+            if (RL_RouteTo(x, y) == 0)
+            {
+                D_WaypointSet(x, y);
+                printf("[WAYPOINT] to %d %d: no walk from here, set as it is\n", x, y);
+            }
+        }
         else if (cmd[8] == '\0')
         {
             D_WaypointClear();

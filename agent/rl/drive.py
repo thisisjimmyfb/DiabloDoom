@@ -93,6 +93,16 @@ AUTO_SLOT = 2         # the game's autosave pair: doomsav2.dsg + progress_auto3.
 SYNC_EVERY = 35       # decisions between copies of the game's autosaves out to --savedir (-rlautosave)
 
 
+def waypoint_to(line: str) -> str:
+    """The VLM's WAYPOINT x y as WAYPOINT TO x y (2026-12-08): the engine routes
+    it by the walking path, each leg a straight walk as in training, clamped to
+    the nearest reachable spot. Anything else as it is."""
+    parts = line.split()
+    if len(parts) == 3 and parts[0] == "WAYPOINT" and all(p.lstrip("-").isdigit() for p in parts[1:]):
+        return f"WAYPOINT TO {parts[1]} {parts[2]}"
+    return line
+
+
 def save_slot(savedir: Path) -> int | None:
     """The slot to load from a save folder: the newer of SAVE_SLOT and
     AUTO_SLOT (the game's autosave pair, -rlautosave), else None."""
@@ -446,6 +456,14 @@ class Consult:
                 new = fh.read().decode(errors="replace").splitlines()
             self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))   # type: ignore[union-attr]
 
+    def note_route(self, events: list[dict]) -> None:
+        """After a WAYPOINT TO: a point no walk reaches, for the next request
+        (waypoint_moved: the asked point, the route's end instead, how far off)."""
+        for ev in events:
+            if ev.get("event") == "routeto" and ev.get("clamped"):
+                self.looks["waypoint_moved"] = {"asked": [ev["x"], ev["y"]], "route_end": ev["to"],
+                                                "moved": ev["moved"]}
+
     FRAMEDUMP = "FRAMEDUMP 4 515"     # 4 frames spread over the last 515 (about 14.7 s at 35 a second)
 
     def dump_recent(self, engine: Engine, n: int) -> None:
@@ -656,6 +674,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
+                line = waypoint_to(line)
                 log(f"[drive] inbox: {line}")
                 res.inbox += 1
                 res.reloads += line.split()[0] in ("LOAD", "RESPAWN")
@@ -664,6 +683,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 d, events = _latest(engine, *engine.command(line))
                 if looking:
                     consult.note_look(engine, line, log_from, d)
+                if consult is not None:
+                    consult.note_route(events)
                 if line.split()[0] == "LOAD":
                     obs = obs_maker.reset()
                     give_gun = False

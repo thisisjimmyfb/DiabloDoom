@@ -1490,6 +1490,11 @@ static int rl_route_max = 384;      // WAYPOINTS ROUTE's max, for a retarget
 static fixed_t rl_route_z;          // the player's z at the last check
 static int *rl_gfwd;                // RL_RouteFlow's distances from the player, -1 unreachable
 static int rl_gfwd_n;
+// WAYPOINT TO (2026-12-08): the asked point, rebuilt toward when the route is
+// lost; the tail, an unreachable asked point set as a plain waypoint once the
+// route to the nearest reachable spot is done (a trial keeps pressing at it).
+static boolean rl_route_goal_on, rl_route_tail_on, rl_route_noroom;
+static int rl_route_goal_x, rl_route_goal_y, rl_route_tail_x, rl_route_tail_y;
 
 // A route event; "set" lists every point too, [x, y, swing] (2026-11-30).
 static void RL_RouteEvent(const char *why)
@@ -1514,6 +1519,7 @@ void RL_RouteClear(void)
 {
     rl_route_n = rl_route_i = 0;
     rl_route_target = -1;
+    rl_route_goal_on = rl_route_tail_on = false;
     D_WaypointClearNext();
 }
 
@@ -1716,7 +1722,7 @@ static int RL_SwingTargets(const int *chain, int len, int lo, int hi, int hi2, f
     tx[nt] = cx;
     ty[nt] = cy;
     tj[nt++] = hi;
-    if (hi == len - 1 && rl_gdist[chain[hi]] == 0)
+    if (!rl_route_noroom && hi == len - 1 && rl_gdist[chain[hi]] == 0)   // a WAYPOINT TO route ends on its point
     {
         int r, gx = chain[hi] % rl_gw, gy = chain[hi] / rl_gw, dx, dy;
         for (r = 0; r < RL_SWING_ROOM; r++)
@@ -1898,6 +1904,168 @@ int RL_RouteBuild(int max_dist)
     return rl_route_n;
 }
 
+static void RL_RouteFlow(mobj_t *mo);
+
+// WAYPOINT TO <x> <y> (2026-12-08, the farm's: drive.py sends the VLM's
+// WAYPOINT x y as this): a route to the point by the walking path, so every leg
+// is a straight walk as in training -- up stairs to a ledge rather than under
+// it. The path: back from the point's cell over RL_RouteFlow's walking
+// distances; the corners as WAYPOINTS ROUTE's (RL_CornerFar, at most
+// RL_ROUTE_TO_LEG apart, past closed doors), with swing points; the last point
+// the asked one. A point no walk reaches is clamped to the reachable cell
+// nearest it by xy distance plus floor height difference (a ledge's own
+// reachable part before the floor under it); more than RL_CELL off, the route
+// ends there and the asked point is then set as a plain waypoint (the tail: a
+// trial waypoint past a wall keeps the policy pressing at the wall). A
+// routeto event: the asked point, the route's end, moved (map units off),
+// clamped. The point count; 0 when the player has no walk at all.
+#define RL_ROUTE_TO_LEG 384
+int RL_RouteTo(int tx, int ty)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    double best = -1;
+    int ncell, tc, goal = -1, c, len = 0, k, n = 0, from = 0, pick = 0, door, moved = 0;
+    int *rev, *revdoor, *chain, *crossed;
+    int xs[RL_ROUTE_MAX], ys[RL_ROUTE_MAX], ci[RL_ROUTE_MAX], fx, fy;
+    byte sw[RL_ROUTE_MAX];
+    boolean clamped = false;
+    fixed_t ox, oy, oz, z, tfloor;
+
+    RL_RouteClear();
+    if (mo == NULL || gamestate != GS_LEVEL)
+        return 0;
+    RL_PathStart(mo, &best);            // the grid and the doors the player can pass, current
+    if (rl_gsec == NULL)
+        return 0;
+    RL_RouteFlow(mo);
+    ncell = rl_gw * rl_gh;
+    tc = RL_CellAt(tx, ty);
+    if (tc >= 0 && rl_gfwd[tc] >= 0)
+        goal = tc;
+    else
+    {
+        double bs = -1;
+        tfloor = R_PointInSubsector(tx << FRACBITS, ty << FRACBITS)->sector->floorheight;
+        for (c = 0; c < ncell; c++)
+        {
+            double ex, ey, s;
+            if (rl_gfwd[c] < 0 || rl_gsec[c] < 0)
+                continue;
+            ex = (RL_CellX(c) >> FRACBITS) - tx;
+            ey = (RL_CellY(c) >> FRACBITS) - ty;
+            s = sqrt(ex * ex + ey * ey) + abs(sectors[rl_gsec[c]].floorheight - tfloor) / (double) FRACUNIT;
+            if (bs < 0 || s < bs)
+            {
+                bs = s;
+                goal = c;
+            }
+        }
+        if (goal < 0)
+            return 0;
+        {
+            double ex = (RL_CellX(goal) >> FRACBITS) - tx, ey = (RL_CellY(goal) >> FRACBITS) - ty;
+            moved = (int) sqrt(ex * ex + ey * ey);
+        }
+        clamped = moved > RL_CELL;
+    }
+
+    // The path, back from the goal: each cell's predecessor the neighbour
+    // whose walking distance plus the step's cost is this cell's.
+    rev = malloc(ncell * sizeof(int));
+    revdoor = malloc(ncell * sizeof(int));
+    c = goal;
+    while (len < ncell)
+    {
+        int d, prev = -1, pdoor = -1;
+        rev[len] = c;
+        revdoor[len] = -1;
+        len++;
+        for (d = 0; d < 8; d++)
+        {
+            int px = c % rl_gw - rl_dx[d], py = c / rl_gw - rl_dy[d], p, dr;
+            if (px < 0 || py < 0 || px >= rl_gw || py >= rl_gh)
+                continue;
+            p = py * rl_gw + px;
+            if (rl_gfwd[p] < 0 || !(rl_gedge[p] & (1 << d)))
+                continue;
+            dr = rl_gdoor[p * 8 + d];
+            if (dr >= 0 && !rl_doorok[dr])
+                continue;
+            if (rl_gfwd[p] + RL_StepCost(p, d) == rl_gfwd[c] && (prev < 0 || rl_gfwd[p] < rl_gfwd[prev]))
+            {
+                prev = p;
+                pdoor = dr;
+            }
+        }
+        if (prev < 0)
+            break;                          // a start cell: walked to straight from the player
+        revdoor[len - 1] = pdoor;
+        c = prev;
+    }
+    chain = malloc(len * sizeof(int));
+    crossed = malloc(len * sizeof(int));
+    for (k = 0; k < len; k++)
+    {
+        chain[k] = rev[len - 1 - k];
+        crossed[k] = k > 0 ? revdoor[len - k] : -1;   // the door stepped through into chain[k]
+    }
+    free(rev);
+    free(revdoor);
+
+    // The route's end: the asked point when the walk reaches it (and the player
+    // can stand there), else the goal cell.
+    fx = RL_CellX(goal) >> FRACBITS;
+    fy = RL_CellY(goal) >> FRACBITS;
+    if (goal == tc && RL_Stand(mo, tx << FRACBITS, ty << FRACBITS, &z))
+    {
+        fx = tx;
+        fy = ty;
+    }
+    ox = mo->x;
+    oy = mo->y;
+    oz = mo->floorz;
+    while (from < len - 1 && n < RL_ROUTE_MAX)
+    {
+        int far = RL_CornerFar(mo, chain, len, from, ox, oy, oz, RL_ROUTE_TO_LEG, ox, oy);
+        door = -1;
+        pick = far > from ? far : RL_CornerStep(chain, crossed, len, from, &door);
+        xs[n] = RL_CellX(chain[pick]) >> FRACBITS;
+        ys[n] = RL_CellY(chain[pick]) >> FRACBITS;
+        ci[n] = pick;
+        n++;
+        ox = RL_CellX(chain[pick]);
+        oy = RL_CellY(chain[pick]);
+        if (RL_Stand(mo, ox, oy, &z))
+            oz = z;
+        from = pick;
+    }
+    if (n == 0)
+        n = 1;
+    ci[n - 1] = len - 1;
+    xs[n - 1] = fx;
+    ys[n - 1] = fy;
+    rl_route_noroom = true;
+    n = RL_RouteTurns(mo, chain, len, xs, ys, ci, n, sw);
+    rl_route_noroom = false;
+    free(chain);
+    free(crossed);
+    RL_RouteSetSwing(xs, ys, sw, n);
+    rl_route_goal_on = true;
+    rl_route_goal_x = tx;
+    rl_route_goal_y = ty;
+    if (clamped)
+    {
+        rl_route_tail_on = true;
+        rl_route_tail_x = tx;
+        rl_route_tail_y = ty;
+    }
+    printf("[WAYPOINT] to %d %d: route of %d to %d %d%s (moved %d)\n",
+           tx, ty, rl_route_n, fx, fy, clamped ? ", clamped: no walk reaches the point" : "", moved);
+    RL_Emit("{\"event\":\"routeto\",\"x\":%d,\"y\":%d,\"to\":[%d,%d],\"moved\":%d,\"clamped\":%d,\"n\":%d,\"gametic\":%d}",
+            tx, ty, fx, fy, moved, clamped ? 1 : 0, rl_route_n, gametic);
+    return rl_route_n;
+}
+
 // Walking distances from the player to every cell (forward over the grid's
 // edges, by RL_StepCost, through doors the player can pass) into rl_gfwd; -1
 // unreachable. The start: the cells around the player it can walk to in a
@@ -2001,6 +2169,19 @@ static void RL_RouteCheck(mobj_t *mo)
     start = RL_PathStart(mo, &best);    // the grid and the doors the player can pass, current
     if (rl_gsec == NULL)
         return;
+    // A WAYPOINT TO route whose current point is no straight walk from the
+    // player (it wandered off the leg, or a skip took a point round a wall):
+    // built again from here (2026-12-08; the policy pressed into the wall).
+    if (rl_route_goal_on
+        && !RL_Reach(mo, rl_route_x[rl_route_i] << FRACBITS, rl_route_y[rl_route_i] << FRACBITS))
+    {
+        int gx = rl_route_goal_x, gy = rl_route_goal_y;
+        RL_RouteEvent("rebuild");
+        D_WaypointClear();
+        if (RL_RouteTo(gx, gy) == 0)
+            D_WaypointSet(gx, gy);
+        return;
+    }
     RL_RouteFlow(mo);
     if (rl_route_target >= 0 && start >= 0 && best >= 0)
     {
@@ -2040,9 +2221,13 @@ static void RL_RouteCheck(mobj_t *mo)
     }
     if (pick < 0)
     {
+        boolean goal = rl_route_goal_on;
+        int gx = rl_route_goal_x, gy = rl_route_goal_y;
         D_WaypointClear();
         RL_RouteEvent("lost");
         RL_RouteClear();
+        if (goal && RL_RouteTo(gx, gy) == 0)   // WAYPOINT TO: a new route to the asked point from here
+            D_WaypointSet(gx, gy);
         return;
     }
     if (pick != rl_route_i)
@@ -2092,9 +2277,16 @@ void RL_RouteTick(void)
     }
     if (++rl_route_i >= rl_route_n)
     {
+        boolean tail = rl_route_tail_on;
+        int tx = rl_route_tail_x, ty = rl_route_tail_y;
         rl_route_i = rl_route_n;
         RL_RouteEvent("done");
         RL_RouteClear();
+        if (tail)
+        {
+            D_WaypointSet(tx, ty);           // WAYPOINT TO's unreachable point: kept set, as a single WAYPOINT
+            printf("[WAYPOINT] route done; the unreachable point %d %d stays set\n", tx, ty);
+        }
         return;
     }
     RL_RouteShow("next");

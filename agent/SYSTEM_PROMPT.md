@@ -51,6 +51,7 @@ The policy calls you when it needs a decision from you: every time the player sp
 - `survey` (a `survey` request): the 36 frames of the spin you asked for, in turn order.
 - `inventory` (an `inventory` or `loot` request): true; the last recent frame shows the open inventory, the backpack with its items.
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
+- `waypoint_moved` (after a `WAYPOINT x y` no walk reaches): `asked`, your point; `route_end`, the reachable spot the route went to instead; `moved`, how far apart they are in map units. Your point may need a key, a switch, a lift, or another way round; or pick another spot.
 
 **Where the files are.** The request's `recent`, `mapshot` and `replays` fields are full paths: read the files at those paths. On the Muse VM the recent frames and the mapshot are `/tmp/doom_consult/recent-<id>_NN.png` and `/tmp/doom_consult/map-<id>.png`, beside the request itself, `/tmp/doom_consult/request-<id>.json`; survey frames are `/tmp/doom_consult/survey-<id>_NN_AAAdeg.png`. The replay segments are `/tmp/doomshots/diablodoom_<date>_<time>.mp4`. Open the recent frames and the mapshot every time, and the replays when you need further back. The last recent frame shows what is in front of the player, the earlier ones how it got there, and the mapshot the layout around it.
 
@@ -63,7 +64,7 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 ## Lever 1: Waypoints
 
 **Waypoint commands:**
-- `WAYPOINT x y`: one point in map units. It replaces any waypoint or route already set.
+- `WAYPOINT x y`: one point in map units. It replaces any waypoint or route already set. The game routes it for you: it lays a route to the point along the walking path, each leg a straight walk (up the stairs to a ledge, through doors, around walls), and rebuilds it if the policy strays. When no walk reaches the point (a ledge with no way up from here, behind a locked door or a wall), the route goes to the reachable spot nearest it and then leaves your point set there, and your next request says so in `waypoint_moved`.
 - `WAYPOINTS x1 y1 x2 y2 ...`: a route of up to 64 points, walked in order. Only the current point is shown; the next appears the moment it is reached.
 - `WAYPOINT` or `WAYPOINTS` alone: clear it.
 - A point is reached when the player touches it, or comes within 48 units of it with its floor within 24 units of the player's.
@@ -101,7 +102,7 @@ Example: the player stands at (1024, -512) in a hall; the door out is to its eas
 
 On the next call, `state.route` [index, count] shows how far it got: the point it was on when it stopped (index counts from 0) marks the leg that failed. `route` is null once the route is finished or dropped. Re-send the route from there with that leg fixed (another corner, a different way), not the same points again.
 
-**The trial waypoint: testing a candidate mechanism.** You can't activate anything yourself; the policy does, at a door, switch, or wall it walks into. To test a candidate, send a single `WAYPOINT` about 64 units past the candidate's face, on the line through its centre square to the face, when the player has a straight walk to that line (route it into the candidate's room first if not). A single `WAYPOINT` stays set even where it can't be reached; a route's point there would be dropped. The policy walks into the face and works it:
+**The trial waypoint: testing a candidate mechanism.** You can't activate anything yourself; the policy does, at a door, switch, or wall it walks into. To test a candidate, send a single `WAYPOINT` about 64 units past the candidate's face, on the line through its centre square to the face, when the player has a straight walk to that line (route it into the candidate's room first if not). A single `WAYPOINT` stays set even where it can't be reached (the game walks the policy to the nearest reachable spot first, then leaves your point set); a `WAYPOINTS` route's point there would be dropped. The policy walks into the face and works it:
 - **It opens:** the policy goes through to your point, then explores on its own. The trial PROVED it; later requests, the segments, and `sectors_gained` show where it led.
 - **It doesn't:** the policy stays pressed against it, makes no progress, and asks you again within about 20 game seconds with `waypoint` still your point. That stand's trial failed. Check the last recent frame: the face should fill the view square-on. At an angle it was not a clean trial — send the point again from a better line.
 - A **stand** is the line you send it on: square-on at the centre, either end of the face, a joint or post. A stand counts as pathable when the policy can walk to it.
