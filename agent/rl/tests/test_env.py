@@ -386,7 +386,8 @@ def test_range():
     e = _fake_explore(only, [at(100), at(150), at(130), at(300), at(320), at(-1), at(500), at(800), at(810)])
     got = [round(e.step(walk)[1], 6) for _ in range(9)]
     assert got == [0, 0.5, -0.2, 0, 0, 0, 0, 0, -0.1], got
-    e = _fake_explore(only, [at(100, 0), at(60, 0), at(40, 0)])       # fists: 0..80
+    hi = RANGE_BANDS[0][1]                                           # fists: 0..hi
+    e = _fake_explore(only, [at(hi + 20, 0), at(hi - 20, 0), at(hi - 40, 0)])
     got = [round(e.step(walk)[1], 6) for _ in range(3)]
     assert got == [0, round(only.range_melee * 20, 6), 0], got     # 20 units closer at range_melee a unit
 

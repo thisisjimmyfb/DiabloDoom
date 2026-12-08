@@ -160,8 +160,13 @@ MELEE_GUNS = (0, 7)      # fists, chainsaw (2026-11-27, aim's melee_ray_neutral)
 # weapontype_t names, for the accuracy by gun metric (2026-11-24).
 GUN_NAMES = {0: "fist", 1: "pistol", 2: "shotgun", 3: "chaingun", 4: "rocket",
              5: "plasma", 6: "bfg", 7: "saw", 8: "ssg"}
-RANGE_BANDS = {0: (0, 80), 1: (256, 768), 2: (128, 512), 3: (256, 768), 4: (192, 768),
-               5: (128, 640), 6: (192, 768), 7: (0, 80), 8: (64, 256)}
+# RANGE_BANDS = {0: (0, 80), 1: (256, 768), 2: (128, 512), 3: (256, 768), 4: (192, 768),
+#                5: (128, 640), 6: (192, 768), 7: (0, 80), 8: (64, 256)}   (before 2026-12-07)
+# 2026-12-07, from each gun's drill hits by distance: pistol, chaingun 0.12-0.35 at 192-256 units, 0-0.14 past;
+# shotgun <= 0.33 past 192; SSG 0 past 128; fist, saw 0.62-0.81 at 64-79; rocket best at 320-511,
+# 0.21-0.31 past 512; plasma 0.10-0.13 past 512
+RANGE_BANDS = {0: (0, 64), 1: (128, 256), 2: (96, 256), 3: (128, 256), 4: (192, 512),
+               5: (128, 512), 6: (192, 768), 7: (0, 64), 8: (48, 128)}
 
 
 @dataclass
