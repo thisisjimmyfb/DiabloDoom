@@ -1466,8 +1466,7 @@ static int RL_CornerRoom(mobj_t *mo, const int *chain, int len, int pick)
 // ---------------------------------------------------------------------
 // Routes (2026-11-29, eval's stand-in for the VLM): a series of waypoints
 // along the way, only the current one drawn (d_waypoint.c). It is reached by
-// touch, or within RL_ROUTE_REACH map units across with its floor within 24 of
-// the player's; the next is drawn at once, a route event each time. Every
+// touch only (2026-12-08); the next is drawn at once, a route event each time. Every
 // RL_ROUTE_CHECK tics, and after any drop of more than 24 units, a forward
 // walk of the path grid from the player (RL_RouteFlow) checks the current one
 // is still reachable; when it is not (a fall off a ledge), the nearest one
@@ -1478,7 +1477,7 @@ static int RL_CornerRoom(mobj_t *mo, const int *chain, int len, int pick)
 // the last; WAYPOINTS x y x y ... sets one (production, the VLM's).
 // ---------------------------------------------------------------------
 #define RL_ROUTE_MAX 128            // 64 until 2026-11-30 (swing points)
-#define RL_ROUTE_REACH 48
+#define RL_ROUTE_REACH 48           // spaces swing points (the reach radius until 2026-12-08)
 #define RL_ROUTE_CHECK 35
 #define RL_ROUTE_NEXT_MIN 96        // the green next point at least this far from the current
 static int rl_route_x[RL_ROUTE_MAX], rl_route_y[RL_ROUTE_MAX], rl_route_cell[RL_ROUTE_MAX];
@@ -2244,36 +2243,25 @@ void RL_RouteTick(void)
     int wx, wy;
     if (rl_route_n <= 0 || mo == NULL || gamestate != GS_LEVEL || players[consoleplayer].health <= 0)
         return;
-    if (rl_route_target >= 0 && T_SectorVisited(rl_route_target))
+    // Its room reached (another way too): done, a new route from here. On the
+    // last point, kept until touched, the room entered or not.
+    if (rl_route_target >= 0 && T_SectorVisited(rl_route_target) && rl_route_i < rl_route_n - 1)
     {
-        // Its room reached (another way too): done, a new route from here. On the
-        // last point -- the room's own, a little inside it -- that is reaching it.
-        if (rl_route_i == rl_route_n - 1 && D_WaypointGet(&wx, &wy))
-            RL_Emit("{\"event\":\"waypoint_reached\",\"x\":%d,\"y\":%d,\"gametic\":%d}", wx, wy, gametic);
         D_WaypointClear();
         rl_route_i = rl_route_n;
         RL_RouteEvent("done");
         RL_RouteClear();
         return;
     }
-    if (!D_WaypointGet(&wx, &wy))
-        ;                                    // touched: D_WaypointTick sent waypoint_reached
-    else
+    if (D_WaypointGet(&wx, &wy))             // not touched yet (D_WaypointTick sends waypoint_reached)
     {
-        double ex = (mo->x >> FRACBITS) - wx, ey = (mo->y >> FRACBITS) - wy;
-        fixed_t dz = R_PointInSubsector(wx << FRACBITS, wy << FRACBITS)->sector->floorheight - mo->z;
-        if (sqrt(ex * ex + ey * ey) > RL_ROUTE_REACH || dz > 24 * FRACUNIT || dz < -24 * FRACUNIT)
+        if (gametic >= rl_route_check || rl_route_z - mo->z > 24 * FRACUNIT)
         {
-            if (gametic >= rl_route_check || rl_route_z - mo->z > 24 * FRACUNIT)
-            {
-                rl_route_check = gametic + RL_ROUTE_CHECK;
-                rl_route_z = mo->z;
-                RL_RouteCheck(mo);
-            }
-            return;
+            rl_route_check = gametic + RL_ROUTE_CHECK;
+            rl_route_z = mo->z;
+            RL_RouteCheck(mo);
         }
-        D_WaypointClear();
-        RL_Emit("{\"event\":\"waypoint_reached\",\"x\":%d,\"y\":%d,\"gametic\":%d}", wx, wy, gametic);
+        return;
     }
     if (++rl_route_i >= rl_route_n)
     {

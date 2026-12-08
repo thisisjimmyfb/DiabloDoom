@@ -689,9 +689,6 @@ class EnvConfig:
     # units farther than when it was placed; at most once a second.
     frontier_reset_slack: float = 256.0
     # drill_door_max: int = 384
-    # Reached within this many map units of the player (2026-11-20, every
-    # type; before, only the engine's touch, as a pickup): the env clears it.
-    waypoint_reach: float = 96.0
     # The waypoint drill's practice items (ITEMS): mean tics between them
     # and the unique share, percent.
     drill_item_tics: int = 175
@@ -759,7 +756,7 @@ class EnvConfig:
     aim_waypoint_share: float = 0.20
     melee_waypoint_share: float = 0.20   # 2026-12-06: fists and the chainsaw too
     drill_wp_ring: tuple = (448, 736)  # at most 776 keeps it on the map at any facing
-    drill_wp_near: float = 192.0       # twice waypoint_reach: a step never covers the gap
+    drill_wp_near: float = 192.0       # a step never covers the gap
     drill_wp_floor: float = 256.0      # a small area: the farthest floor, if this far (else no lure)
     drill_item_unique: int = 50
 
@@ -820,7 +817,7 @@ class DiabloDoomEnv(gym.Env):
         self._shuts = 0                   # steps whose USE shut a door (logged only; paid into mechanism)
         self._wp_front_sent, self._wp_retry = False, 0   # WAYPOINT FRONTIER sent; tics before trying again after none
         self._route_asked, self._route_retry = False, 0   # WAYPOINTS ROUTE sent this step; no new one before this tic
-        self._wp_touch, self._wp_last = False, None       # reached by touch only (a frontier waypoint); the last one reached
+        self._wp_last = None              # the last waypoint reached
         self._combat_on, self._combat_stats = False, [0, 0, 0, 0.0]   # combat (reset sets them)
         self._installed: dict[int, bytes | None] = {}   # install_state slots
         self._installed_visited: dict[int, str | None] = {}  # their visited lists (VISITED hex)
@@ -1085,7 +1082,7 @@ class DiabloDoomEnv(gym.Env):
         self._shuts = 0
         self._wp_front_sent, self._wp_retry = False, 0
         self._route_asked, self._route_retry = False, 0
-        self._wp_touch, self._wp_last = False, None
+        self._wp_last = None
         self._wp_clear = False
         obs = self._with_map(self._stack.reset(self._frame()))
         return obs, self._info(0, d)
@@ -1116,12 +1113,12 @@ class DiabloDoomEnv(gym.Env):
             wl = self._waypoint_due(prev)
             if wl:
                 line = f"{wl};{line}"     # the same tic as the action
-            if self._wp_clear:            # reached within waypoint_reach last step: off the screen
+            if self._wp_clear:            # a dropped repeat frontier waypoint: off the screen
                 line = f"WAYPOINT;{line}"
                 self._wp_clear = False
             if self._scene_wp is not None:   # a door scene's waypoint (id_door_past)
                 line = f"WAYPOINT {self._scene_wp[0]} {self._scene_wp[1]};{line}"
-                self._wp, self._wp_tic, self._wp_door, self._wp_touch = self._scene_wp, self._tics, True, False
+                self._wp, self._wp_tic, self._wp_door = self._scene_wp, self._tics, True
                 self._wp_stats[0] += 1
                 self._scene_wp = None
             sc = self._scene_due()
@@ -1155,18 +1152,11 @@ class DiabloDoomEnv(gym.Env):
                     e.get("event") == "frontierpoint" and e.get("door", -1) >= 0 for e in events)
                 self._door_wp[0] += self._wp_door and not same
                 self._wp_retry = 0
-                # WAYPOINT FRONTIER (2026-11-25): reached by touch only -- within
-                # waypoint_reach of a small unvisited sector's edge it counted without
-                # entering, and the same point came back every step (852 a rollout).
-                # self._wp_touch = self._wp_front_sent
-                # A waypoint on the way (far) keeps waypoint_reach: the next is ~384 units on.
-                self._wp_touch = self._wp_front_sent and not any(
-                    e.get("event") == "frontierpoint" and e.get("far") for e in events)
                 if self._wp_front_sent and self._wp == self._wp_last and not same:
                     # The one just reached again: none, try again in a second.
                     self._wp_stats[0] -= 1
                     self._door_wp[0] -= self._wp_door
-                    self._wp, self._wp_door, self._wp_touch, self._wp_retry, self._wp_clear = None, False, False, 35, True
+                    self._wp, self._wp_door, self._wp_retry, self._wp_clear = None, False, 35, True
             else:
                 self._wp = None
                 # self._wp_retry = 35 if self._wp_front_sent else 0   (before the drill lure, 2026-12-05)
@@ -1186,18 +1176,7 @@ class DiabloDoomEnv(gym.Env):
                 # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
                 add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
                 self._wp_last = wp
-            self._wp, self._wp_tic, self._wp_door, self._wp_touch = None, self._tics, False, False
-        # A waypoint past a door (WAYPOINT FRONTIER's; WAYPOINT DOOR's until 2026-12-03): only
-        # the engine's touch (it is within waypoint_reach of the closed door); the door drill's too, until 2026-11-29.
-        elif (wp is not None and "x" in d and self.cfg.waypoint_reach > 0 and not self._wp_door
-              and not self._wp_touch
-              and np.hypot(d["x"] - wp[0], d["y"] - wp[1]) <= self.cfg.waypoint_reach):
-            # Within waypoint_reach (2026-11-20): reached, the engine's marker
-            # cleared with the next action.
-            self._wp_stats[1] += 1
-            # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
-            add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
-            self._wp, self._wp_tic, self._wp_clear = None, self._tics, True
+            self._wp, self._wp_tic, self._wp_door = None, self._tics, False
         if self._route_mode():
             # The engine's route draws the next point (or switches) on its own: each new
             # one drawn is a waypoint set, reached when the engine says so (waypoint_reached).
@@ -1207,7 +1186,7 @@ class DiabloDoomEnv(gym.Env):
                 if cur is None:
                     self._route_retry = self._tics + 35     # none built (no path): try again in a second
             if cur is not None and cur != self._wp:
-                self._wp, self._wp_tic, self._wp_touch, self._wp_door = cur, self._tics, True, False
+                self._wp, self._wp_tic, self._wp_door = cur, self._tics, False
                 self._wp_stats[0] += 1
             elif cur is None and self._wp is not None:
                 self._wp, self._wp_tic = None, self._tics     # the route lost or done

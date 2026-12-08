@@ -1005,13 +1005,12 @@ def test_fast_path():
 
 def test_frontier_waypoints():
     """mixed (2026-11-25): WAYPOINT FRONTIER with no count limit; one past a
-    door or in the room is reached by touch only (not within waypoint_reach);
-    one on the way (far) keeps waypoint_reach; the point just reached again is
-    dropped, and a touch with no waypoint set neither counts nor pays."""
+    door or in the room is reached by touch only; the point just reached again
+    is dropped, and a touch with no waypoint set neither counts nor pays."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=96.0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True)
     sent = []
     front = lambda door=-1, far=0: {"event": "frontierpoint", "door": door, "far": far}
     script = iter([
@@ -1100,7 +1099,7 @@ def test_frontier_reset():
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=96.0)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True)
     sent = []
     front = lambda: {"event": "frontierpoint", "door": -1, "far": 0}
     slack = e.cfg.frontier_reset_slack
@@ -1585,7 +1584,7 @@ def test_waypoint_foe():
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
                  waypoint_min=0.0, waypoint_place="path")
     script = iter([
         ({"x": 10, "monstervis": 1}, []),                        # closing with a foe in view: a cost
@@ -1625,7 +1624,7 @@ def test_waypoint_signed_approach():
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0,
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
                  waypoint_min=0.0, waypoint_place="path")
     script = iter([
         {"x": 10, "y": 0, "angle": 180},     # backing in: 100 -> 90, facing away
@@ -1659,7 +1658,7 @@ def test_waypoints():
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, far_scale=100.0, fast=1.0, look=1.0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint_facing_min=1.0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_noise=0.0, waypoint_gap=2, waypoint_min=0.0,
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0, waypoint_gap=2, waypoint_min=0.0,
                  waypoint_place="path")
     sent = []
     script = iter([
@@ -1712,7 +1711,7 @@ def test_waypoints_sector():
     line; none picked (no point far enough), none set. Engine faked."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_gap=1)
+    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_gap=1)
     sent, picks = [], iter([None, [50, 60]])
 
     def command(line):
@@ -1745,39 +1744,6 @@ def test_waypoints_sector():
     assert not any(l.startswith("WAYPOINT") for l in sent[2:]) and e._wp == (50, 60)
 
 
-def test_waypoint_reach():
-    """Within waypoint_reach (96) of the player a waypoint is reached (every
-    type, 2026-11-20): waypoint pays, and the next action clears the
-    engine's marker (WAYPOINT); with the waypoint drill's endless waypoints
-    (no limit, no gap) the next one goes out in the same line. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
-                        time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
-                        waypoint=2.0, waypoint_look_approach=0, range=0, turn=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True)
-    sent, xs = [], iter([0, 50, 110, 100, 100, 100])
-
-    def command(line):
-        sent.append(line)
-        st = {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": next(xs), "y": 0, "angle": 0, "sectors": 0}
-        if "WAYPOINT RANDOM" in line:
-            st["waypoint"] = [200, 0] if len(sent) == 1 else [500, 0]
-        elif e._wp is not None:
-            st["waypoint"] = list(e._wp)
-        return st, []
-    e.engine.command = command
-    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 0, "sectors": 0}
-    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-    e._best_sectors = e._start_sectors = 0
-    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._wp_on, e._wp_count, e._wp_gap = True, 0, 0      # the waypoint drill's
-    e._stack.reset(e._frame())
-    paid = [e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint", 0.0) for _ in range(4)]
-    assert paid == [0.0, 0.0, 2.0, 0.0], paid          # 200 - 110 = 90: within 96 on step 3
-    assert sent[3].startswith("WAYPOINT;WAYPOINT RANDOM ") and sent[3].endswith(";PRESS W"), sent[3]
-    assert e._wp == (500, 0) and e._wp_stats == [2, 1]
-
-
 def test_waypoint_facing():
     """RewardConfig.waypoint_facing_min (2026-11-24): the waypoint reward's
     share is max(min, cos a), a from the facing at the step's start to it."""
@@ -1801,7 +1767,7 @@ def test_waypoint_count_and_goal():
                         waypoint=2.0, waypoint_look_approach=0, waypoint_facing_min=1.0)
 
     def run(count, portal_at, steps):
-        e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_reach=0, waypoint_gap=1,
+        e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_gap=1,
                      waypoint_count=count, portal_goal=1)
         sent = []
 
