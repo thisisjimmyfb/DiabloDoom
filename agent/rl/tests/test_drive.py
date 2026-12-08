@@ -58,6 +58,30 @@ def test_inbox(tmp_path):
     assert box.take() == ["QUIT"]
 
 
+def test_note_look_gear(tmp_path):
+    """An INVENTORY opened (2026-12-08): the game's [GEAR] lines written after
+    log_from go into the next request (gear); closing it is no look; an
+    INSPECT keeps only its [INSPECT] lines."""
+    from types import SimpleNamespace
+    work = tmp_path / "work"
+    work.mkdir()
+    log = work / "log.txt"
+    log.write_text("[GEAR] WEAPON: old\n")
+    engine = SimpleNamespace(workdir=work)
+    c = Consult(tmp_path / "consult")
+    start = log.stat().st_size
+    with open(log, "a") as fh:
+        fh.write("[GEAR] WEAPON affixes: needs 6 STR\nnoise\n[GEAR] TOTALS STR 16\n[INSPECT] x\n")
+    c.note_look(engine, "INVENTORY", start, {"inventory": True})
+    assert c.looks["inventory"] is True
+    assert c.looks["gear"] == ["[GEAR] WEAPON affixes: needs 6 STR", "[GEAR] TOTALS STR 16"]
+    c.looks = {}
+    c.note_look(engine, "INVENTORY", start, {"inventory": False})
+    assert c.looks == {}, "closing it is no look"
+    c.note_look(engine, "INSPECT WEAPON", start)
+    assert c.looks == {"inspect": ["[INSPECT] x"]}
+
+
 def test_waypoint_to():
     """The VLM's single WAYPOINT x y is routed (WAYPOINT TO); other waypoint commands pass through."""
     assert waypoint_to("WAYPOINT 100 -250") == "WAYPOINT TO 100 -250"

@@ -393,7 +393,7 @@ class Consult:
     A look the VLM asks for (2026-12-03) is a consult of its own: an answer that
     SURVEYs, INSPECTs or opens the inventory (2026-12-04) is followed at once,
     still frozen, by a request with what it showed -- survey, the 36 frames
-    survey-<n>_NN_AAAdeg.png in turn order; inspect, the [INSPECT] lines;
+    survey-<n>_NN_AAAdeg.png in turn order; inspect, the [INSPECT] lines; gear, the [GEAR] lines of an INVENTORY opened;
     inventory, true (the last recent frame shows the backpack) -- instead of resuming
     (note_look, then ask)."""
 
@@ -444,6 +444,8 @@ class Consult:
         if word == "INVENTORY":
             if d is not None and d.get("inventory"):   # opened (closing it is no look)
                 self.looks["inventory"] = True
+                # The equipped set, its STR needs and the totals (2026-12-08): the game's [GEAR] dump on opening.
+                self.looks["gear"] = [l for l in self._log_since(engine, log_from) if l.startswith("[GEAR]")]
         elif word == "SURVEY":
             for f in sorted((engine.workdir / "doomshots").glob("survey_*.png")):
                 parts = f.stem.split("_")             # survey, date, time, NN, AAAdeg
@@ -451,10 +453,15 @@ class Consult:
                 shutil.move(str(f), dest)
                 self.looks.setdefault("survey", []).append(str(dest))   # type: ignore[union-attr]
         elif word == "INSPECT":
-            with open(engine.workdir / "log.txt", "rb") as fh:
-                fh.seek(log_from)
-                new = fh.read().decode(errors="replace").splitlines()
+            new = self._log_since(engine, log_from)
             self.looks.setdefault("inspect", []).extend(l for l in new if l.startswith("[INSPECT]"))   # type: ignore[union-attr]
+
+    @staticmethod
+    def _log_since(engine: Engine, log_from: int) -> list[str]:
+        """The game log's lines from log_from on."""
+        with open(engine.workdir / "log.txt", "rb") as fh:
+            fh.seek(log_from)
+            return fh.read().decode(errors="replace").splitlines()
 
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
@@ -504,10 +511,12 @@ class Consult:
             self.dump_recent(engine, n)
         d2, events = _latest(engine, *engine.command("MAPSHOT"))
         if backpack:
+            log_from = (engine.workdir / "log.txt").stat().st_size
             d2, more = _latest(engine, *engine.command("INVENTORY"))
             events += more
             if d2.get("inventory"):
                 self.looks["inventory"] = True
+                self.looks["gear"] = [l for l in self._log_since(engine, log_from) if l.startswith("[GEAR]")]
             self.dump_recent(engine, n)
         ev = next((e for e in events if e.get("event") == "mapshot"), None)
         mapshot, view = None, None

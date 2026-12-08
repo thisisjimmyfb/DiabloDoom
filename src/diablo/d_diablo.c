@@ -1099,6 +1099,11 @@ static void D_BuildAffixString(const diablo_itemdef_t *def, int dur,
                      D_ItemStrReq(def));
             strcat(affix, tmp);
         }
+        else if (D_ItemStrReq(def) > 0)   // the requirement, met or not (2026-12-08: backpack items too)
+        {
+            snprintf(tmp, sizeof(tmp), " needs %d STR", D_ItemStrReq(def));
+            strcat(affix, tmp);
+        }
         if (def->dmg_max > 0)
         {
             snprintf(tmp, sizeof(tmp), " dmg %d-%d",
@@ -1286,8 +1291,13 @@ void D_DumpEquippedGear(void)
                 printf("[GEAR] %s mech: %s\n", slotnames[s], mdesc);
         }
     }
-    printf("[GEAR] TOTALS dmg %d-%d armor %d lifesteal %d%% "
+    // printf("[GEAR] TOTALS dmg %d-%d armor %d lifesteal %d%% "
+    //        "replenish %d HP/s crit %d%%/%d%% AD %d%% AP %d%% haste %d%%\n",   (before STR..resists, 2026-12-08)
+    printf("[GEAR] TOTALS STR %d DEX %d VIT %d ENE %d res fire %d%% cold %d%% lightning %d%% poison %d%% "
+           "dmg %d-%d armor %d lifesteal %d%% "
            "replenish %d HP/s crit %d%%/%d%% AD %d%% AP %d%% haste %d%%\n",
+           D_Stat(pl, DSTAT_STR), D_Stat(pl, DSTAT_DEX), D_Stat(pl, DSTAT_VIT), D_Stat(pl, DSTAT_ENE),
+           D_Stat(pl, DSTAT_FRES), D_Stat(pl, DSTAT_CRES), D_Stat(pl, DSTAT_LRES), D_Stat(pl, DSTAT_PRES),
            D_Stat(pl, DSTAT_DMG_MIN), D_Stat(pl, DSTAT_DMG_MAX),
            D_Stat(pl, DSTAT_ARMOR), D_Stat(pl, DSTAT_LIFESTEAL),
            D_Stat(pl, DSTAT_REPLENISH), D_Stat(pl, DSTAT_CRIT_CHANCE),

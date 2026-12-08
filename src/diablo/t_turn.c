@@ -2317,7 +2317,11 @@ static void cmd_dispatch_one(const char *cmd)
         if (D_UIIsOpen())
             D_UIClose();
         else
+        {
             D_UIOpen();
+            D_DumpEquippedGear();   // the equipped set, its STR needs and the totals, for the VLM (2026-12-08)
+            fflush(stdout);
+        }
     }
     else if (!strncmp(cmd, "INSPECT ", 8))
     {
@@ -2395,6 +2399,8 @@ static void cmd_dispatch_one(const char *cmd)
                 }
             }
         }
+        printf("[INSPECT] gear STR %d (the equipped, enabled items' total; a requirement above it disables the item)\n",
+               D_Stat((struct player_s *) pl, DSTAT_STR));
         fflush(stdout);   // the driver reads the [INSPECT] lines for the VLM's next consult (2026-12-03)
     }
     else if (!strcmp(cmd, "KEYS"))

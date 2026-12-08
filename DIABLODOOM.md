@@ -913,7 +913,7 @@ check iterates to a fixed point: sum the strength of still-enabled
 items, disable anything unmet, repeat until nothing changes. The
 loop is bounded (each pass disables at least one item or exits, at
 most one pass per equipment slot) — no recursion, no unbounded
-iteration. `INSPECT` marks a disabled item with the STR needed.
+iteration. `INSPECT` marks a disabled item with the STR needed, and shows any gun's requirement (`needs N STR`, backpack guns too) and the current gear STR total (2026-12-08). Opening the inventory from the driver (`INVENTORY`) prints the equipped set as `[GEAR]` lines, with the STR needs and a `TOTALS` line (STR, DEX, VIT, ENE, resistances, damage, Defense and the rest).
 The paperdoll marks a disabled slot with a red border and
 its tooltip names the STR needed, and the arms panel shows the fist
 sprite when the equipped gun is disabled. Strength does not scale
