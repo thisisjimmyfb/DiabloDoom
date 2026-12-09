@@ -34,7 +34,8 @@
 
 As a script it is the farm's driver: it launches the game under -rlenv (or
 -rldrive with --no-lockstep) and drives it until QUIT arrives in the inbox,
-SIGTERM, the level's exit, or --max-decisions. Saves are kept in --savedir
+SIGTERM, the level's exit (fired through the intermission first, so the next
+level's start autosaves, 2026-12-09), or --max-decisions. Saves are kept in --savedir
 across runs: copied into the game at launch (the newer of SAVE_SLOT and
 AUTO_SLOT, the game's autosave, loaded) and copied back after every SAVE, every
 SYNC_EVERY decisions and at the stop. The game's own autosaves (loot pickups,
@@ -625,6 +626,29 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
     return d, events
 
 
+INTERMISSION_MAX = 35 * 60   # tics: give up on getting past the intermission after a minute
+
+
+def _past_intermission(engine: Engine, d: dict, log: Callable[[str], None] = print) -> dict:
+    """After the exit (2026-12-09): fire through the intermission, pressed
+    and released, as a player skips it, until the next level starts -- the
+    game autosaves at a level's start (G_DoLoadLevel), never at the exit, so
+    without this a run's last save was in the finished level. The episode's
+    end (FINALE) has no next level."""
+    seen = False
+    for i in range(INTERMISSION_MAX):
+        seen = seen or d.get("mode") in ("INTERMISSION", "FINALE")
+        if seen and d.get("mode") != "INTERMISSION":
+            break
+        d, _ = _latest(engine, *engine.command("PRESS CTRL" if i % 2 == 0 else "PRESS"))
+    mode = d.get("mode")
+    if mode == "FINALE" or mode == "INTERMISSION":
+        log(f"[drive] the exit: still in {mode}, no next level to save at")
+    else:
+        log(f"[drive] the exit: on to E{d.get('episode')}M{d.get('map')}, its start autosaved")
+    return d
+
+
 def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
           log: Callable[[str], None] = print, stop: Callable[[], bool] | None = None) -> DriveResult:
     """Drive a started game (d: its first decision) until the exit, a death
@@ -819,6 +843,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     + (f"  struggle {consult.struggle.seconds(res.tics):.0f} s" if consult is not None else ""))
             if any(ev.get("event") == "exit" for ev in events):
                 res.why = "reached the exit"
+                d = _past_intermission(engine, d, log)    # the next level's start autosaves (2026-12-09)
                 break
             why = consult.due(d, events, res) if consult is not None else None
             if why:

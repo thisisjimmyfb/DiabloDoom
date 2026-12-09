@@ -472,7 +472,7 @@ capture_replay() {
 # the trained policy and reads $CMDFILE as its inbox (send_cmd works as
 # ever). This loop only supervises: relaunch a driver that died, end the run
 # after FARM_SECONDS (0: until Ctrl-C), when the driver reaches the level's
-# exit (exit code 3; it can't play on through the intermission yet), when the
+# exit (exit code 3; past the intermission first, so the next level's start autosaves, 2026-12-09), when the
 # game is quit (exit code 4: the player closed it) or the driver stops any
 # other way, then SAVE + QUIT through the inbox. Only a game error (exit code
 # 5: the game crashed or stopped answering) is relaunched. Only the driver this script started is ever

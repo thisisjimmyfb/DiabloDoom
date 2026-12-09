@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
+from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, _past_intermission, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
 from env.engine import DEFAULT_IWAD
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -87,6 +87,37 @@ def test_waypoint_to():
     assert waypoint_to("WAYPOINT 100 -250") == "WAYPOINT TO 100 -250"
     for line in ("WAYPOINT", "WAYPOINTS 1 2 3 4", "WAYPOINT FRONTIER", "WAYPOINT TO 1 2", "SAVE 3"):
         assert waypoint_to(line) == line
+
+
+class _Between:
+    """A fake engine between levels: a press and release of fire advances one
+    screen, like the game's intermission; the last screen leads to `after`."""
+
+    def __init__(self, screens: int, after: str):
+        self.screens, self.after, self.sent, self.down = screens, after, [], False
+
+    def command(self, line: str):
+        self.sent.append(line)
+        fire = "CTRL" in line
+        if fire and not self.down:
+            self.screens -= 1
+        self.down = fire
+        return {"mode": "INTERMISSION" if self.screens > 0 else self.after}, []
+
+    def poll(self):
+        return []
+
+
+def test_past_intermission():
+    """After the exit, fire (pressed and released) skips the intermission's
+    screens until the next level -- whose start autosaves; the episode's end
+    (FINALE) stops at once."""
+    eng = _Between(3, "EXPLORE")
+    d = _past_intermission(eng, {"mode": "EXPLORE"}, log=lambda s: None)    # the exit's own decision may still read EXPLORE
+    assert d["mode"] == "EXPLORE" and eng.screens == 0
+    assert sum("CTRL" in line for line in eng.sent) == 3 and len(eng.sent) <= 6
+    eng = _Between(0, "FINALE")
+    assert _past_intermission(eng, {"mode": "FINALE"}, log=lambda s: None)["mode"] == "FINALE" and eng.sent == []
 
 
 def test_save_slot(tmp_path):

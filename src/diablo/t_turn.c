@@ -1262,6 +1262,14 @@ void T_DriverPress(int *forward, int *side, short *turn, byte *buttons)
     extern fixed_t angleturn[3];
     if (!(press_forward || press_side || press_turn || press_fire))
         return;
+    // The intermission (2026-12-09): fire skips it, as a player's does, so
+    // drive.py reaches the next level's start and its autosave.
+    if (gamestate == GS_INTERMISSION)
+    {
+        if (press_fire)
+            *buttons |= BT_ATTACK;
+        return;
+    }
     if (gamestate != GS_LEVEL || !T_InExplore()
      || players[consoleplayer].mo == NULL || players[consoleplayer].health <= 0)
     {
@@ -2221,6 +2229,8 @@ static void cmd_dispatch_one(const char *cmd)
                 T_GotoCancel();
             T_PressAdd(cmd + 5);
         }
+        else if (gamestate == GS_INTERMISSION)
+            T_PressAdd(cmd + 5);    // fire skips it (T_DriverPress, 2026-12-09)
     }
     else if (!strcmp(cmd, "SURVEY"))
     {
