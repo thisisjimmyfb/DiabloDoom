@@ -1648,7 +1648,7 @@ void AM_drawCrosshair(int color)
 }
 
 // The policy's map (2026-12-03, RL_PublishFrame): the automap as Tab draws it
-// -- the seen walls, the waypoint, the player as a filled arrow -- into buf, w x h at
+// -- the seen walls and the waypoint (the player as a filled arrow until 2026-12-09) -- into buf, w x h at
 // upp map units a pixel, centred on the player, egocentric (facing up), every published
 // frame whether or not Tab's map is open; the Tab map's own view is kept.
 void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
@@ -1685,8 +1685,12 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     AM_clearFB(BACKGROUND);
     AM_drawHurtFloors();
     AM_drawWalls();
+    // AM_drawWaypoint();   (under the arrow, until 2026-12-09: hidden within ~40 units, where touch needs it)
+    // No player marker (2026-12-09): the map is centred on the player and turned to
+    // its facing, so a marker always sat at the centre pointing up and told the
+    // policy nothing; it covered the waypoint and walls right at the player.
+    // AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before   (the arrow, until 2026-12-09)
     AM_drawWaypoint();
-    AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before
 
     V_RestoreBuffer();
     fb = old_fb;
