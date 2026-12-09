@@ -868,6 +868,11 @@ void T_KitLoadCadence(const int *cool, const int *heat,
                      : (charges[w] > maxc ? maxc : charges[w]);
         t_shots[w] = shots[w] > 0 ? shots[w] : 0;
         t_ammo[w] = ammo[w] < 0 ? 0 : (ammo[w] > maxa ? maxa : ammo[w]);
+        // Below one shot: saved mid-reload (2026-12-09). The reload isn't in
+        // the save and a refused shot never starts one, so it loads done.
+        if (!t_kits[w].ammo_inverted && t_kits[w].ammo_cost > 0
+            && t_ammo[w] < t_kits[w].ammo_cost)
+            t_ammo[w] = maxa;
         if (t_kits[w].ammo_inverted)
         {
             // Plasma's counter loads from the compat heat slot (see
