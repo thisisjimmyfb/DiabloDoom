@@ -1569,12 +1569,16 @@ static void rl_decision_point(void)
         if (n == 0)
         {
             I_PauseAudio(true);     // a consult wait: freeze sound and music with the game
+            D_ReplayClockPause(1);  // and the replay's clock with them
             paused = true;
         }
         cmd_ingest();
     }
     if (paused)
+    {
         I_PauseAudio(false);
+        D_ReplayClockPause(0);
+    }
 }
 
 // -rldrive: the same decision points, published without blocking -- the

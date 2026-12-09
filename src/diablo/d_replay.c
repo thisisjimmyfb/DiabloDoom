@@ -176,6 +176,23 @@ void D_ReplaySkip(int on)
     replay_skip = on;
 }
 
+// The replay clock under -rlenv with sound (2026-12-08): the wall clock,
+// stopped while a decision wait has the audio paused, so video and audio
+// keep one clock.
+static uint32_t replay_paused_ms = 0;
+static uint32_t replay_pause_at = 0;
+static int replay_paused = 0;
+
+void D_ReplayClockPause(int on)
+{
+    uint32_t now = (uint32_t)I_GetTimeMS();
+    if (on && !replay_paused)
+        replay_pause_at = now;
+    else if (!on && replay_paused)
+        replay_paused_ms += now - replay_pause_at;
+    replay_paused = on;
+}
+
 // Pending capture-restart request (see D_ReplayRequestRestartOnLoad).
 // Set only by the FIFO driver LOAD command; consumed by G_DoLoadGame.
 static int replay_restart_requested = 0;
@@ -284,7 +301,14 @@ void D_ReplayTick(void)
     // wall-clock durations would turn a segment into fast-forward
     // broken by frozen frames. One frame is drawn per tic, so game
     // time plays every segment back at a steady 35 fps.
-    if (rlenv)
+    // With sound (drive.py, paced to real time) it is the wall clock
+    // less the audio's paused time (2026-12-08): the audio runs on the
+    // wall clock, and game time drifted from it. Consult frames are cut
+    // by REPLAYSKIP.
+    // if (rlenv)   (every -rlenv game, until 2026-12-08)
+    if (rlenv && replay_audio_buf)
+        replay_frame_ts[replay_head] = (uint32_t)I_GetTimeMS() - replay_paused_ms;
+    else if (rlenv)
     {
         extern int gametic;
         replay_frame_ts[replay_head] =
@@ -1578,6 +1602,27 @@ int D_ReplaySaveMP4(const char *filename)
             return 1;
         }
         n = job->n = kept;
+        // A burst (2026-12-08: drive.py's catch-up after a slow step, on the
+        // wall clock) draws frames in the same millisecond: each gets 1 ms,
+        // repaid from the frames after, so the durations sum to the span.
+        if (rlenv && replay_audio_buf) {
+            int32_t debt = 0;
+            for (i = 0; i < n; i++) {
+                int32_t diff, dur;
+                if (i + 1 < n) {
+                    diff = (int32_t)(ts[i + 1] - ts[i]);
+                    if (diff < 0) diff = 0;
+                    if (diff > 5000) diff = 5000;
+                    dur = diff - debt;
+                    if (dur < 1) dur = 1;
+                    debt += dur - diff;
+                    if (diff > 0) prev_dur_ms = (uint32_t)diff;
+                } else {
+                    dur = (int32_t)prev_dur_ms;
+                }
+                job->frame_durs[i] = (uint32_t)dur * 90;
+            }
+        } else
         for (i = 0; i < n; i++) {
             uint32_t dur_ms;
             if (i + 1 < n) {

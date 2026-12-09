@@ -47,6 +47,7 @@ int D_ReplayDumpFrames(const char *stem, int count, int span);
 // timestamped segment MP4s instead of only on-demand captures.
 void D_ReplaySetAutoCapture(int on);
 void D_ReplaySkip(int on);
+void D_ReplayClockPause(int on);
 
 // Continuous capture at shutdown: queue the partial segment still in
 // the buffer and wait for all encodes to finish. No-op unless
