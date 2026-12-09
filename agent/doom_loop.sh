@@ -89,7 +89,9 @@ FARM_SECONDS="${FARM_SECONDS:-300}"
 # The VLM's modes (2026-12-02; observe and act before): the policy driver
 # (agent/rl/drive.py) runs in the background and freezes on a consult request.
 #   --drive_loop [--file path]  start the driver if none runs; the file's commands
-#                               answer its pending request (+ RESUME) -> JSON {ok}
+#                               answer the request monitor_consult handed out
+#                               (ANSWER <id> + them + RESUME) -> JSON {ok}; none
+#                               sent when that one is already answered
 #   --monitor_consult           wait for the next request -> JSON {id, why, recent,
 #                               mapshot, map_view, state}
 #   --subagent setup            the plain game's (the VLM driving it), unused with these
@@ -102,11 +104,13 @@ PREV=""
 for arg in "$@"; do
     if [ "$PREV" = "-s" ]; then START_MS="$arg"; PREV=""; continue; fi
     if [ "$PREV" = "-l" ]; then LIMIT_S="$arg"; PREV=""; continue; fi
+    if [ "$PREV" = "--file" ]; then ACT_FILE="$arg"; PREV=""; continue; fi   # --file <path>, as SYSTEM_PROMPT.md writes it (2026-12-09)
     case "$arg" in
         --subagent) SUBAGENT=true ;;
         setup|drive_loop|monitor_consult) SUBCMD="$arg" ;;
         --drive_loop|--drive-loop) SUBAGENT=true; SUBCMD=drive_loop ;;
         --monitor_consult|--monitor-consult) SUBAGENT=true; SUBCMD=monitor_consult ;;
+        --file) PREV="--file" ;;
         --file=*) ACT_FILE="${arg#--file=}" ;;
         --start-ms=*) START_MS="${arg#--start-ms=}" ;;
         --limit-s=*) LIMIT_S="${arg#--limit-s=}" ;;
@@ -848,8 +852,10 @@ time_up() {
 # --drive_loop (2026-12-02; act before): the VLM's turn ends here. Starts the
 # policy driver in the background when none is running (on a VM after pull +
 # rebuild), hands it the VLM's commands from --file followed by RESUME -- the
-# answer to its pending consult request, which it has been frozen on -- and
-# returns at once -> JSON {ok, launched, answered}. Past the run's time
+# answer to the consult request monitor_consult handed out, which it has been
+# frozen on, headed ANSWER <id> (2026-12-09) -- and returns once it is answered
+# -> JSON {ok, launched, answered}; {ok: false} with nothing sent when that
+# request is already answered (a retry) or none was handed out. Past the run's time
 # limit it sends SAVE + QUIT instead -> {quit: true}.
 subagent_drive_loop() {
     local t0=$(now_ms) prev="" launched=false
@@ -881,14 +887,24 @@ subagent_drive_loop() {
             echo '{"ok": false, "error": "no command file"}'
             exit 1
         fi
-        prev=$(pending_request)
-        stage_log "drive_loop mark cmds: $(tr '\n' ' ' < "$ACT_FILE") (answering ${prev:-nothing})"
-        { cat "$ACT_FILE"; [ -z "$(tail -c 1 "$ACT_FILE" | tr -d '\n')" ] || echo; echo "RESUME"; } >> "$CMDFILE"
+        # prev=$(pending_request)   (whatever request was open, until 2026-12-09)
+        # The request monitor_consult handed out (2026-12-09), tagged ANSWER <id>: a
+        # retried or late answer never lands on a request the VLM hasn't seen.
+        prev=$(cat "$CONSULT_DIR/handed" 2>/dev/null || true)
+        if [ -z "$prev" ] || [ -f "$CONSULT_DIR/request-$prev.answered" ] || [ ! -f "$CONSULT_DIR/request-$prev.json" ]; then
+            stage_log "drive_loop end not-sent: no handed-out request open (handed ${prev:-none})"
+            echo "{\"ok\": false, \"launched\": $launched, \"error\": \"commands not sent: the request you were handed is already answered (or none was); run --monitor_consult for the open one\"}"
+            return
+        fi
+        stage_log "drive_loop mark cmds: $(tr '\n' ' ' < "$ACT_FILE") (answering $prev)"
+        # { cat "$ACT_FILE"; [ -z "$(tail -c 1 "$ACT_FILE" | tr -d '\n')" ] || echo; echo "RESUME"; } >> "$CMDFILE"   (untagged, until 2026-12-09)
+        { echo "ANSWER $prev"; cat "$ACT_FILE"; [ -z "$(tail -c 1 "$ACT_FILE" | tr -d '\n')" ] || echo; echo "RESUME"; } >> "$CMDFILE"
         # The answer lands before this returns, so a monitor_consult right after
         # never hands back the request just answered.
         while [ -n "$prev" ] && [ ! -f "$CONSULT_DIR/request-$prev.answered" ] && driver_alive; do
             sleep 0.5
         done
+        rm -f "$CONSULT_DIR/handed"
     fi
     stage_log "drive_loop end ms=$(( $(now_ms) - t0 ))"
     echo "{\"ok\": true, \"launched\": $launched, \"answered\": ${prev:-null}}"
@@ -932,6 +948,7 @@ subagent_monitor_consult() {
         waited=$((waited + 1))
     done
     stage_log "monitor_consult end request=$req ms=$(( $(now_ms) - t0 ))"
+    echo "$req" > "$CONSULT_DIR/handed"     # the one drive_loop may answer (2026-12-09)
     consult_message "$req"
     cat "$CONSULT_DIR/request-$req.json"
     echo

@@ -224,7 +224,8 @@ def test_consult_freeze(tmp_path, checkpoint):
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
     in the inbox, the VLM's commands before it. An answer with SURVEY, INSPECT or INVENTORY (opening it)
     gets a request of its own at once, still frozen, with the frames or the
-    [INSPECT] lines; a plain answer closes an open inventory and drives on."""
+    [INSPECT] lines; a plain answer closes an open inventory and drives on. An answer headed ANSWER <id>
+    for a request not open is dropped whole (2026-12-09)."""
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
     p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
                           "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
@@ -267,7 +268,10 @@ def test_consult_freeze(tmp_path, checkpoint):
         req = next_request(5)
         assert req["why"] == "inspect" and req["inspect"] and all(l.startswith("[INSPECT]") for l in req["inspect"])
         assert req["state"]["episode"] == 1 and req["state"]["map"] == 1
-        inbox.write_text("RESUME\n")
+        inbox.write_text("ANSWER 4\nSURVEY\nRESUME\n")          # a late answer to request 4 (2026-12-09): dropped whole
+        time.sleep(3)
+        assert not (consult / "request-5.answered").exists() and not (consult / "request-6.json").exists()
+        inbox.write_text("ANSWER 5\nRESUME\n")
         assert next_request(6)["why"] == "timer", "a plain answer drives on"
         with open(inbox, "a") as f:
             f.write("QUIT\n")
@@ -277,6 +281,7 @@ def test_consult_freeze(tmp_path, checkpoint):
             p.kill()
     assert p.returncode == 0 and "consult 2 answered with a look; consult 3 (survey)" in out, out[-3000:]
     assert "closing the inventory left open" in out and "consult 5 answered; driving on" in out, out[-3000:]
+    assert "dropped an answer to request 4: request 5 is open" in out and "consult 6 (survey)" not in out, out[-3000:]
 
 
 @pytest.mark.game

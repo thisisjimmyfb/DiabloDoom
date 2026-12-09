@@ -28,7 +28,8 @@
   respawn or LOAD after a death, 2026-12-04), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
-  before it. An answer that SURVEYs or INSPECTs is followed at once by another
+  before it (headed ANSWER <id> since 2026-12-09: a batch for a request not open is
+  dropped). An answer that SURVEYs or INSPECTs is followed at once by another
   request with what the look showed (2026-12-03), still frozen. doom_loop.sh --subagent drive_loop hands requests to the VLM and
   its commands back.
 
@@ -688,6 +689,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
+    dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
@@ -701,6 +703,18 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             else:
                 quitting = False
             for line in outside:      # session commands go on their own, each to its decision
+                # ANSWER <id> (2026-12-09, drive_loop): the batch through its RESUME answers request
+                # <id>; one for a request not open (a retried or late answer) is dropped whole.
+                if line.split()[0] == "ANSWER":
+                    want = line.split()[1] if len(line.split()) > 1 else ""
+                    dropping = consult is None or consult.pending is None or want != str(consult.pending)
+                    if dropping:
+                        log(f"[drive] dropped an answer to request {want}: "
+                            + (f"request {consult.pending} is open" if consult is not None and consult.pending is not None else "none is open"))
+                    continue
+                if dropping:
+                    dropping = line.split()[0] != "RESUME"
+                    continue
                 if line.split()[0] == "RESUME":
                     n = consult.answer() if consult is not None else None
                     if n is not None and consult.looks:          # a look asked for: its own consult, still frozen
