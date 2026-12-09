@@ -234,6 +234,9 @@ void D_ReplayRestartCapture(void)
 #define REPLAY_AUDIO_SECS 30
 #define REPLAY_AUDIO_SAMPLES (REPLAY_AUDIO_RATE * REPLAY_AUDIO_SECS)
 #define REPLAY_AUDIO_BYTES (REPLAY_AUDIO_SAMPLES * REPLAY_AUDIO_CHANNELS * 2)
+// The smoothing of a sound segment's frame times (2026-12-09): frames each
+// side of the centred average, ~170 ms at 35 fps.
+#define REPLAY_SMOOTH 6
 static int16_t *replay_audio_buf = NULL;
 static volatile int replay_audio_write = 0; // write position (samples, mono count)
 
@@ -1602,6 +1605,33 @@ int D_ReplaySaveMP4(const char *filename)
             return 1;
         }
         n = job->n = kept;
+        // With sound under -rlenv (2026-12-09): the video timeline on the
+        // audio's own clock, then smoothed. The dummy audio driver records
+        // fewer samples than the wall clock (~1.3% locally), so the audio ran
+        // ahead of the wall-clock video through a segment; the video's times
+        // scaled by the recorded rate, the two keep one length. The smoothing
+        // (a centred average over REPLAY_SMOOTH frames each side, narrowing at
+        // the ends so the span stays) spreads a catch-up burst over the stall before it, so the
+        // video plays at an even speed instead of freeze, then fast-forward.
+        if (rlenv && replay_audio_buf && n >= 2 && ts[n - 1] > ts[0]
+            && aud[n - 1] > aud[0]) {
+            double nominal = (double)(REPLAY_AUDIO_RATE * REPLAY_AUDIO_CHANNELS) / 1000.0;
+            double rate = (double)(aud[n - 1] - aud[0]) / (double)(ts[n - 1] - ts[0]);
+            double scale = rate < nominal && rate > nominal * 0.5 ? rate / nominal : 1.0;
+            static double tsd[REPLAY_MAXFRAMES];
+            uint32_t t0 = ts[0];
+            for (i = 0; i < n; i++)
+                tsd[i] = (double)(ts[i] - t0) * scale;
+            for (i = 0; i < n; i++) {
+                int k = REPLAY_SMOOTH, j;
+                double sum = 0.0;
+                if (k > i) k = i;
+                if (k > n - 1 - i) k = n - 1 - i;
+                for (j = i - k; j <= i + k; j++)
+                    sum += tsd[j];
+                ts[i] = t0 + (uint32_t)(sum / (2 * k + 1) + 0.5);
+            }
+        }
         // A burst (2026-12-08: drive.py's catch-up after a slow step, on the
         // wall clock) draws frames in the same millisecond: each gets 1 ms,
         // repaid from the frames after, so the durations sum to the span.
