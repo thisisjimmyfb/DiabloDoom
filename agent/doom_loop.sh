@@ -150,7 +150,9 @@ DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
 # The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
 # CONSULT_STUCK struggle meter seconds (no new room, no waypoint progress) that ask,
 # CONSULT_EVERY game seconds between timer requests; 0 never. CONSULT_LOOT the lowest
-# picked-up item tier that asks (1 magic, 2 rare, 3 set, 4 unique; empty never).
+# picked-up item tier that asks (1 magic, 2 rare, 3 set, 4 unique; empty never),
+# CONSULT_LOOT_RARITY 1: each such pickup asks with a chance from its tier's drop odds
+# (unique always, set ~2/3, rare ~3/10, magic ~1/7; drive.py Consult.loot_chance); 0 every one.
 if [ "$ON_MUSE_VM" = true ]; then
     CONSULT_DIR="${CONSULT_DIR:-/tmp/doom_consult}"
 else
@@ -160,9 +162,11 @@ RESUME="${RESUME:-1}"                     # 1 (2026-12-07): a new run resumes fr
 CONSULT="${CONSULT:-1}"                   # 0 (2026-12-07): never consult -- no --consult-dir, so no waypoints either; the policy plays alone
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
-CONSULT_STUCK="${CONSULT_STUCK:-20}"      # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
+# CONSULT_STUCK="${CONSULT_STUCK:-20}"    # on (2026-12-03): 20 game seconds with no new room and no waypoint progress
+CONSULT_STUCK="${CONSULT_STUCK:-30}"      # 2026-12-09: 30, fewer consults
 # CONSULT_LOOT="${CONSULT_LOOT-2}"        # 2026-12-03: a rare or better pickup asks
 CONSULT_LOOT="${CONSULT_LOOT-1}"          # 2026-12-05: a magic or better pickup asks
+CONSULT_LOOT_RARITY="${CONSULT_LOOT_RARITY:-1}"   # 2026-12-09: by drop odds (every one before), fewer consults
 DRIVE_LOOP_WAIT="${DRIVE_LOOP_WAIT:-0}"   # drive_loop's longest wait for a request, seconds (0: as long as it takes)
 # ================== END CONFIG ==================
 
@@ -513,6 +517,7 @@ launch_driver() {
     if [ "$CONSULT" = 1 ]; then
         args+=(--consult-dir "$CONSULT_DIR" --consult-every "$CONSULT_EVERY" --consult-stuck "$CONSULT_STUCK")
         [ -n "$CONSULT_LOOT" ] && args+=(--consult-loot "$CONSULT_LOOT")
+        [ -n "$CONSULT_LOOT" ] && [ "$CONSULT_LOOT_RARITY" = 1 ] && args+=(--consult-loot-rarity)
     fi
     if [ -n "$POLICY_HUB" ]; then
         args+=(--hub-repo "$POLICY_HUB")

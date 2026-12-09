@@ -179,6 +179,20 @@ def test_consult_loot(tmp_path):
     assert Consult(tmp_path).due({}, [pick(4)], res) is None, "never by default"
 
 
+def test_consult_loot_rarity(tmp_path):
+    """--consult-loot-rarity: a pickup asks with a chance from its tier's drop
+    odds -- the rarest tier always, a commoner tier less often; without it,
+    every one asks."""
+    res = DriveResult(tics=100)
+    asked = lambda tier, rarity=True: sum(Consult(tmp_path, loot=1, loot_rarity=rarity, seed=s).due(
+        {}, [{"event": "pickup", "kind": "loot", "tier": tier}], res) == "loot" for s in range(400))
+    rarest, commonest = min(Consult.TIER_ODDS, key=Consult.TIER_ODDS.get), 1
+    assert asked(rarest) == 400 and asked(commonest, rarity=False) == 400
+    assert 0 < asked(commonest) < asked(2) < 400
+    assert Consult.loot_chance(rarest) == 1 and all(
+        Consult.loot_chance(t) * Consult.TIER_ODDS[t] == Consult.TIER_ODDS[rarest] for t in Consult.TIER_ODDS)
+
+
 def test_struggle():
     """The struggle meter: seconds since the last record. A new room, a
     nearer approach to the waypoint and reaching it are records; walking in

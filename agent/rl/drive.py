@@ -400,12 +400,19 @@ class Consult:
 
     REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
 
-    def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None):
+    # The game's rarity roll (P_RollRarityTier, p_inter.c, no magic find): each tier's share of P_Random's 256.
+    TIER_ODDS = {4: 15, 3: 38 - 15, 2: 89 - 38, 1: 191 - 89, 0: 256 - 191}
+
+    # def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None):   (before loot_rarity, 2026-12-09)
+    def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None,
+                 loot_rarity: bool = False, seed: int = 0):
         self.dir = Path(folder)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.every = every            # game seconds between timer requests (0: never)
         self.stuck = stuck            # struggle meter seconds that ask (0: never)
         self.loot = loot              # the lowest pickup tier that asks (2 rare .. 4 unique; None: never)
+        self.loot_rarity = loot_rarity    # 2026-12-09: each such pickup asks with loot_chance(tier), not always
+        self.rng = np.random.default_rng([seed, 2])
         self.picked: list[int] = []   # such pickups' tiers not yet in a request
         self.struggle = Struggle()
         ids = [int(p.stem.split("-")[1]) for p in self.dir.glob("request-*.json")]
@@ -419,14 +426,23 @@ class Consult:
         self.looks: dict[str, object] = {}   # what the answer's SURVEY / INSPECT / INVENTORY showed, for the next request
         self.spawned = True           # 2026-12-04: every spawn asks (the run's start, a respawn or LOAD after a death)
 
+    @classmethod
+    def loot_chance(cls, tier: int) -> float:
+        """A tier's chance to ask under loot_rarity: a unique's drop odds over the
+        tier's, so every tier asks about as often as uniques drop (unique always)."""
+        return min(1.0, cls.TIER_ODDS[4] / cls.TIER_ODDS[tier])
+
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
         the timer (every > 0), a pickup of tier loot or better (one while a
         request is pending asks once it is answered)."""
         self.struggle.update(d, events, res.tics)
         if self.loot is not None:
+            # self.picked += [ev["tier"] for ev in events if ev.get("event") == "pickup" and not ev.get("practice")
+            #                 and ev.get("tier") is not None and ev["tier"] >= self.loot]   (every one, until 2026-12-09)
             self.picked += [ev["tier"] for ev in events if ev.get("event") == "pickup" and not ev.get("practice")
-                            and ev.get("tier") is not None and ev["tier"] >= self.loot]
+                            and ev.get("tier") is not None and ev["tier"] >= self.loot
+                            and (not self.loot_rarity or self.rng.random() < self.loot_chance(ev["tier"]))]
         if self.pending is not None:
             return None
         if self.picked:
@@ -587,6 +603,7 @@ class DriveConfig:
     consult_every: float = 0.0        # game seconds between timer requests (0: never)
     consult_stuck: float = 0.0        # struggle meter seconds that ask (0: never)
     consult_loot: int | None = None   # a pickup of this tier or better asks (2 rare; None: never)
+    consult_loot_rarity: bool = False  # 2026-12-09: each such pickup asks with Consult.loot_chance(tier)
     verbose: bool = False             # a line a decision
 
 
@@ -666,7 +683,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
-    consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot) if cfg.consult_dir else None
+    consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot,
+                      cfg.consult_loot_rarity, cfg.seed or 0) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
@@ -938,6 +956,10 @@ def parse_args(argv=None):
     p.add_argument("--consult-loot", type=int, default=None, choices=range(1, 5), metavar="TIER",
                    help="ask when an item of this tier or better is picked up: 1 magic, 2 rare, 3 set, 4 unique "
                         "(default: never)")
+    p.add_argument("--consult-loot-rarity", action="store_true",
+                   help="each such pickup asks with a chance from its tier's drop odds: a unique's odds over the "
+                        "tier's (unique always, set ~2/3, rare ~3/10, magic ~1/7); without it, every one asks. The "
+                        "item stays in the backpack for a later consult either way")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
@@ -1002,7 +1024,7 @@ def main(argv=None) -> int:
                        on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed,
                        seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
-                       consult_loot=args.consult_loot, verbose=args.verbose)
+                       consult_loot=args.consult_loot, consult_loot_rarity=args.consult_loot_rarity, verbose=args.verbose)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "
