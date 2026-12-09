@@ -474,7 +474,8 @@ static const char *AutoSaveUnsafe(void)
         }
         recover += v;
     }
-    recover += pl->diablo_stats[DSTAT_REPLENISH] * SAFE_REGEN_SECONDS;
+    // recover += pl->diablo_stats[DSTAT_REPLENISH] * SAFE_REGEN_SECONDS;   (whole HP/s, until 2026-12-09)
+    recover += pl->diablo_stats[DSTAT_REPLENISH] * SAFE_REGEN_SECONDS / 10;
     if ((pl->health + recover) * 100 < maxhp * SAFE_RECOVER_PCT)
         return "low recoverable hp";
     return NULL;

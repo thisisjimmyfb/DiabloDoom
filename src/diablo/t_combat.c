@@ -806,18 +806,19 @@ void T_TickCadence(void)
     // equipped slots, on the same cadence as ammo replenish -- so it
     // runs in explore and combat progress phases, and freezes in
     // planning/targeting/confirm (T_Ticker's guard above). Accumulate
-    // fractionally so a 1 HP/s item heals 1 HP every 35 tics.
+    // fractionally so a 1 HP/s item (10 tenths) heals 1 HP every 35 tics.
     {
         player_t *pl = &players[consoleplayer];
         int rp = pl->diablo_stats[DSTAT_REPLENISH];
         if (rp > 0 && pl->health > 0 && pl->health < D_MaxHealth(pl))
         {
             int heal, max;
+            // if (t_replenish_acc >= 35) ... / 35, % 35   (whole HP/s, until 2026-12-09)
             t_replenish_acc += rp;
-            if (t_replenish_acc >= 35)
+            if (t_replenish_acc >= 350)
             {
-                heal = t_replenish_acc / 35;
-                t_replenish_acc %= 35;
+                heal = t_replenish_acc / 350;
+                t_replenish_acc %= 350;
                 max = D_MaxHealth(pl);
                 pl->health += heal;
                 if (pl->health > max)

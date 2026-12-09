@@ -1585,7 +1585,7 @@ static int UITooltipLines(int id, int dur, char lines[12][48])
     if (def->lifesteal)
         snprintf(lines[n++], 48, "Life steal %d%%", def->lifesteal);
     if (def->replenish)
-        snprintf(lines[n++], 48, "Replenish %d HP/s", def->replenish);
+        snprintf(lines[n++], 48, "Replenish %d.%d HP/s", def->replenish / 10, def->replenish % 10);
     if (def->magicfind)
         snprintf(lines[n++], 48, "Magic find %d%%", def->magicfind);
     if (def->movespeed)

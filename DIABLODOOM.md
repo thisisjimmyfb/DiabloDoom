@@ -1295,6 +1295,10 @@ Ring/Amulet of Slaying (+10% AD), of the Magus (+10% AP), of Haste (+10%
 haste), Vampiric Ring (+5% leech); Gloves of Slaying (+3 flat AD), Gloves
 of Haste; Cooling Rounds clips (+20 plasma max ammo).
 
+**Replenish** heals over time while you are hurt, all slots summed: Ring
+of Replenishment 0.7 HP/s, Amulet of Replenishment 1.4 HP/s (1 and 2
+before 2026-12-09), Ram Altman 1 HP/s.
+
 **Affix difficulty tiers.** Higher difficulties drop stronger affix
 variants (`diff_tier` field, filtered by `D_DifficultyTier()`):
 

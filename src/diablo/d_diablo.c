@@ -274,7 +274,8 @@ static const diablo_itemdef_t diablo_magic[] =
     // appended at the end so existing indices never shift.
     { .name = "Ring of Replenishment", .tier = TIER_MAGIC,
       .slot = ESLOT_RING1, .grid_w = 1, .grid_h = 1,
-      .doomweapon = -1, .replenish = 1 },
+      // .doomweapon = -1, .replenish = 1 },   (1 HP/s, until 2026-12-09)
+      .doomweapon = -1, .replenish = 7 },     // 0.7 HP/s
 };
 
 static const diablo_itemdef_t diablo_rare[] =
@@ -333,7 +334,8 @@ static const diablo_itemdef_t diablo_rare[] =
        2,4,0,0,   0,0,0,0,   0,0,0,0,0,0,10,0, 0, 0, 0, 0, 0, wp_chaingun, MECH_SPLITTING),
     { .name = "Amulet of Replenishment", .tier = TIER_RARE,
       .slot = ESLOT_AMULET, .grid_w = 1, .grid_h = 1,
-      .doomweapon = -1, .replenish = 2 },
+      // .doomweapon = -1, .replenish = 2 },   (2 HP/s, until 2026-12-09)
+      .doomweapon = -1, .replenish = 14 },    // 1.4 HP/s
 };
 
 static const diablo_itemdef_t diablo_set[] =
@@ -403,7 +405,7 @@ static const diablo_itemdef_t diablo_unique[] =
     // correctable. Drops ungated like every other item.
     { .name = "Ram Altman", .tier = TIER_UNIQUE,
       .slot = ESLOT_AMULET, .grid_w = 1, .grid_h = 1,
-      .lifesteal = 10, .doomweapon = -1, .replenish = 1,
+      .lifesteal = 10, .doomweapon = -1, .replenish = 10,   // 1 HP/s, unchanged (tenths since 2026-12-09)
       .mech = MECH_RAISE },
 
 };
@@ -1219,8 +1221,8 @@ static void D_BuildAffixString(const diablo_itemdef_t *def, int dur,
         }
         if (def->replenish != 0)
         {
-            snprintf(tmp, sizeof(tmp), " replenish %d HP/s",
-                     def->replenish);
+            snprintf(tmp, sizeof(tmp), " replenish %d.%d HP/s",
+                     def->replenish / 10, def->replenish % 10);
             strcat(affix, tmp);
         }
 }
@@ -1295,12 +1297,12 @@ void D_DumpEquippedGear(void)
     //        "replenish %d HP/s crit %d%%/%d%% AD %d%% AP %d%% haste %d%%\n",   (before STR..resists, 2026-12-08)
     printf("[GEAR] TOTALS STR %d DEX %d VIT %d ENE %d res fire %d%% cold %d%% lightning %d%% poison %d%% "
            "dmg %d-%d armor %d lifesteal %d%% "
-           "replenish %d HP/s crit %d%%/%d%% AD %d%% AP %d%% haste %d%%\n",
+           "replenish %d.%d HP/s crit %d%%/%d%% AD %d%% AP %d%% haste %d%%\n",
            D_Stat(pl, DSTAT_STR), D_Stat(pl, DSTAT_DEX), D_Stat(pl, DSTAT_VIT), D_Stat(pl, DSTAT_ENE),
            D_Stat(pl, DSTAT_FRES), D_Stat(pl, DSTAT_CRES), D_Stat(pl, DSTAT_LRES), D_Stat(pl, DSTAT_PRES),
            D_Stat(pl, DSTAT_DMG_MIN), D_Stat(pl, DSTAT_DMG_MAX),
            D_Stat(pl, DSTAT_ARMOR), D_Stat(pl, DSTAT_LIFESTEAL),
-           D_Stat(pl, DSTAT_REPLENISH), D_Stat(pl, DSTAT_CRIT_CHANCE),
+           D_Stat(pl, DSTAT_REPLENISH) / 10, D_Stat(pl, DSTAT_REPLENISH) % 10, D_Stat(pl, DSTAT_CRIT_CHANCE),
            D_Stat(pl, DSTAT_CRIT_DMG), D_Stat(pl, DSTAT_AD_PCT),
            D_Stat(pl, DSTAT_AP_PCT), D_Stat(pl, DSTAT_HASTE));
 }
