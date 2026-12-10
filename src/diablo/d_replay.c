@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <math.h>     // lrint (replay_fit_sample)
 #include <pthread.h>
 #include "config.h"   // HAVE_LIBPNG (FRAMEDUMP)
 #ifdef NO_X264
@@ -607,12 +608,94 @@ static int16_t *replay_snapshot_pcm_raw(
     }
 }
 
+// One stereo frame at ring position sp (stereo frames, fractional), linearly
+// interpolated; silence where the ring has not been written or was overwritten.
+static void replay_fit_sample(int16_t *out, double sp, int wpos, int total)
+{
+    int f = (int) sp, c;
+    double t = sp - f;
+    for (c = 0; c < 2; c++)
+    {
+        int p0 = f * 2 + c, p1 = p0 + 2;
+        if (p0 < 0 || p1 >= wpos || wpos - p0 >= total)
+        {
+            out[c] = 0;
+            continue;
+        }
+        out[c] = (int16_t) lrint(replay_audio_buf[p0 % total] * (1.0 - t) + replay_audio_buf[p1 % total] * t);
+    }
+}
+
+// Under -rlenv with sound (2026-12-09, the user's call): the recorded audio
+// fitted to the video's own timeline, so the video plays at real speed and the
+// two stay in step. The dummy audio driver records 1-2.4% fewer samples than the
+// wall clock, steadily (130-180 ms short by a segment's end), so the audio is
+// stretched that much: knots every REPLAY_FIT_KNOT frames tie the video time
+// ts[k] to the ring position aud[k], and between knots each output sample reads
+// the ring linearly interpolated. An interval with less than REPLAY_FIT_MIN of
+// its time recorded (a stall) plays its samples at their own rate, then silence,
+// instead of stretching them out. Past the last frame, the tail at tail_rate.
+// A desktop game's audio stays as recorded (replay_snapshot_pcm_raw).
+#define REPLAY_FIT_KNOT 70      // frames between knots: about 2 s
+#define REPLAY_FIT_MIN  0.8     // the least share of an interval's time recorded, to stretch
+static int16_t *replay_snapshot_pcm_fit(
+    const uint32_t *ts, const int *aud, int n,
+    uint32_t window_ms, double tail_rate,
+    uint32_t *samples_per_chan_out)
+{
+    int total = REPLAY_AUDIO_SAMPLES * REPLAY_AUDIO_CHANNELS; // int16 count
+    int wpos = replay_audio_write;
+    double per_ms = (double) REPLAY_AUDIO_RATE / 1000.0;      // stereo frames per ms
+    uint32_t out_frames = (uint32_t) (window_ms * per_ms + 0.5);
+    int16_t *pcm;
+    uint32_t j;
+    int k0 = 0;
+
+    *samples_per_chan_out = 0;
+    if (!replay_audio_buf || n < 1 || out_frames == 0)
+        return NULL;
+    pcm = calloc((size_t) out_frames * REPLAY_AUDIO_CHANNELS, 2);
+    if (!pcm)
+        return NULL;
+    while (k0 < n - 1)
+    {
+        int k1 = k0 + REPLAY_FIT_KNOT < n - 1 ? k0 + REPLAY_FIT_KNOT : n - 1;
+        double o0 = (ts[k0] - ts[0]) * per_ms, o1 = (ts[k1] - ts[0]) * per_ms;
+        double s0 = aud[k0] / 2.0, s1 = aud[k1] / 2.0;
+        double step = o1 > o0 ? (s1 - s0) / (o1 - o0) : 1.0;  // source frames per output frame
+        if (step < REPLAY_FIT_MIN)
+            step = 1.0;                                     // a stall: own rate, then silence
+        for (j = (uint32_t) (o0 + 0.5); j < (uint32_t) (o1 + 0.5) && j < out_frames; j++)
+        {
+            double sp = s0 + (j - o0) * step;
+            if (sp < s1 + 1.0)
+                replay_fit_sample(pcm + (size_t) j * 2, sp, wpos, total);
+        }
+        k0 = k1;
+    }
+    {
+        double o0 = (ts[n - 1] - ts[0]) * per_ms, s0 = aud[n - 1] / 2.0;
+        double step = tail_rate / 2.0 / per_ms;
+        if (step > 1.0)
+            step = 1.0;
+        if (step < REPLAY_FIT_MIN)
+            step = 1.0;
+        for (j = (uint32_t) (o0 + 0.5); j < out_frames; j++)
+            replay_fit_sample(pcm + (size_t) j * 2, s0 + (j - o0) * step, wpos, total);
+    }
+    *samples_per_chan_out = out_frames;
+    return pcm;
+}
+
 // NOTE: the replay audio resample (replay_resample_pcm_linear and
 // replay_resample_pcm_piecewise) was removed 2026-11-11 at the user's
 // order ("I want the resample removed so that audio sounds like the
 // original"). The recorded audio is written to the MP4 as-is; the
 // audio track may be slightly shorter than the video. Do not add
-// another resampler here without the user's word.
+// another resampler here without the user's word. The one exception, by
+// the user's word on 2026-12-09: -rlenv games with sound (drive.py, the
+// farm) stretch their audio 1-2.4% onto the video's real-time timeline
+// (replay_snapshot_pcm_fit), since fitting the video to the audio played it fast.
 
 // Encode a PCM snapshot to AAC frames. Does NOT free pcm (caller owns).
 // samples_per_chan_in is the snapshot's per-channel length (the video
@@ -1612,19 +1695,21 @@ int D_ReplaySaveMP4(const char *filename)
             return 1;
         }
         n = job->n = kept;
-        // With sound under -rlenv (2026-12-09): the video timeline on the
-        // audio's own clock, then smoothed. The dummy audio driver records
-        // fewer samples than the wall clock (~1.3% locally), so the audio ran
-        // ahead of the wall-clock video through a segment; the video's times
-        // scaled by the recorded rate, the two keep one length. The smoothing
-        // (a centred average over REPLAY_SMOOTH frames each side, narrowing at
-        // the ends so the span stays) spreads a catch-up burst over the stall before it, so the
-        // video plays at an even speed instead of freeze, then fast-forward.
+        // With sound under -rlenv (2026-12-09): the video timeline smoothed (a
+        // centred average over REPLAY_SMOOTH frames each side, narrowing at the
+        // ends so the span stays), spreading a catch-up burst over the stall
+        // before it, so the video plays at an even speed instead of freeze, then
+        // fast-forward. Its times were scaled by the audio's recorded rate that
+        // morning, to keep one length with the audio: the dummy audio driver
+        // records 1-2.4% fewer samples than the wall clock, so the video played
+        // that much fast. The audio is fitted to the video instead since
+        // (replay_snapshot_pcm_fit).
         if (rlenv && replay_audio_buf && n >= 2 && ts[n - 1] > ts[0]
             && aud[n - 1] > aud[0]) {
-            double nominal = (double)(REPLAY_AUDIO_RATE * REPLAY_AUDIO_CHANNELS) / 1000.0;
-            double rate = (double)(aud[n - 1] - aud[0]) / (double)(ts[n - 1] - ts[0]);
-            double scale = rate < nominal && rate > nominal * 0.5 ? rate / nominal : 1.0;
+            // double nominal = (double)(REPLAY_AUDIO_RATE * REPLAY_AUDIO_CHANNELS) / 1000.0;
+            // double rate = (double)(aud[n - 1] - aud[0]) / (double)(ts[n - 1] - ts[0]);
+            // double scale = rate < nominal && rate > nominal * 0.5 ? rate / nominal : 1.0;   (the morning of 2026-12-09)
+            double scale = 1.0;
             static double tsd[REPLAY_MAXFRAMES];
             uint32_t t0 = ts[0];
             for (i = 0; i < n; i++)
@@ -1763,6 +1848,12 @@ int D_ReplaySaveMP4(const char *filename)
                         (uint32_t)(off * 90000.0 + 0.5);
                 }
             }
+            // job->pcm = replay_snapshot_pcm_raw(...)   (every game, before 2026-12-09)
+            if (rlenv) {
+                job->pcm = replay_snapshot_pcm_fit(ts, aud, n, video_window_ms, tail_rate,
+                                                   &job->audio_samples_per_chan);
+                job->audio_start_delay_movie = 0;   // fitted: in step from the first frame
+            } else
             job->pcm = replay_snapshot_pcm_raw(
                 aud, n, prev_dur_ms, tail_rate,
                 &job->audio_samples_per_chan);
