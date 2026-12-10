@@ -48,10 +48,10 @@ FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
-#             ("decor", "use", False), ("decor", "fire", False))    (before mesh, 2026-12-09)
+#             ("decor", "use", False), ("decor", "fire", False),
+#             ("mesh", "fire", False))    (mesh scenes, 2026-12-09; to the fence drill later that day)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
-            ("decor", "use", False), ("decor", "fire", False),    # USE on a plain wall is free since 2026-12-04
-            ("mesh", "fire", False))                              # a fence's monster scenes (meshmonster) pay aim instead
+            ("decor", "use", False), ("decor", "fire", False))    # USE on a plain wall is free since 2026-12-04
 # The fence drill's (2026-12-09): fire at the monster behind a fence, not at an empty one.
 FENCE_RIGHT = (("fencemonster", "fire", True), ("fence", "fire", False))
 
