@@ -493,8 +493,10 @@ def proj_pairs(iwads: list, skip=()) -> list[tuple]:
 # a scene that finds none tries again the next step.
 # FENCE_MAPS = {"DOOM": [..., "4 6", "4 8"], ...}   (E4M8 until 2026-12-10: no spot left once a monster's
 #                                                    middle must be in sight and no walk to it short)
-FENCE_MAPS = {"DOOM": ["1 1", "1 3", "1 6", "1 9", "2 3", "2 5", "2 9", "3 3", "4 1", "4 3", "4 6"],
-              "FREEDOOM1": ["1 1", "1 2", "1 3", "1 4", "1 6", "1 7", "2 2", "2 5", "2 6", "2 9", "3 2", "3 3",
+# FENCE_MAPS = {"DOOM": [..., "4 1", "4 3", "4 6"], "FREEDOOM1": ["1 1", "1 2", "1 3", ...]}   (Doom E4M3 and
+#              Freedoom E1M3 until later 2026-12-10: no spot left once the eye must be within the bars' height)
+FENCE_MAPS = {"DOOM": ["1 1", "1 3", "1 6", "1 9", "2 3", "2 5", "2 9", "3 3", "4 1", "4 6"],
+              "FREEDOOM1": ["1 1", "1 2", "1 4", "1 6", "1 7", "2 2", "2 5", "2 6", "2 9", "3 2", "3 3",
                             "3 4", "3 7", "3 9", "4 2", "4 4", "4 5", "4 6", "4 7", "4 9"]}
 
 

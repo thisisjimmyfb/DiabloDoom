@@ -2317,6 +2317,39 @@ def test_fence_drill():
 
 
 
+@pytest.mark.game
+def test_fence_cage():
+    """A fence with a cage on one side (2026-12-10): SPOT MESH puts the player
+    inside, the drill's monster spawns outside, and running at it never takes
+    the player past the bars."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    e = Engine(EngineConfig(warp="3 4", iwad=str(wad)))   # cells behind bars
+    try:
+        e.start()
+        e.command("MONSTERS HIDE")
+        spot = None
+        for seed in range(1, 11):
+            _, ev = e.command(f"DRILL OFF;SPOT MESH {seed} 64 256 0")
+            spot = next(x for x in ev if x.get("event") == "spot")
+            if spot["ok"] and spot["cage"]:
+                break
+        assert spot["ok"] and spot["cage"], spot
+        d, _ = e.command("DRILL ON AIM 1 HP 1 STILL")
+        for _ in range(3):
+            d, _ = e.command("PRESS")
+        assert d.get("foe_dist") is not None, d
+        nx, ny = spot["x"] - spot["tx"], spot["y"] - spot["ty"]   # the cage side, from the bars
+        for _ in range(70):
+            rel = d.get("foe_rel") or 0
+            d, _ = e.command("PRESS W L" if rel > 5 else "PRESS W R" if rel < -5 else "PRESS W")
+            assert (d["x"] - spot["tx"]) * nx + (d["y"] - spot["ty"]) * ny > 0, ("past the bars", d["x"], d["y"], spot)
+    finally:
+        e.close()
+
+
 def test_fence_maps_have_spots():
     """model.FENCE_MAPS: on a listed map SPOT MESH finds a fence spot."""
     from pathlib import Path
