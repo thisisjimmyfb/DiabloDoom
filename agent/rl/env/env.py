@@ -749,6 +749,10 @@ class EnvConfig:
     fence_monster: float = 0.5
     fence_dist: tuple = (64, 256)
     fence_jitter: int = 30
+    # fence_monsters of them at once (2026-12-10, the user's: with one the policy
+    # fired as often at empty fences as at it, under 2% of rollouts a hit -- a
+    # bigger target, hits often enough to learn from; down to 1 once it tells them apart).
+    fence_monsters: int = 3
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
@@ -1684,7 +1688,8 @@ class DiabloDoomEnv(gym.Env):
             cmd = f"DRILL OFF;SPOT MESH {int(rng.integers(0, 2 ** 31))} {lo} {hi} {cfg.fence_jitter}"
             monster = rng.random() < cfg.fence_monster
             if monster:
-                cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp} STILL"
+                # cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp} STILL"   (one, before 2026-12-10)
+                cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp} STILL N {cfg.fence_monsters}"
             self._scene = "fencemonster" if monster else "fence"
             self._scene_next = self._tics + cfg.fence_scene_tics
             self._jump = True

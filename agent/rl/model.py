@@ -491,7 +491,9 @@ def proj_pairs(iwads: list, skip=()) -> list[tuple]:
 # vines ring planters, and from inside one (the textured side) nothing past them
 # is in sight. 2-8 of 10 on Freedoom E1M2, E1M4, E4M5 and Doom E4M1, E4M3, E4M8;
 # a scene that finds none tries again the next step.
-FENCE_MAPS = {"DOOM": ["1 1", "1 3", "1 6", "1 9", "2 3", "2 5", "2 9", "3 3", "4 1", "4 3", "4 6", "4 8"],
+# FENCE_MAPS = {"DOOM": [..., "4 6", "4 8"], ...}   (E4M8 until 2026-12-10: no spot left once a monster's
+#                                                    middle must be in sight and no walk to it short)
+FENCE_MAPS = {"DOOM": ["1 1", "1 3", "1 6", "1 9", "2 3", "2 5", "2 9", "3 3", "4 1", "4 3", "4 6"],
               "FREEDOOM1": ["1 1", "1 2", "1 3", "1 4", "1 6", "1 7", "2 2", "2 5", "2 6", "2 9", "3 2", "3 3",
                             "3 4", "3 7", "3 9", "4 2", "4 4", "4 5", "4 6", "4 7", "4 9"]}
 

@@ -220,6 +220,7 @@ void RL_Monsters(boolean hide);
 void RL_Drill(boolean on);
 void RL_DrillAim(int pct);
 boolean RL_NoAttack(struct mobj_s *actor);
+void RL_DrillCountSet(int n);                   // DRILL ON AIM ... N <count> (2026-12-10): count monsters at once
 void RL_DrillStillSet(boolean on);              // DRILL ON AIM ... STILL (2026-11-27): the melee drill's monsters stand still
 boolean RL_DrillStill(struct mobj_s *actor);
 int RL_DrillDamage(struct mobj_s *target, int damage);

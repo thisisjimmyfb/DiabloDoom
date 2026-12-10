@@ -2774,6 +2774,7 @@ static int rl_drill_line = -1;
 #define RL_MESH_OPEN   0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
 #define RL_MESH_BEHIND 384          // its drill monsters at most this far past the line
 #define RL_MESH_SLOPE  0.4          // and their middle at most this slope off eye level
+#define RL_MESH_APART  10           // several (DRILL ON AIM ... N): at least this many degrees apart, seen from the player
 #define RL_MESH_DETOUR 2048         // and no walk from the player shorter than this (a 105-tic scene runs about 1750)
 
 static boolean RL_MeshBehindOk(mobj_t *pmo, int line);
@@ -4068,11 +4069,26 @@ static int RL_WalkDist(mobj_t *pmo, fixed_t x, fixed_t y)
     return best;
 }
 
+// The player sees the middle of mo's body, not only some of it (P_CheckSight's
+// rule): sight to a 2-unit band at mid-height (2026-12-10: behind Freedoom E1M1's
+// bars, only the heads of monsters down in the courtyard showed over the sill).
+static boolean RL_MidSight(mobj_t *pmo, mobj_t *mo)
+{
+    fixed_t z = mo->z, h = mo->height;
+    boolean ok;
+    mo->z += h / 2 - FRACUNIT;
+    mo->height = 2 * FRACUNIT;
+    ok = P_CheckSight(pmo, mo);
+    mo->z = z;
+    mo->height = h;
+    return ok;
+}
+
 // One drill monster at (x, y), dist units out: fits, in sight, room for it;
 // registered in its slot, awake. Slot -1 (RL_MeshBehindOk's test): removed again.
 // level (behind a mesh): its middle within RL_MESH_SLOPE of the player's eye
 // level, so on screen (the view spans about 0.5 up and down) and in autoaim's reach;
-// and no walk to it shorter than RL_MESH_DETOUR (2026-12-10, the user's: around
+// its middle in sight (RL_MidSight); and no walk to it shorter than RL_MESH_DETOUR (2026-12-10, the user's: around
 // the fence's end the player could reach the monster, not shoot through).
 static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, fixed_t y, int dist, boolean level)
 {
@@ -4082,6 +4098,7 @@ static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, 
     if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
         || mo->subsector->sector->ceilingheight - mo->floorz < mo->height
         || (level && fabs((mo->z + mo->height / 2 - pmo->z - VIEWHEIGHT) / (double) FRACUNIT) > RL_MESH_SLOPE * dist)
+        || (level && !RL_MidSight(pmo, mo))
         || (level && (walk = RL_WalkDist(pmo, x, y)) >= 0 && walk < RL_MESH_DETOUR))
     {
         P_RemoveMobj(mo);
@@ -4110,7 +4127,8 @@ static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, 
 // Behind rl_drill_line (2026-12-09, SPOT MESH's mesh): on the ray from the
 // player through a point of the line's middle 70%, within view degrees of the
 // facing, so the line is always between; max(near, past the line by the
-// radius + 16)..min(far, RL_MESH_BEHIND past it) out, walked back toward the line.
+// radius + 16)..min(far, RL_MESH_BEHIND past it) out, walked back toward the line;
+// RL_MESH_APART degrees from the other drill monsters.
 static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view)
 {
     static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
@@ -4130,6 +4148,14 @@ static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int vie
         if (d0 < 1)
             continue;
         a = fabs(remainder(atan2(dy, dx) - face, 2 * M_PI)) * 180 / M_PI;
+        for (k = 0; slot >= 0 && k < rl_drill_n; k++)       // apart from the others (2026-12-10): none hidden behind another
+            if (k != slot && rl_drill_mo[k] != NULL && RL_IsLive(rl_drill_mo[k])
+                && fabs(remainder(atan2(dy, dx) - atan2(rl_drill_mo[k]->y / (double) FRACUNIT - py,
+                                                        rl_drill_mo[k]->x / (double) FRACUNIT - px), 2 * M_PI)) * 180 / M_PI
+                   < RL_MESH_APART)
+                break;
+        if (slot >= 0 && k < rl_drill_n)
+            continue;
         lo = d0 + (mobjinfo[type].radius >> FRACBITS) + 16;
         if (lo < near)
             lo = near;
@@ -4266,6 +4292,13 @@ boolean RL_NoAttack(mobj_t *actor)
 {
     // return rl_drill && rl_drill_aim && actor != NULL && actor == rl_drill_mo;   (one monster, before 2026-11-23)
     return rl_drill && rl_drill_aim && RL_IsDrillMo(actor);
+}
+
+// DRILL ON AIM ... N <count> (-rlenv, 2026-12-10, the fence drill's): count
+// monsters kept at once (1 to RL_DRILL_MAX), not 1.
+void RL_DrillCountSet(int n)
+{
+    rl_drill_n = n < 1 ? 1 : n > RL_DRILL_MAX ? RL_DRILL_MAX : n;
 }
 
 // DRILL ON AIM <pct> STILL (-rlenv, 2026-11-27, the melee drill): its monsters

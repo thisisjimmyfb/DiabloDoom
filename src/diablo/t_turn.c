@@ -2774,6 +2774,7 @@ static void cmd_dispatch_one(const char *cmd)
         // the drill's monster never attacks and takes pct% damage (10).
         // STILL (2026-11-27, the melee drill's): its monsters never walk.
         // HP <mult> (2026-11-28): its monsters spawn with mult x HP.
+        // N <count> (2026-12-10): count monsters at once.
         int pct = 10, hp = 1;
         const char *h;
         sscanf(cmd + 12, "%d", &pct);
@@ -2788,6 +2789,10 @@ static void cmd_dispatch_one(const char *cmd)
         if ((h = strstr(cmd + 12, "PLAYERHP ")) != NULL)
             sscanf(h + 9, "%d", &hp);
         RL_DrillPlayerHpSet(hp);
+        hp = 1;                                 // N <count> (2026-12-10, the fence drill's): monsters at once
+        if ((h = strstr(cmd + 12, " N ")) != NULL)
+            sscanf(h + 3, "%d", &hp);
+        RL_DrillCountSet(hp);
     }
     else if (rlenv && !strncmp(cmd, "DRILL ON PROJ", 13))
     {
