@@ -333,7 +333,9 @@ def write_png(path: Path, rgb: np.ndarray, scale: int = 1) -> None:
 # The automap is egocentric (2026-12-03): turned rot degrees counterclockwise
 # about the player (cx, cy) so its facing points up; north up before, the rule
 # then just (x0 + px * upp, y0 + (h - py) * upp).
-MAP_VIEW_RULE = ("the map is turned so the player's facing points up. Scale the mapshot to 320x200; for its "
+# MAP_VIEW_RULE = ("the map is turned so the player's facing points up. Scale the mapshot to 320x200; for its "
+#                  ...   (the mapshot came 1600x1200 with aspect_ratio_correct until 2026-12-09)
+MAP_VIEW_RULE = ("the map is turned so the player's facing points up. The mapshot is 320x200 pixels; for its "
                  "pixel (px, py) take u = x0 + px * upp - cx, v = y0 + (h - py) * upp - cy and r = -rot in "
                  "radians: the map point is (cx + u cos r - v sin r, cy + u sin r + v cos r)")
 

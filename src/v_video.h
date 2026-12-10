@@ -94,6 +94,7 @@ void V_ScreenShot(const char *format);
 // Save a screenshot of the current screen to exactly this filename
 // (no auto-numbering). Used by SURVEY frame dumps.
 void V_ScreenShotFile(const char *filename);
+void V_ScreenShotFileNative(const char *filename);   // 320x200, whatever aspect_ratio_correct (MAPSHOT)
 
 // Async screenshot queue (screenshots encode on a worker thread):
 // true only when nothing is queued AND the worker is not mid-encode,

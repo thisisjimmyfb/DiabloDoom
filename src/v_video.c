@@ -754,9 +754,11 @@ static void warning_fn(png_structp p, png_const_charp s)
     printf("libpng warning: %s\n", s);
 }
 
+// stretch (2026-12-09): with aspect_ratio_correct, scale 5x6 to 4:3 (320x200 ->
+// 1600x1200); MAPSHOT passes false, so its PNG stays 320x200 whatever the setting.
 void WritePNGfile(char *filename, pixel_t *data,
                   int width, int height,
-                  byte *palette)
+                  byte *palette, boolean stretch)
 {
     png_structp ppng;
     png_infop pinfo;
@@ -766,7 +768,8 @@ void WritePNGfile(char *filename, pixel_t *data,
     int w_factor, h_factor;
     byte *rowbuf;
 
-    if (aspect_ratio_correct == 1)
+    // if (aspect_ratio_correct == 1)   (every PNG, before 2026-12-09)
+    if (stretch && aspect_ratio_correct == 1)
     {
         // scale up to accommodate aspect ratio correction
         w_factor = 5;
@@ -859,7 +862,7 @@ void WritePNGfile(char *filename, pixel_t *data,
 
 //
 // Async screenshot queue (defined below V_ScreenShotFile).
-static void ss_enqueue(const char *filename);
+static void ss_enqueue(const char *filename, boolean stretch);
 static boolean ss_filename_queued(const char *name);
 
 // V_ScreenShot
@@ -915,7 +918,7 @@ void V_ScreenShot(const char *format)
     // Async: copy + queue; the worker thread writes the file. The
     // HUD message below now means "capture queued" (the ~23ms gap
     // before the file lands is imperceptible).
-    ss_enqueue(lbmname);
+    ss_enqueue(lbmname, true);
     // Remember the filename for the HUD message
     M_StringCopy(last_screenshot_name, lbmname, sizeof(last_screenshot_name));
 }
@@ -929,7 +932,15 @@ void V_ScreenShotFile(const char *filename)
 {
     // Async: copy + queue; the worker thread writes the file.
     // Used by the SURVEY frame dump (one call per sweep step).
-    ss_enqueue(filename);
+    ss_enqueue(filename, true);
+    M_StringCopy(last_screenshot_name, filename, sizeof(last_screenshot_name));
+}
+
+// V_ScreenShotFileNative (2026-12-09, MAPSHOT): V_ScreenShotFile at the frame
+// buffer's own 320x200, never stretched by aspect_ratio_correct.
+void V_ScreenShotFileNative(const char *filename)
+{
+    ss_enqueue(filename, false);
     M_StringCopy(last_screenshot_name, filename, sizeof(last_screenshot_name));
 }
 
@@ -985,6 +996,7 @@ typedef struct
     pixel_t *pixels;      // SCREENWIDTH*SCREENHEIGHT copy, owned
     byte palette[256 * 3];
     boolean use_png;      // png_screenshots snapshotted at queue time
+    boolean stretch;      // aspect_ratio_correct may scale it (false: MAPSHOT's native 320x200)
 } screenshot_job_t;
 
 static screenshot_job_t *ss_queue[SCREENSHOT_QUEUE_CAP];
@@ -1004,7 +1016,7 @@ static void ss_write_job(screenshot_job_t *job)
     if (job->use_png)
     {
         WritePNGfile(job->filename, job->pixels,
-                     SCREENWIDTH, SCREENHEIGHT, job->palette);
+                     SCREENWIDTH, SCREENHEIGHT, job->palette, job->stretch);
         return;
     }
 #endif
@@ -1069,7 +1081,7 @@ static boolean ss_filename_queued(const char *name)
 // Game-thread enqueue: fast copy, then push. Never called with the
 // queue lock held. Falls back to a synchronous write (old behavior)
 // when the worker cannot start or an entry cannot be allocated.
-static void ss_enqueue(const char *filename)
+static void ss_enqueue(const char *filename, boolean stretch)
 {
     screenshot_job_t *job;
     pixel_t *pixels;
@@ -1088,7 +1100,7 @@ static void ss_enqueue(const char *filename)
 #ifdef HAVE_LIBPNG
         if (png_screenshots)
             WritePNGfile((char *) filename, I_VideoBuffer,
-                         SCREENWIDTH, SCREENHEIGHT, pal);
+                         SCREENWIDTH, SCREENHEIGHT, pal, stretch);
         else
 #endif
             WritePCXfile((char *) filename, I_VideoBuffer,
@@ -1110,6 +1122,7 @@ static void ss_enqueue(const char *filename)
 #else
     job->use_png = false;
 #endif
+    job->stretch = stretch;
 
     pthread_mutex_lock(&ss_mutex);
     if (!ss_worker_started && !ss_worker_failed)

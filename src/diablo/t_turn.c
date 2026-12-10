@@ -2494,7 +2494,8 @@ static void cmd_dispatch_one(const char *cmd)
             snprintf(name, sizeof(name), "doomshots/mapshot_%04d%02d%02d_%02d%02d%02d_%d.png",
                      tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
                      tm->tm_hour, tm->tm_min, tm->tm_sec, gametic);
-            V_ScreenShotFile(name);
+            // V_ScreenShotFile(name);   (stretched to 1600x1200 by aspect_ratio_correct, before 2026-12-09)
+            V_ScreenShotFileNative(name);
             AM_ViewInfo(&x0, &y0, &upp, &w, &h);
             AM_ViewRotation(&rot, &rcx, &rcy);
             AM_SetScale(scale);      // Tab's map keeps its own zoom

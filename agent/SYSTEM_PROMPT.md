@@ -45,7 +45,7 @@ The policy calls you when it needs a decision from you: every time the player sp
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small triangle at the centre, the current waypoint a dark green square.
 - `recent`: the last 15 seconds of play up to the call, as 4 frames (PNG, about 5 seconds apart), oldest first; the last one is the screen at the moment it asked. Only that one frame at the very start of a run.
 - `replays`: the newest 15-second replay segments (MP4), oldest first: what the policy did in the half minute before it asked, up to 15 seconds short of the call. Empty in the first 15 seconds of a run, and absent from a `spawn` request.
-- `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula (scale the mapshot to 320x200 first).
+- `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula, in the mapshot's own 320x200 pixels.
 - `state`: exact `x`, `y`, `angle` (0 east, 90 north, counterclockwise), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `sectors_gained`, `deaths`, `game_seconds`, and the level as `episode` and `map` (E<episode>M<map>).
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
 - `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 1 magic, 2 rare, 3 set, 4 unique.
