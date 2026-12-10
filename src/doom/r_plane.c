@@ -44,8 +44,15 @@ planefunction_t		ceilingfunc;
 
 // Here comes the obnoxious "visplane".
 #define MAXVISPLANES	256	// DiabloDoom: vanilla 128 overflowed on Freedoom E3M9
+// DiabloDoom (2026-12-10): blocks of MAXVISPLANES, the first static, the rest
+// malloc'ed when a view needs them (kept for the run, never moved: plane pointers
+// stay valid) -- one view of Freedoom E2M9's pillar hall needs 289, and the
+// vanilla check in R_CheckPlane came after writing past the array: a crash.
+#define MAXVISBLOCKS	16
 visplane_t		visplanes[MAXVISPLANES];
-visplane_t*		lastvisplane;
+// visplane_t*		lastvisplane;
+static visplane_t*	visblocks[MAXVISBLOCKS] = { visplanes };
+static int		numvisplanes;
 visplane_t*		floorplane;
 visplane_t*		ceilingplane;
 
@@ -173,6 +180,30 @@ R_MapPlane
 }
 
 
+static visplane_t *R_Visplane(int i)
+{
+    return &visblocks[i / MAXVISPLANES][i % MAXVISPLANES];
+}
+
+// The next free visplane, a new block when the last is full; NULL past
+// MAXVISBLOCKS blocks.
+static visplane_t *R_NewVisplane(void)
+{
+    int b = numvisplanes / MAXVISPLANES;
+
+    if (b >= MAXVISBLOCKS)
+        return NULL;
+    if (visblocks[b] == NULL)
+    {
+        visblocks[b] = malloc(MAXVISPLANES * sizeof(visplane_t));
+        if (visblocks[b] == NULL)
+            return NULL;
+        printf("R_NewVisplane: %d visplanes\n", (b + 1) * MAXVISPLANES);
+        fflush(stdout);
+    }
+    return R_Visplane(numvisplanes++);
+}
+
 //
 // R_ClearPlanes
 // At begining of frame.
@@ -189,7 +220,8 @@ void R_ClearPlanes (void)
 	ceilingclip[i] = -1;
     }
 
-    lastvisplane = visplanes;
+    // lastvisplane = visplanes;
+    numvisplanes = 0;
     lastopening = openings;
     
     // texture calculation
@@ -216,6 +248,7 @@ R_FindPlane
   int		lightlevel )
 {
     visplane_t*	check;
+    int		i;
 	
     if (picnum == skyflatnum)
     {
@@ -223,24 +256,20 @@ R_FindPlane
 	lightlevel = 0;
     }
 	
-    for (check=visplanes; check<lastvisplane; check++)
+    for (i = 0; i < numvisplanes; i++)
     {
+	check = R_Visplane(i);
 	if (height == check->height
 	    && picnum == check->picnum
 	    && lightlevel == check->lightlevel)
 	{
-	    break;
+	    return check;
 	}
     }
-    
-			
-    if (check < lastvisplane)
-	return check;
 		
-    if (lastvisplane - visplanes == MAXVISPLANES)
+    check = R_NewVisplane();
+    if (check == NULL)
 	I_Error ("R_FindPlane: no more visplanes");
-		
-    lastvisplane++;
 
     check->height = height;
     check->picnum = picnum;
@@ -268,6 +297,7 @@ R_CheckPlane
     int		unionl;
     int		unionh;
     int		x;
+    visplane_t*	new_pl;
 	
     if (start < pl->minx)
     {
@@ -304,15 +334,16 @@ R_CheckPlane
 	return pl;		
     }
 	
-    // make a new visplane
-    lastvisplane->height = pl->height;
-    lastvisplane->picnum = pl->picnum;
-    lastvisplane->lightlevel = pl->lightlevel;
-    
-    if (lastvisplane - visplanes == MAXVISPLANES)
+    // make a new visplane (its fields written after the check: vanilla wrote
+    // them first, past the array on overflow)
+    new_pl = R_NewVisplane();
+    if (new_pl == NULL)
 	I_Error ("R_CheckPlane: no more visplanes");
+    new_pl->height = pl->height;
+    new_pl->picnum = pl->picnum;
+    new_pl->lightlevel = pl->lightlevel;
 
-    pl = lastvisplane++;
+    pl = new_pl;
     pl->minx = start;
     pl->maxx = stop;
 
@@ -370,23 +401,25 @@ void R_DrawPlanes (void)
     int			stop;
     int			angle;
     int                 lumpnum;
+    int			i;
 				
 #ifdef RANGECHECK
     if (ds_p - drawsegs > MAXDRAWSEGS)
 	I_Error ("R_DrawPlanes: drawsegs overflow (%td)",
 		 ds_p - drawsegs);
     
-    if (lastvisplane - visplanes > MAXVISPLANES)
-	I_Error ("R_DrawPlanes: visplane overflow (%td)",
-		 lastvisplane - visplanes);
+    if (numvisplanes > MAXVISPLANES * MAXVISBLOCKS)
+	I_Error ("R_DrawPlanes: visplane overflow (%d)",
+		 numvisplanes);
     
     if (lastopening - openings > MAXOPENINGS)
 	I_Error ("R_DrawPlanes: opening overflow (%td)",
 		 lastopening - openings);
 #endif
 
-    for (pl = visplanes ; pl < lastvisplane ; pl++)
+    for (i = 0 ; i < numvisplanes ; i++)
     {
+	pl = R_Visplane(i);
 	if (pl->minx > pl->maxx)
 	    continue;
 
