@@ -1491,6 +1491,8 @@ static int rl_route_max = 384;      // WAYPOINTS ROUTE's max, for a retarget
 static fixed_t rl_route_z;          // the player's z at the last check
 static int *rl_gfwd;                // RL_RouteFlow's distances from the player, -1 unreachable
 static int rl_gfwd_n;
+static fixed_t rl_gfwd_x, rl_gfwd_y;   // where RL_RouteFlow last ran from
+static void *rl_gfwd_for;
 // WAYPOINT TO (2026-12-08): the asked point, rebuilt toward when the route is
 // lost; the tail, an unreachable asked point set as a plain waypoint once the
 // route to the nearest reachable spot is done (a trial keeps pressing at it).
@@ -2084,6 +2086,9 @@ static void RL_RouteFlow(mobj_t *mo)
         rl_gfwd = malloc(n * sizeof(int));
         rl_gfwd_n = n;
     }
+    rl_gfwd_x = mo->x;
+    rl_gfwd_y = mo->y;
+    rl_gfwd_for = sectors;
     for (k = 0; k < n; k++)
         rl_gfwd[k] = -1;
     heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
@@ -2769,6 +2774,7 @@ static int rl_drill_line = -1;
 #define RL_MESH_OPEN   0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
 #define RL_MESH_BEHIND 384          // its drill monsters at most this far past the line
 #define RL_MESH_SLOPE  0.4          // and their middle at most this slope off eye level
+#define RL_MESH_DETOUR 2048         // and no walk from the player shorter than this (a 105-tic scene runs about 1750)
 
 static boolean RL_MeshBehindOk(mobj_t *pmo, int line);
 
@@ -4032,17 +4038,51 @@ void RL_SpawnTick(void)
 // new one as soon as it dies. A normal monster, not a practice one: it
 // fights, drops loot and counts as a kill.
 
+// The player's walking distance to (x, y) over the path grid (RL_RouteFlow,
+// rerun when the player has moved): of the cells around (x, y) it reaches,
+// the least distance plus the way to (x, y); -1 when it reaches none.
+static int RL_WalkDist(mobj_t *pmo, fixed_t x, fixed_t y)
+{
+    int gx = ((x >> FRACBITS) - rl_gx0) / RL_CELL, gy = ((y >> FRACBITS) - rl_gy0) / RL_CELL, best = -1, k;
+    double b;
+
+    if (RL_PathStart(pmo, &b), rl_gdist == NULL)       // the graph and rl_doorok current
+        return -1;
+    if (rl_gfwd == NULL || rl_gfwd_for != sectors || rl_gfwd_x != pmo->x || rl_gfwd_y != pmo->y)
+        RL_RouteFlow(pmo);
+    for (k = 0; k < 9; k++)
+    {
+        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c, v;
+        double ex, ey;
+        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
+            continue;
+        c = cy * rl_gw + cx;
+        if (rl_gfwd[c] < 0)
+            continue;
+        ex = (RL_CellX(c) - x) / (double) FRACUNIT;
+        ey = (RL_CellY(c) - y) / (double) FRACUNIT;
+        v = rl_gfwd[c] + (int) sqrt(ex * ex + ey * ey);
+        if (best < 0 || v < best)
+            best = v;
+    }
+    return best;
+}
+
 // One drill monster at (x, y), dist units out: fits, in sight, room for it;
 // registered in its slot, awake. Slot -1 (RL_MeshBehindOk's test): removed again.
 // level (behind a mesh): its middle within RL_MESH_SLOPE of the player's eye
-// level, so on screen (the view spans about 0.5 up and down) and in autoaim's reach.
+// level, so on screen (the view spans about 0.5 up and down) and in autoaim's reach;
+// and no walk to it shorter than RL_MESH_DETOUR (2026-12-10, the user's: around
+// the fence's end the player could reach the monster, not shoot through).
 static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, fixed_t y, int dist, boolean level)
 {
     mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
+    int walk;
 
     if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
         || mo->subsector->sector->ceilingheight - mo->floorz < mo->height
-        || (level && fabs((mo->z + mo->height / 2 - pmo->z - VIEWHEIGHT) / (double) FRACUNIT) > RL_MESH_SLOPE * dist))
+        || (level && fabs((mo->z + mo->height / 2 - pmo->z - VIEWHEIGHT) / (double) FRACUNIT) > RL_MESH_SLOPE * dist)
+        || (level && (walk = RL_WalkDist(pmo, x, y)) >= 0 && walk < RL_MESH_DETOUR))
     {
         P_RemoveMobj(mo);
         return false;
