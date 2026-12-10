@@ -35,6 +35,8 @@
 #include "d_rlenv.h"
 #include "d_waypoint.h"
 #include "am_map.h"
+#include "w_wad.h"
+#include "z_zone.h"
 
 boolean rlenv = false;
 boolean rl_autosave = false;           // -rlautosave (d_rlenv.h)
@@ -2764,6 +2766,11 @@ static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "swit
 // The line of the last SPOT MESH (2026-12-09), -1 none: drill monsters spawn on its
 // far side until DRILL OFF or a LOAD.
 static int rl_drill_line = -1;
+#define RL_MESH_OPEN   0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
+#define RL_MESH_BEHIND 384          // its drill monsters at most this far past the line
+#define RL_MESH_SLOPE  0.4          // and their middle at most this slope off eye level
+
+static boolean RL_MeshBehindOk(mobj_t *pmo, int line);
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -2780,6 +2787,51 @@ static boolean RL_SwitchTexture(const line_t *li)
             || switchlist[i] == sd->bottomtexture)
             return true;
     return false;
+}
+
+// The share of a texture's pixels drawn see-through as a middle texture
+// (2026-12-09, the fence drill's): a single-patch column is masked, its posts
+// opaque; a column of several patches is a composite, opaque. Cached per texture.
+extern int numtextures;
+extern int *texturewidthmask;
+extern short **texturecolumnlump;
+extern unsigned short **texturecolumnofs;
+
+static double RL_TexOpen(int tex)
+{
+    static double *open;
+    static int open_n;
+    int w, h, x, solid = 0;
+
+    if (tex <= 0 || tex >= numtextures)
+        return 0;
+    if (open == NULL || open_n != numtextures)
+    {
+        free(open);
+        open_n = numtextures;
+        open = malloc(open_n * sizeof(double));
+        for (x = 0; x < open_n; x++)
+            open[x] = -1;
+    }
+    if (open[tex] >= 0)
+        return open[tex];
+    w = texturewidthmask[tex] + 1;
+    h = textureheight[tex] >> FRACBITS;
+    for (x = 0; x < w; x++)
+    {
+        const column_t *col;
+        if (texturecolumnlump[tex][x] < 0)
+        {
+            solid += h;
+            continue;
+        }
+        col = (const column_t *) ((const byte *) W_CacheLumpNum(texturecolumnlump[tex][x], PU_CACHE)
+                                  + texturecolumnofs[tex][x] - 3);
+        for (; col->topdelta != 0xff; col = (const column_t *) ((const byte *) col + col->length + 4))
+            solid += col->topdelta >= h ? 0 : col->topdelta + col->length > h ? h - col->topdelta : col->length;
+    }
+    open[tex] = w > 0 && h > 0 ? 1.0 - (double) solid / (w * h) : 0;
+    return open[tex];
 }
 
 static boolean RL_SpotLineOk(const line_t *li, int kind)
@@ -2812,11 +2864,17 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
                && RL_HurtFloor(li->frontsector) != RL_HurtFloor(li->backsector);
       case RL_SPOT_MESH:
         // A see-through fence (2026-12-09): two-sided, impassable, a middle
-        // texture (bars, grates), no special.
+        // texture (bars, grates), no special. The texture (the front's, else the
+        // back's, the side the spot faces) at least RL_MESH_OPEN see-through (the
+        // fence drill's, later that day: PDUMMY, MARBFACE, GSTONE1 are solid).
         dx = (li->v2->x - li->v1->x) / (double) FRACUNIT;
         dy = (li->v2->y - li->v1->y) / (double) FRACUNIT;
+        // return li->frontsector != NULL && li->backsector != NULL && (li->flags & ML_BLOCKING) && li->special == 0
+        //        && (sides[li->sidenum[0]].midtexture != 0 || sides[li->sidenum[1]].midtexture != 0)
+        //        && dx * dx + dy * dy >= 32.0 * 32.0;
         return li->frontsector != NULL && li->backsector != NULL && (li->flags & ML_BLOCKING) && li->special == 0
-               && (sides[li->sidenum[0]].midtexture != 0 || sides[li->sidenum[1]].midtexture != 0)
+               && RL_TexOpen(sides[li->sidenum[0]].midtexture != 0 ? sides[li->sidenum[0]].midtexture
+                                                                   : sides[li->sidenum[1]].midtexture) >= RL_MESH_OPEN
                && dx * dx + dy * dy >= 32.0 * 32.0;
     }
     return false;
@@ -2965,6 +3023,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             if (!RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20, mx, my,
                               min_dist, max_dist, jitter, &r, &dist))
                 continue;
+            if (kind == RL_SPOT_MESH && !RL_MeshBehindOk(mo, cand[i]))
+                continue;                   // moved, but no room behind: the next moves again
             if (kind == RL_SPOT_DOOROPEN)
                 EV_VerticalDoor(li, mo);    // opening, as the player's own USE would
             if (kind == RL_SPOT_MESH)
@@ -3615,8 +3675,6 @@ static boolean RL_TrySpawn(mobj_t *pmo)
             mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
 
             if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
-                || (rl_drill_line >= 0 && P_PointOnLineSide(x, y, &lines[rl_drill_line])
-                                          == P_PointOnLineSide(pmo->x, pmo->y, &lines[rl_drill_line]))
                 || mo->subsector->sector->ceilingheight - mo->floorz < mo->height)
             {
                 P_RemoveMobj(mo);
@@ -3974,6 +4032,92 @@ void RL_SpawnTick(void)
 // new one as soon as it dies. A normal monster, not a practice one: it
 // fights, drops loot and counts as a kill.
 
+// One drill monster at (x, y), dist units out: fits, in sight, room for it;
+// registered in its slot, awake. Slot -1 (RL_MeshBehindOk's test): removed again.
+// level (behind a mesh): its middle within RL_MESH_SLOPE of the player's eye
+// level, so on screen (the view spans about 0.5 up and down) and in autoaim's reach.
+static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, fixed_t y, int dist, boolean level)
+{
+    mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
+
+    if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
+        || mo->subsector->sector->ceilingheight - mo->floorz < mo->height
+        || (level && fabs((mo->z + mo->height / 2 - pmo->z - VIEWHEIGHT) / (double) FRACUNIT) > RL_MESH_SLOPE * dist))
+    {
+        P_RemoveMobj(mo);
+        return false;
+    }
+    if (slot < 0)
+    {
+        P_RemoveMobj(mo);
+        return true;
+    }
+    mo->angle = R_PointToAngle2(x, y, pmo->x, pmo->y);   // facing the player
+    mo->health *= rl_drill_hp;                            // DRILL ... HP <mult> (2026-11-28)
+    mo->target = pmo;
+    // Registered before its see state (2026-11-23): setting the state runs
+    // A_Chase at once, whose RL_NoAttack check missed it (after, before):
+    // the aim drill's monster could start an attack on its first tic.
+    rl_drill_mo[slot] = mo;
+    rl_drill_lost[slot] = 0;
+    P_SetMobjState(mo, mo->info->seestate);
+    if (rl_drill_n > 1)
+        printf("[RL] drill monster %d spawned, %d units\n", slot, dist);
+    T_RefreshTargets();
+    return true;
+}
+
+// Behind rl_drill_line (2026-12-09, SPOT MESH's mesh): on the ray from the
+// player through a point of the line's middle 70%, within view degrees of the
+// facing, so the line is always between; max(near, past the line by the
+// radius + 16)..min(far, RL_MESH_BEHIND past it) out, walked back toward the line.
+static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view)
+{
+    static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
+    line_t *li = &lines[rl_drill_line];
+    double px = pmo->x / (double) FRACUNIT, py = pmo->y / (double) FRACUNIT;
+    double x1 = li->v1->x / (double) FRACUNIT, y1 = li->v1->y / (double) FRACUNIT;
+    double x2 = li->v2->x / (double) FRACUNIT, y2 = li->v2->y / (double) FRACUNIT;
+    double face = pmo->angle * (2 * M_PI / 4294967296.0);
+    int attempt, k;
+
+    for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
+    {
+        double t = 0.15 + 0.7 * (RL_SpawnRand() % 1001) / 1000.0;
+        double dx = x1 + (x2 - x1) * t - px, dy = y1 + (y2 - y1) * t - py, d0 = sqrt(dx * dx + dy * dy), lo, hi, d, a;
+        mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
+
+        if (d0 < 1)
+            continue;
+        a = fabs(remainder(atan2(dy, dx) - face, 2 * M_PI)) * 180 / M_PI;
+        lo = d0 + (mobjinfo[type].radius >> FRACBITS) + 16;
+        if (lo < near)
+            lo = near;
+        hi = d0 + RL_MESH_BEHIND < far ? d0 + RL_MESH_BEHIND : far;
+        if (a > view || lo > hi)
+            continue;
+        d = lo + RL_SpawnRand() % (unsigned) (hi - (int) lo + 1);
+        for (k = 0; k < 4; k++, d = lo + (d - lo) / 2)
+            if (RL_DrillPlace(pmo, slot, type, (fixed_t) ((px + dx / d0 * d) * FRACUNIT),
+                              (fixed_t) ((py + dy / d0 * d) * FRACUNIT), (int) d, true))
+                return true;
+    }
+    return false;
+}
+
+// A mesh spot (SPOT MESH, later 2026-12-09) with room for the aim drill's
+// monster behind its line, from where the player now stands -- with or without
+// one this scene, so a fence with none behind is never a sign of an empty scene.
+static boolean RL_MeshBehindOk(mobj_t *pmo, int line)
+{
+    int keep = rl_drill_line;
+    boolean ok;
+    rl_drill_line = line;
+    ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW);
+    rl_drill_line = keep;
+    return ok;
+}
+
 static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
 {
     static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
@@ -3982,6 +4126,8 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
     int far = rl_drill_proj ? RL_PROJ_FAR : RL_DRILL_FAR;
     int view = rl_drill_proj ? RL_PROJ_VIEW : rl_drill_aim ? RL_AIM_VIEW : RL_DRILL_VIEW;
 
+    if (rl_drill_line >= 0)      // SPOT MESH's (2026-12-09): behind its line (any distance past it: cages are small), or none
+        return RL_TryLineSpawn(pmo, slot, 0, far, view);
     for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
     {
         int dist = near + (int) (RL_SpawnRand() % (far - near + 1));
@@ -3999,31 +4145,9 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
         }
 
         for (; dist >= near; dist = dist * 3 / 4)
-        {
-            fixed_t x = pmo->x + dist * finecosine[an >> ANGLETOFINESHIFT];
-            fixed_t y = pmo->y + dist * finesine[an >> ANGLETOFINESHIFT];
-            mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
-
-            if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
-                || mo->subsector->sector->ceilingheight - mo->floorz < mo->height)
-            {
-                P_RemoveMobj(mo);
-                continue;
-            }
-            mo->angle = R_PointToAngle2(x, y, pmo->x, pmo->y);   // facing the player
-            mo->health *= rl_drill_hp;                            // DRILL ... HP <mult> (2026-11-28)
-            mo->target = pmo;
-            // Registered before its see state (2026-11-23): setting the state runs
-            // A_Chase at once, whose RL_NoAttack check missed it (after, before):
-            // the aim drill's monster could start an attack on its first tic.
-            rl_drill_mo[slot] = mo;
-            rl_drill_lost[slot] = 0;
-            P_SetMobjState(mo, mo->info->seestate);
-            if (rl_drill_n > 1)
-                printf("[RL] drill monster %d spawned, %d units\n", slot, dist);
-            T_RefreshTargets();
-            return true;
-        }
+            if (RL_DrillPlace(pmo, slot, type, pmo->x + dist * finecosine[an >> ANGLETOFINESHIFT],
+                              pmo->y + dist * finesine[an >> ANGLETOFINESHIFT], dist, false))
+                return true;
     }
     return false;
 }

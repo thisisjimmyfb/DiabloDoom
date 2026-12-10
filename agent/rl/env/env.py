@@ -126,8 +126,14 @@ DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 #             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss)
 # TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")   (before the id drill, 2026-11-30)
 # DRILLS = ("aim", "proj", "melee", "waypoint")
-TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")
-DRILLS = ("aim", "proj", "melee", "waypoint", "id")
+#   fence:    the fence drill (2026-12-09, the user's): the id drill's world, a scene
+#             after another in front of one of the map's see-through fences (SPOT
+#             MESH), fence_monster of them with the aim drill's monster frozen behind
+#             it; any ranged gun. model.FENCE_MAPS: the maps with one.
+# TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")   (before the fence drill, 2026-12-09)
+# DRILLS = ("aim", "proj", "melee", "waypoint", "id")
+TYPES = ("aim", "proj", "melee", "waypoint", "id", "fence", "maze", "mixed")
+DRILLS = ("aim", "proj", "melee", "waypoint", "id", "fence")
 
 
 def replay_dir_name(iwad: str | None, warp: str) -> str:
@@ -733,6 +739,19 @@ class EnvConfig:
     # (a door opens at 2 units a tic: about 30 tics before the player fits).
     id_door_past: float = 64.0
     id_door_tics: int = 105
+    # The fence drill's (2026-12-09, the user's: the policy fired at Freedoom E1M1's
+    # bars and saw nothing behind them -- a probe of its CNN found a monster behind
+    # bars barely moved its features): a scene every fence_scene_tics, the player
+    # fence_dist units in front of a see-through fence (SPOT MESH, the engine's
+    # RL_MESH_OPEN), facing it +- fence_jitter; fence_monster of them with the aim
+    # drill's monster frozen behind it (DRILL ON AIM ... STILL: the engine spawns it
+    # on the ray from the player through the fence, at most RL_MESH_BEHIND past it).
+    # Firing at an empty fence costs aim_off, at the monster pays aim (proj with a
+    # projectile gun): the id drill's terms. Scene kinds fence and fencemonster.
+    fence_scene_tics: int = 105
+    fence_monster: float = 0.5
+    fence_dist: tuple = (64, 256)
+    fence_jitter: int = 30
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
@@ -959,7 +978,8 @@ class DiabloDoomEnv(gym.Env):
                               # + (" RANGED" if self._drill else "") + (" HITSCAN" if self._type == "aim" else "")
                               # + (" RANGED" if self._drill and self._type != "melee" else "")
                               # + (" MELEE" if self._type == "melee" else "") + (" HITSCAN" if self._type == "aim" else "")
-                              + (" RANGED" if (self._drill and self._type != "melee") or self._type == "id" else "")
+                              # + (" RANGED" if (self._drill and self._type != "melee") or self._type == "id" else "")   (before the fence drill)
+                              + (" RANGED" if (self._drill and self._type != "melee") or self._type in ("id", "fence") else "")
                               + (" MELEE" if self._type == "melee" else "")
                               + (" HITSCAN" if self._type in ("aim", "id") else "")
                               + (" PROJ" if self._type == "proj" else ""))
@@ -988,7 +1008,8 @@ class DiabloDoomEnv(gym.Env):
             if (int(rng_seed) * 2246822519 % 1000) / 1000.0 < self.cfg.drill_hurt_share:
                 lo, hi = self.cfg.drill_hurt_dist
                 d, _ = self.engine.command(f"SPOT HURT {int(rng_seed)} {lo} {hi} 20")
-        elif self._type == "id":
+        # elif self._type == "id":   (before the fence drill, 2026-12-09)
+        elif self._type in ("id", "fence"):
             # No items; every sector visited, so a teleport never pays a room.
             d, _ = self.engine.command("ITEMS 0")
             vis = self.visited()
@@ -1655,11 +1676,22 @@ class DiabloDoomEnv(gym.Env):
         and seed from the rollout's seed and the scene's index, so a group's
         rollouts get the same scenes."""
         cfg = self.cfg
-        if self._type != "id" or self._tics < self._scene_next:
+        # if self._type != "id" or self._tics < self._scene_next:   (before the fence drill, 2026-12-09)
+        if self._type not in ("id", "fence") or self._tics < self._scene_next:
             return None
         self._scene_close()
         rng = np.random.default_rng([self._rseed, self._scene_i])
         self._scene_i += 1
+        if self._type == "fence":
+            lo, hi = cfg.fence_dist
+            cmd = f"DRILL OFF;SPOT MESH {int(rng.integers(0, 2 ** 31))} {lo} {hi} {cfg.fence_jitter}"
+            monster = rng.random() < cfg.fence_monster
+            if monster:
+                cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp} STILL"
+            self._scene = "fencemonster" if monster else "fence"
+            self._scene_next = self._tics + cfg.fence_scene_tics
+            self._jump = True
+            return cmd
         mix = [(k, float(w)) for k, _, w in (p.partition("=") for p in cfg.id_mix.split(",") if p.strip())]
         kinds, weights = [k.strip() for k, _ in mix], np.array([w for _, w in mix])
         kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]

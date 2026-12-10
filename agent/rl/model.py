@@ -484,6 +484,24 @@ def proj_pairs(iwads: list, skip=()) -> list[tuple]:
     return [(w, m) for w in iwads if w for m in PROJ_MAPS.get(iwad_label(w).upper(), []) if m not in skip]
 
 
+# The fence drill's maps (2026-12-09, the user's): a one-off engine scan -- SPOT
+# MESH 64 256 30 with seeds 1-10 on every map; those that found a spot (a
+# see-through fence, RL_MESH_OPEN, with room for a monster behind it in sight and
+# within RL_MESH_SLOPE of eye level). The WAD alone can't tell: Freedoom E3M8's
+# vines ring planters, and from inside one (the textured side) nothing past them
+# is in sight. 2-8 of 10 on Freedoom E1M2, E1M4, E4M5 and Doom E4M1, E4M3, E4M8;
+# a scene that finds none tries again the next step.
+FENCE_MAPS = {"DOOM": ["1 1", "1 3", "1 6", "1 9", "2 3", "2 5", "2 9", "3 3", "4 1", "4 3", "4 6", "4 8"],
+              "FREEDOOM1": ["1 1", "1 2", "1 3", "1 4", "1 6", "1 7", "2 2", "2 5", "2 6", "2 9", "3 2", "3 3",
+                            "3 4", "3 7", "3 9", "4 2", "4 4", "4 5", "4 6", "4 7", "4 9"]}
+
+
+def fence_pairs(iwads: list, maps: list[str]) -> list[tuple]:
+    """The (iwad, warp) pairs the fence drill rotates over: FENCE_MAPS within
+    `maps` (every map, minus the held-out ones)."""
+    return [(w, m) for w in iwads if w for m in FENCE_MAPS.get(iwad_label(w).upper(), []) if m in maps]
+
+
 # The door drill's maps (2026-11-24): a one-off WAD scan from the player start --
 # keyless manual doors reachable without keys or lifts, with a room at least 192
 # units across in front, and damaging sectors reachable: Ultimate Doom E4M9 (14
@@ -710,7 +728,7 @@ def add_env_args(p) -> None:
     # p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=2,maze=1,mixed=2",   # the combat drill's 3 groups to aim, proj, melee (2026-11-24)
     # p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=1,maze=2,mixed=2",   # late 2026-11-24
     p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=1,mixed=4",   # 2026-11-29: no maze (its 2 groups to mixed)
-                   help="groups per rollout type (2026-11-20; env.TYPES), adding up to --groups (whose default becomes their sum): aim (2026-11-22: the aim drill: one monster ahead at a time, every sector visited from the start, a hitscan gun (pistol, shotgun, chaingun or super shotgun) and a monster that never attacks and takes EnvConfig.aim_drill_damage (10) %% damage; it rotates over the training maps, --maps ('all' for every map), not the drill maps), proj (2026-11-23: the proj drill: a rocket launcher, plasma gun or BFG, 10 monsters 384-1280 units off in any direction that never attack but chase, EnvConfig.proj_drill_damage (10) %% damage, the player's own splash too; it rotates over PROJ_MAPS, the maps with open space at the start, minus the eval maps), waypoint (the waypoint drill: every map, endless waypoints in view, frequent practice items), melee (2026-11-24: the melee drill: the aim drill's world and maps with fists or the chainsaw), maze (the rotating maps, monsters hidden, no waypoints), mixed (the rotating maps, monsters and waypoints). The drills (the combat drill removed 2026-11-24) rotate over their maps every --rotate-every batches, always start at the map start and end only on the exit or --drill-tics (a death respawns at once at the map start with the same gun, 2026-11-22; it ended them before); maze and mixed rotate over the maps with the frontier and tic budget. Every type has the same reward function. auto=N (2026-12-01, automix.py): N more drill groups moved update by update to the drills (those in --mix) furthest below their own best. E.g. waypoint=8: the waypoint drill alone")
+                   help="groups per rollout type (2026-11-20; env.TYPES), adding up to --groups (whose default becomes their sum): aim (2026-11-22: the aim drill: one monster ahead at a time, every sector visited from the start, a hitscan gun (pistol, shotgun, chaingun or super shotgun) and a monster that never attacks and takes EnvConfig.aim_drill_damage (10) %% damage; it rotates over the training maps, --maps ('all' for every map), not the drill maps), proj (2026-11-23: the proj drill: a rocket launcher, plasma gun or BFG, 10 monsters 384-1280 units off in any direction that never attack but chase, EnvConfig.proj_drill_damage (10) %% damage, the player's own splash too; it rotates over PROJ_MAPS, the maps with open space at the start, minus the eval maps), waypoint (the waypoint drill: every map, endless waypoints in view, frequent practice items), melee (2026-11-24: the melee drill: the aim drill's world and maps with fists or the chainsaw), id (2026-11-30: scenes in front of map objects), fence (2026-12-09: scenes in front of a see-through fence, half with a frozen monster behind it; FENCE_MAPS; any ranged gun), maze (the rotating maps, monsters hidden, no waypoints), mixed (the rotating maps, monsters and waypoints). The drills (the combat drill removed 2026-11-24) rotate over their maps every --rotate-every batches, always start at the map start and end only on the exit or --drill-tics (a death respawns at once at the map start with the same gun, 2026-11-22; it ended them before); maze and mixed rotate over the maps with the frontier and tic budget. Every type has the same reward function. auto=N (2026-12-01, automix.py): N more drill groups moved update by update to the drills (those in --mix) furthest below their own best. E.g. waypoint=8: the waypoint drill alone")
     # p.add_argument("--drill-tics", type=int, default=1050,   (30 s, before 2026-11-26)
     p.add_argument("--drill-tics", type=int, default=525,
                    help="a drill rollout's limit in game tics (combat, aim, proj, melee, waypoint and door; default 15 s; 30 s before 2026-11-26)")

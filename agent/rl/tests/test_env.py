@@ -2277,12 +2277,13 @@ def test_id_mesh_monster():
         pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=100000,
                                 id_mix="mesh=1", id_mesh_monster=1.0, id_scene_tics=350))
-    spots = []
+    spots, shots = [], []
     command = e.engine.command
 
     def logged(line):
         d, ev = command(line)
         spots.extend(x for x in ev if x.get("event") == "spot")
+        shots.extend(x for x in ev if x.get("event") == "shot")
         return d, ev
     e.engine.command = logged
     fire = next(i for i, a in enumerate(ACTIONS) if a == "PRESS CTRL")
@@ -2300,12 +2301,82 @@ def test_id_mesh_monster():
             seen.append((st.get("foe_dist"), st.get("x"), st.get("y")))
         assert seen[0][0] is not None and seen[0][0] > line_dist, (seen, line_dist)
         assert len({f for f, _, _ in seen}) == 1, ("frozen", seen)
-        hit = 0.0
-        for _ in range(60):
+        # hit = 0.0   (by the aim term, before 2026-12-09: by pellet it's credited to the press step, back)
+        shots.clear()
+        a = None
+        for _ in range(120):
             rel = info["state"].get("foe_rel") or 0
-            a = fire if abs(rel) < 3 else left if rel > 0 else right
+            # taps, a release after each press: a held turn speeds up (14 degrees a step) past
+            # the target, and a press fires a tic late, after the next step's turn
+            a = ACTIONS.index("PRESS") if a in (fire, left, right) else fire if abs(rel) < 3 else left if rel > 0 else right
             _, _, _, _, info = e.step(a)
-            hit += max(0.0, info["terms"].get("aim", 0.0)) if a == fire else 0.0
-        assert hit > 0, "a shot through the fence hits"
+        assert sum(int(x.get("hits", 0)) for x in shots) > 0, ("a shot through the fence hits", shots)
+    finally:
+        e.close()
+
+
+def test_fence_drill():
+    """The fence drill (2026-12-09): scenes in front of a see-through fence (SPOT
+    MESH), fence_monster of them with a frozen monster beyond the fence's line,
+    and a shot through the fence at it hits."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    cfg = EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=100000, fence_monster=1.0)
+    e = DiabloDoomEnv(cfg)
+    spots, shots = [], []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        shots.extend(x for x in ev if x.get("event") == "shot")
+        return d, ev
+    e.engine.command = logged
+    fire = ACTIONS.index("PRESS CTRL")
+    left, right = ACTIONS.index("PRESS L"), ACTIONS.index("PRESS R")
+    try:
+        e.reset(options={"seed": 5, "type": "fence"})   # a hitscan gun (GIVEGUN 38)
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        assert spots and spots[-1]["kind"] == "mesh" and spots[-1]["ok"], spots
+        s = spots[-1]
+        line_dist = float(np.hypot(s["tx"] - s["x"], s["ty"] - s["y"]))
+        assert cfg.fence_dist[0] <= s["dist"] <= cfg.fence_dist[1], s
+        seen = []
+        for _ in range(4):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            st = info["state"]
+            seen.append((st.get("foe_dist"), st.get("x"), st.get("y")))
+        assert seen[0][0] is not None and seen[0][0] > line_dist, (seen, line_dist)
+        assert len({f for f, _, _ in seen}) == 1, ("frozen", seen)
+        shots.clear()
+        a = None
+        for _ in range(120):
+            rel = info["state"].get("foe_rel") or 0
+            # taps, a release after each press: a held turn speeds up (14 degrees a step) past
+            # the target, and a press fires a tic late, after the next step's turn
+            a = ACTIONS.index("PRESS") if a in (fire, left, right) else fire if abs(rel) < 3 else left if rel > 0 else right
+            _, _, _, _, info = e.step(a)
+        assert sum(int(x.get("hits", 0)) for x in shots) > 0, ("a shot through the fence hits", shots)
+        assert "fencemonster" in info["scenes"], info["scenes"]
+    finally:
+        e.close()
+
+
+
+def test_fence_maps_have_spots():
+    """model.FENCE_MAPS: on a listed map SPOT MESH finds a fence spot."""
+    from pathlib import Path
+    import model
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    e = Engine(EngineConfig(warp=model.FENCE_MAPS["FREEDOOM1"][0], iwad=str(wad)))
+    try:
+        e.start()
+        _, ev = e.command("SPOT MESH 1 64 256 30")
+        spot = next(x for x in ev if x.get("event") == "spot")
+        assert spot["ok"] and spot["kind"] == "mesh", spot
     finally:
         e.close()

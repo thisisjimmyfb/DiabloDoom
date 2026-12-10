@@ -42,7 +42,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs, fence_pairs,
                    load_policy_weights, parse_mix,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -104,7 +104,8 @@ def parse_args():
     return p.parse_args()
 
 
-DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id")   # the drill groups' order after maze and mixed
+# DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id")   (before the fence drill, 2026-12-09)
+DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id", "fence")   # the drill groups' order after maze and mixed
 DEFAULT_GROUPS = 8      # --groups' default (2026-11-26; 16 earlier that day; the --mix sum before)
 
 
@@ -218,8 +219,15 @@ def main():
     # The id drill (2026-11-30): the waypoint drill's maps (every map), its own shuffle.
     rpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "id" in drill_types else []
     rpairs = [rpairs[i] for i in np.random.default_rng(args.map_seed + 6).permutation(len(rpairs))]
+    # The fence drill (2026-12-09): every map (as the id drill's) in model.FENCE_MAPS
+    # (those with a usable see-through fence in that IWAD), its own shuffle.
+    fpairs = fence_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "fence" in drill_types else []
+    fpairs = [fpairs[i] for i in np.random.default_rng(args.map_seed + 7).permutation(len(fpairs))]
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}   (before the id drill)
-    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}
+    # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}   (before the fence drill)
+    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs, "fence": fpairs}
+    if "fence" in drill_types and not fpairs:
+        raise SystemExit(f"--mix {args.mix}: the fence drill found no map with a see-through fence in --iwads")
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
     # if any(t != "aim" for t in drill_types) and not dpairs:   (before the proj drill)
