@@ -2758,8 +2758,12 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 // the object (no step up or drop of more than 24). A spot event: kind, ok,
 // line or thing (type), where, the distance, the candidates. False when none
 // has a spot.
-enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT };
-static const char *const rl_spot_names[6] = { "decor", "door", "dooropen", "switch", "wall", "hurt" };
+// enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT };   (before MESH, 2026-12-09)
+enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_MESH };
+static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "mesh" };
+// The line of the last SPOT MESH (2026-12-09), -1 none: drill monsters spawn on its
+// far side until DRILL OFF or a LOAD.
+static int rl_drill_line = -1;
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -2806,6 +2810,14 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
       case RL_SPOT_HURT:
         return li->frontsector != NULL && li->backsector != NULL
                && RL_HurtFloor(li->frontsector) != RL_HurtFloor(li->backsector);
+      case RL_SPOT_MESH:
+        // A see-through fence (2026-12-09): two-sided, impassable, a middle
+        // texture (bars, grates), no special.
+        dx = (li->v2->x - li->v1->x) / (double) FRACUNIT;
+        dy = (li->v2->y - li->v1->y) / (double) FRACUNIT;
+        return li->frontsector != NULL && li->backsector != NULL && (li->flags & ML_BLOCKING) && li->special == 0
+               && (sides[li->sidenum[0]].midtexture != 0 || sides[li->sidenum[1]].midtexture != 0)
+               && dx * dx + dy * dy >= 32.0 * 32.0;
     }
     return false;
 }
@@ -2866,7 +2878,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     int count = 0, i, dist = 0, n;
     boolean done = false;
 
-    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_HURT)
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_MESH)
         return false;
     if (kind == RL_SPOT_DECOR)
     {
@@ -2938,9 +2950,10 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             nx = ty;                        // the front side is the line's right
             ny = -tx;
             side = li->frontsector;
-            if (kind == RL_SPOT_HURT && RL_HurtFloor(side))
+            if ((kind == RL_SPOT_HURT && RL_HurtFloor(side))
+                || (kind == RL_SPOT_MESH && sides[li->sidenum[0]].midtexture == 0))
             {
-                nx = -nx;                   // the safe side
+                nx = -nx;                   // the safe side; the mesh's textured one
                 ny = -ny;
                 side = li->backsector;
             }
@@ -2954,6 +2967,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
                 continue;
             if (kind == RL_SPOT_DOOROPEN)
                 EV_VerticalDoor(li, mo);    // opening, as the player's own USE would
+            if (kind == RL_SPOT_MESH)
+                rl_drill_line = cand[i];
             RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":%d,\"thing\":-1,"
                     "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
                     rl_spot_names[kind], cand[i], mo->x >> FRACBITS, mo->y >> FRACBITS,
@@ -2970,7 +2985,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
 int RL_SpotKind(const char *name)
 {
     int k;
-    for (k = 0; k < 6; k++)
+    for (k = 0; k < 7; k++)
         if (!strcasecmp(name, rl_spot_names[k]))
             return k;
     return -1;
@@ -3523,6 +3538,7 @@ void RL_LevelSetup(void)
     rl_drill_aim = 0;
     rl_drill_proj = false;
     rl_drill_still = false;
+    rl_drill_line = -1;
     rl_drill_n = 1;
     rl_items_cmd = -1;       // and ITEMS: back to the launch flag's
     rl_items_unique = -1;
@@ -3599,6 +3615,8 @@ static boolean RL_TrySpawn(mobj_t *pmo)
             mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
 
             if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
+                || (rl_drill_line >= 0 && P_PointOnLineSide(x, y, &lines[rl_drill_line])
+                                          == P_PointOnLineSide(pmo->x, pmo->y, &lines[rl_drill_line]))
                 || mo->subsector->sector->ceilingheight - mo->floorz < mo->height)
             {
                 P_RemoveMobj(mo);
@@ -3971,7 +3989,7 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
         angle_t an = pmo->angle + (angle_t) ((int64_t) deg * (ANG90 / 90));
         mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
 
-        if (rl_drill_still)
+        if (rl_drill_still && rl_drill_line < 0)   // behind a mesh: frozen, at the aim drill's distances
         {
             // Melee reach is to the monster's box, so its radius goes on top:
             // the near edge lands RL_STILL_NEAR..RL_STILL_FAR units away, the centre that plus the radius.
@@ -4039,6 +4057,7 @@ void RL_Drill(boolean on)
         // Its live monsters removed too (2026-11-30, the id drill's
         // scenes: one left standing would attack once no longer the drill's).
         int i;
+        rl_drill_line = -1;
         for (i = 0; i < RL_DRILL_MAX; i++)
             if (rl_drill_mo[i] != NULL && RL_IsLive(rl_drill_mo[i]))
                 P_RemoveMobj(rl_drill_mo[i]);

@@ -711,8 +711,14 @@ class EnvConfig:
     # drill pays shooting monsters already); spots min..max units out (decorations
     # from their edge, lines from the line), facing the object +- id_jitter.
     id_scene_tics: int = 35
-    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"
+    # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"   (before mesh, 2026-12-09)
+    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,mesh=1"
     id_monster: float = 0.1
+    # Mesh scenes (2026-12-09, the user's): a see-through fence -- bars, grates; the
+    # policy fired at Freedoom E1M1's -- not to be shot, but id_mesh_monster of them
+    # with the aim drill's monster frozen behind it (STILL, the engine spawning it
+    # past the mesh's line): shots pass through, so it can be hit.
+    id_mesh_monster: float = 0.25
     # id_decor_dist: tuple = (64, 256)
     # id_line_dist: tuple = (32, 96)
     # Within USE reach (later 2026-11-30): 32-96 out, a USE at an opening door mostly
@@ -1662,10 +1668,14 @@ class DiabloDoomEnv(gym.Env):
         monster = kind == "decor" and rng.random() < cfg.id_monster
         if monster:
             cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp}"
+        mesh_monster = kind == "mesh" and rng.random() < cfg.id_mesh_monster
+        if mesh_monster:
+            cmd += f";DRILL ON AIM {cfg.aim_drill_damage} HP {cfg.aim_drill_hp} STILL"
         if self._wp is not None or self._scene_wp is not None:   # the last door scene's waypoint goes
             cmd = "WAYPOINT;" + cmd
             self._wp, self._wp_tic, self._wp_door, self._scene_wp = None, self._tics, False, None
-        self._scene = "monster" if monster else kind
+        # self._scene = "monster" if monster else kind   (before mesh, 2026-12-09)
+        self._scene = "monster" if monster else "meshmonster" if mesh_monster else kind
         # self._scene_next = self._tics + cfg.id_scene_tics   (one length for every kind, before 2026-11-30)
         self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen") else cfg.id_scene_tics)
         self._jump = True

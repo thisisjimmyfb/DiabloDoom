@@ -2264,3 +2264,48 @@ def test_shot_aim_by_pellet():
     assert fake._track_paid == 18, "the steps up to the press are spent"
     now, back = shot({"pellets": 1, "hits": 1, "miss": [], "center": True}, step=0)
     assert now == {"aim": rc.aim + rc.aim_center} and not back, "no step before: on its own"
+
+
+@pytest.mark.game
+def test_id_mesh_monster():
+    """The id drill's mesh scenes (2026-12-09): the player before a see-through
+    fence; with id_mesh_monster, the aim drill's monster frozen beyond it, and a
+    shot through the fence at it hits."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=100000,
+                                id_mix="mesh=1", id_mesh_monster=1.0, id_scene_tics=350))
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        return d, ev
+    e.engine.command = logged
+    fire = next(i for i, a in enumerate(ACTIONS) if a == "PRESS CTRL")
+    left, right = ACTIONS.index("PRESS L"), ACTIONS.index("PRESS R")
+    try:
+        e.reset(options={"seed": 3, "type": "id"})
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        assert spots and spots[-1]["kind"] == "mesh" and spots[-1]["ok"], spots
+        s = spots[-1]
+        line_dist = float(np.hypot(s["tx"] - s["x"], s["ty"] - s["y"]))
+        seen = []
+        for _ in range(6):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            st = info["state"]
+            seen.append((st.get("foe_dist"), st.get("x"), st.get("y")))
+        assert seen[0][0] is not None and seen[0][0] > line_dist, (seen, line_dist)
+        assert len({f for f, _, _ in seen}) == 1, ("frozen", seen)
+        hit = 0.0
+        for _ in range(60):
+            rel = info["state"].get("foe_rel") or 0
+            a = fire if abs(rel) < 3 else left if rel > 0 else right
+            _, _, _, _, info = e.step(a)
+            hit += max(0.0, info["terms"].get("aim", 0.0)) if a == fire else 0.0
+        assert hit > 0, "a shot through the fence hits"
+    finally:
+        e.close()

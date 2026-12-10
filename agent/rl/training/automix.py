@@ -47,8 +47,11 @@ FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
          "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
+# ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
+#             ("decor", "use", False), ("decor", "fire", False))    (before mesh, 2026-12-09)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
-            ("decor", "use", False), ("decor", "fire", False))    # USE on a plain wall is free since 2026-12-04
+            ("decor", "use", False), ("decor", "fire", False),    # USE on a plain wall is free since 2026-12-04
+            ("mesh", "fire", False))                              # a fence's monster scenes (meshmonster) pay aim instead
 
 
 def env_key(r: dict) -> str:
