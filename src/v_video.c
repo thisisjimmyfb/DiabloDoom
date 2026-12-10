@@ -744,9 +744,14 @@ void WritePCXfile(char *filename, pixel_t *data,
 // WritePNGfile
 //
 
+// static void error_fn(png_structp p, png_const_charp s)
+// {
+//     printf("libpng error: %s\n", s);
+// }   (returned into libpng, which then aborts; it jumps back to V_WritePNG since 2026-12-09)
 static void error_fn(png_structp p, png_const_charp s)
 {
     printf("libpng error: %s\n", s);
+    png_longjmp(p, 1);
 }
 
 static void warning_fn(png_structp p, png_const_charp s)
@@ -754,8 +759,80 @@ static void warning_fn(png_structp p, png_const_charp s)
     printf("libpng warning: %s\n", s);
 }
 
+// V_WritePNG (2026-12-09): a palettized width x height buffer as a PNG, each
+// pixel xs wide and ys tall; 0 when written, -1 when not. The one PNG writer:
+// screenshots (WritePNGfile) and FRAMEDUMP's replay-ring frames (d_replay.c,
+// its own framedump_write until then).
+int V_WritePNG(const char *filename, const byte *data, int width, int height,
+               const byte *palette, int xs, int ys)
+{
+    FILE *handle;
+    png_structp ppng;
+    png_infop pinfo;
+    png_color pcolor[256];
+    byte *rowbuf;
+    int i, j;
+
+    handle = M_fopen(filename, "wb");
+    if (!handle)
+    {
+        return -1;
+    }
+    ppng = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, error_fn, warning_fn);
+    pinfo = ppng ? png_create_info_struct(ppng) : NULL;
+    rowbuf = malloc(width * xs);
+    if (!ppng || !pinfo || !rowbuf || setjmp(png_jmpbuf(ppng)))
+    {
+        png_destroy_write_struct(&ppng, pinfo ? &pinfo : NULL);
+        free(rowbuf);
+        fclose(handle);
+        return -1;
+    }
+
+    png_init_io(ppng, handle);
+    png_set_IHDR(ppng, pinfo, width * xs, height * ys,
+                 8, PNG_COLOR_TYPE_PALETTE, PNG_INTERLACE_NONE,
+                 PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+    for (i = 0; i < 256; i++)
+    {
+        pcolor[i].red   = palette[3 * i];
+        pcolor[i].green = palette[3 * i + 1];
+        pcolor[i].blue  = palette[3 * i + 2];
+    }
+    png_set_PLTE(ppng, pinfo, pcolor, 256);
+    png_write_info(ppng, pinfo);
+
+    for (i = 0; i < height; i++)
+    {
+        for (j = 0; j < width; j++)
+        {
+            memset(rowbuf + j * xs, data[i * width + j], xs);
+        }
+        for (j = 0; j < ys; j++)
+        {
+            png_write_row(ppng, rowbuf);
+        }
+    }
+
+    png_write_end(ppng, pinfo);
+    png_destroy_write_struct(&ppng, &pinfo);
+    free(rowbuf);
+    fclose(handle);
+    return 0;
+}
+
 // stretch (2026-12-09): with aspect_ratio_correct, scale 5x6 to 4:3 (320x200 ->
 // 1600x1200); MAPSHOT passes false, so its PNG stays 320x200 whatever the setting.
+void WritePNGfile(char *filename, pixel_t *data,
+                  int width, int height,
+                  byte *palette, boolean stretch)
+{
+    boolean aspect = stretch && aspect_ratio_correct == 1;
+    V_WritePNG(filename, data, width, height, palette, aspect ? 5 : 1, aspect ? 6 : 1);
+}
+
+// WritePNGfile's own libpng code, before V_WritePNG (2026-12-09):
+#if 0
 void WritePNGfile(char *filename, pixel_t *data,
                   int width, int height,
                   byte *palette, boolean stretch)
@@ -858,6 +935,7 @@ void WritePNGfile(char *filename, pixel_t *data,
     png_destroy_write_struct(&ppng, &pinfo);
     fclose(handle);
 }
+#endif
 #endif
 
 //

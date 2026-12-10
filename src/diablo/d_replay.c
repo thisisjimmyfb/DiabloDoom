@@ -357,6 +357,10 @@ void D_ReplayTick(void)
 
 int D_ReplayFrameCount(void) { return replay_count; }
 
+// FRAMEDUMP (2026-12-04): one ring frame as a 2x (640x400) palette PNG,
+// through v_video.c's V_WritePNG since 2026-12-09; its own writer before
+// (WritePNGfile then wrote only full-screen buffers, at the aspect setting's scale):
+#if 0
 // FRAMEDUMP (2026-12-04): one ring frame as a 2x (640x400) palette PNG.
 // Its own writer: v_video.c's WritePNGfile writes only full-screen buffers.
 #ifdef HAVE_LIBPNG
@@ -411,6 +415,7 @@ static int framedump_write(const char *name, const byte *src, const byte *pal)
     return 0;
 }
 #endif
+#endif
 
 // FRAMEDUMP (2026-12-04): `count` frames spread evenly over the ring's last
 // `span` frames, oldest first (the newest and the span's oldest always among
@@ -443,7 +448,9 @@ int D_ReplayDumpFrames(const char *stem, int count, int span)
     {
         k = count == 1 ? n - 1 : (int)(((long)i * (n - 1) + (count - 1) / 2) / (count - 1));
         snprintf(name, sizeof(name), "%s_%02d.png", stem, written + 1);
-        if (framedump_write(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE, pal) == 0)
+        // if (framedump_write(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE, pal) == 0)
+        if (V_WritePNG(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE,
+                       REPLAY_WIDTH, REPLAY_HEIGHT, pal, 2, 2) == 0)
             written++;
     }
     return written;

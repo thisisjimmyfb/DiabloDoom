@@ -95,6 +95,10 @@ void V_ScreenShot(const char *format);
 // (no auto-numbering). Used by SURVEY frame dumps.
 void V_ScreenShotFile(const char *filename);
 void V_ScreenShotFileNative(const char *filename);   // 320x200, whatever aspect_ratio_correct (MAPSHOT)
+// A palettized width x height buffer as a PNG, each pixel xs x ys; 0 when written
+// (2026-12-09, the one PNG writer: screenshots and FRAMEDUMP). Only with HAVE_LIBPNG.
+int V_WritePNG(const char *filename, const byte *data, int width, int height,
+               const byte *palette, int xs, int ys);
 
 // Async screenshot queue (screenshots encode on a worker thread):
 // true only when nothing is queued AND the worker is not mid-encode,
