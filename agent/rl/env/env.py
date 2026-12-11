@@ -750,7 +750,8 @@ class EnvConfig:
     # projectile gun): the id drill's terms. Scene kinds fence and fencemonster.
     fence_scene_tics: int = 105
     fence_monster: float = 0.5
-    fence_dist: tuple = (64, 256)
+    # fence_dist: tuple = (64, 256)   (before 2026-12-11)
+    fence_dist: tuple = (96, 192)   # 2026-12-11, the user's: monsters nearer, bigger on screen
     fence_jitter: int = 30
     # fence_monsters of them at once (2026-12-10, the user's: with one the policy
     # fired as often at empty fences as at it, under 2% of rollouts a hit -- a

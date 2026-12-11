@@ -2787,7 +2787,9 @@ static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "swit
 // far side until DRILL OFF or a LOAD.
 static int rl_drill_line = -1;
 #define RL_MESH_OPEN   0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
-#define RL_MESH_BEHIND 384          // its drill monsters at most this far past the line
+// #define RL_MESH_BEHIND 384       // (before 2026-12-11)
+#define RL_MESH_BEHIND 160          // its drill monsters at most this far past the line (2026-12-11, the user's: closer, bigger on screen)
+#define RL_MESH_BEHIND_MAX 384      // else this far, where nothing fits nearer (Doom E1M6, Freedoom E1M2, E3M4): the spot's own check
 #define RL_MESH_SLOPE  0.4          // and their middle at most this slope off eye level
 #define RL_MESH_APART  10           // several (DRILL ON AIM ... N): at least this many degrees apart, seen from the player
 #define RL_CAGE_MIN    64           // a cage (RL_Cage) the player is put in: at least this wide and deep
@@ -4285,9 +4287,10 @@ static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, 
 // Behind rl_drill_line (2026-12-09, SPOT MESH's mesh): on the ray from the
 // player through a point of the line's middle 70%, within view degrees of the
 // facing, so the line is always between; max(near, past the line by the
-// radius + 16)..min(far, RL_MESH_BEHIND past it) out, walked back toward the line;
+// radius + 16)..min(far, behind past it) out, walked back toward the line;
 // RL_MESH_APART degrees from the other drill monsters.
-static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view)
+// static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view)   (before behind, 2026-12-11)
+static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view, int behind)
 {
     static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
     line_t *li = &lines[rl_drill_line];
@@ -4317,7 +4320,8 @@ static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int vie
         lo = d0 + (mobjinfo[type].radius >> FRACBITS) + 16;
         if (lo < near)
             lo = near;
-        hi = d0 + RL_MESH_BEHIND < far ? d0 + RL_MESH_BEHIND : far;
+        // hi = d0 + RL_MESH_BEHIND < far ? d0 + RL_MESH_BEHIND : far;   (before behind, 2026-12-11)
+        hi = d0 + behind < far ? d0 + behind : far;
         if (a > view || lo > hi)
             continue;
         d = lo + RL_SpawnRand() % (unsigned) (hi - (int) lo + 1);
@@ -4337,7 +4341,8 @@ static boolean RL_MeshBehindOk(mobj_t *pmo, int line)
     int keep = rl_drill_line;
     boolean ok;
     rl_drill_line = line;
-    ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW);
+    // ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW);   (before behind, 2026-12-11)
+    ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW, RL_MESH_BEHIND_MAX);
     rl_drill_line = keep;
     return ok;
 }
@@ -4351,7 +4356,9 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
     int view = rl_drill_proj ? RL_PROJ_VIEW : rl_drill_aim ? RL_AIM_VIEW : RL_DRILL_VIEW;
 
     if (rl_drill_line >= 0)      // SPOT MESH's (2026-12-09): behind its line (any distance past it: cages are small), or none
-        return RL_TryLineSpawn(pmo, slot, 0, far, view);
+        // return RL_TryLineSpawn(pmo, slot, 0, far, view);   (before 2026-12-11)
+        return RL_TryLineSpawn(pmo, slot, 0, far, view, RL_MESH_BEHIND)
+               || RL_TryLineSpawn(pmo, slot, 0, far, view, RL_MESH_BEHIND_MAX);
     for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
     {
         int dist = near + (int) (RL_SpawnRand() % (far - near + 1));
