@@ -398,7 +398,9 @@ class RewardConfig:
     # engine's wall_use: a switch or closed door within USE range and 45
     # degrees of the facing), so lining up on a switch or waiting at a
     # door is free. Through see-through fences (the engine's look_dist,
-    # 2026-12-10): bars with a view past them are no bare wall. The default equals the clock's base rate (model.make_env
+    # 2026-12-10) while a monster is in view (foe_rel within aim_off_view)
+    # past the fence (2026-12-11; every fence before: eval walked into bare
+    # ones): bars with a monster behind them are no bare wall. The default equals the clock's base rate (model.make_env
     # ties it to --time-penalty): staring at a wall costs the clock twice.
     # 0 turns it off.
     wall_look: float = -0.05          # points a tic, chained (2026-11-21: half of turn's -0.1; -0.02 std, one-off, earlier that day; -1/105 points, one-off, before)
@@ -1259,7 +1261,14 @@ class DiabloDoomEnv(gym.Env):
             add("look", rc.look * tics * max(0.0, float(np.cos(np.radians(rel)))))
         # Staring at a wall up close (RewardConfig.wall_look).
         # wd = d.get("wall_dist")
-        wd = d.get("look_dist", d.get("wall_dist"))   # through fences (2026-12-10), wall_dist on older engines
+        # wd = d.get("look_dist", d.get("wall_dist"))   # through fences (2026-12-10), wall_dist on older engines
+        # Through a fence only with a monster in view past it (2026-12-11: through
+        # every fence, eval walked into bare ones).
+        wd = d.get("wall_dist")
+        rel, fd = d.get("foe_rel"), d.get("foe_dist", -1)
+        if (d.get("look_dist") is not None and wd is not None and rel is not None and fd is not None
+                and abs(rel) <= rc.aim_off_view and fd > wd):
+            wd = d["look_dist"]
         if (sent and rc.wall_look and wd is not None and 0 <= wd < rc.wall_look_dist
                 and not d.get("wall_use")):
             add("wall_look", rc.wall_look * tics)
