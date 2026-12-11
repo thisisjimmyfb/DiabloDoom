@@ -179,6 +179,25 @@ def test_consult_loot(tmp_path):
     assert Consult(tmp_path).due({}, [pick(4)], res) is None, "never by default"
 
 
+def test_consult_full(tmp_path):
+    """--consult-full: the state's backpack_full turning on asks (also once
+    answered, when it turned on while a request was pending); no more while
+    the backpack is as full as at that request, again once it held fewer."""
+    res = DriveResult(tics=100)
+    full = lambda on, n=40: {"backpack_full": on, "bp_count": n}
+    assert Consult(tmp_path).due(full(True), [], res) is None, "never by default"
+    c = Consult(tmp_path, full=True)
+    assert c.due(full(False), [], res) is None
+    c.pending = 1
+    assert c.due(full(True), [], res) is None, "one pending at a time"
+    c.answer()
+    assert c.due(full(True), [], res) == "full", "asks once answered"
+    c.full_due, c.full_count = False, 40          # as ask() leaves it
+    assert c.due(full(False), [], res) is None and c.due(full(True), [], res) is None, "the same full backpack"
+    assert c.due(full(False, 39), [], res) is None   # a salvage
+    assert c.due(full(True, 40), [], res) == "full"
+
+
 def test_consult_loot_rarity(tmp_path):
     """--consult-loot-rarity: a pickup asks with a chance from its tier's drop
     odds -- the rarest tier always, a commoner tier less often; without it,

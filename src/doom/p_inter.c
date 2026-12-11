@@ -801,6 +801,7 @@ P_TouchSpecialThing
 	    // The presence sweep re-touches every tic while the player
 	    // stands on the corpse: throttle the message and the log.
 	    static int corpse_msg_tic = -TICRATE;
+	    RL_NoteBackpackFull();     // CONSULT trigger (2026-12-11)
 	    if (gametic - corpse_msg_tic >= TICRATE)
 	    {
 		corpse_msg_tic = gametic;

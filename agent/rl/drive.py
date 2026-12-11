@@ -24,7 +24,8 @@
   alone, training/autowaypoint.py (2026-12-03; drive's own before).
 - Consult (2026-12-02): asking the VLM. When a trigger fires (never by
   default; --consult-stuck the struggle meter, --consult-every a timer, --consult-loot
-  a pickup of that tier or better, 2026-12-03; every spawn, the run's start and each
+  a pickup of that tier or better, 2026-12-03; --consult-full a pickup failing on a full
+  backpack, 2026-12-11; every spawn, the run's start and each
   respawn or LOAD after a death, 2026-12-04), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
@@ -407,8 +408,10 @@ class Consult:
     TIER_ODDS = {4: 15, 3: 38 - 15, 2: 89 - 38, 1: 191 - 89, 0: 256 - 191}
 
     # def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None):   (before loot_rarity, 2026-12-09)
+    # def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None,
+    #              loot_rarity: bool = False, seed: int = 0):   (before full, 2026-12-11)
     def __init__(self, folder: str | Path, every: float = 0.0, stuck: float = 0.0, loot: int | None = None,
-                 loot_rarity: bool = False, seed: int = 0):
+                 loot_rarity: bool = False, seed: int = 0, full: bool = False):
         self.dir = Path(folder)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.every = every            # game seconds between timer requests (0: never)
@@ -417,6 +420,10 @@ class Consult:
         self.loot_rarity = loot_rarity    # 2026-12-09: each such pickup asks with loot_chance(tier), not always
         self.rng = np.random.default_rng([seed, 2])
         self.picked: list[int] = []   # such pickups' tiers not yet in a request
+        self.full = full              # 2026-12-11: a pickup failing on a full backpack asks
+        self.full_was = False         # the state's backpack_full at the last decision
+        self.full_count: int | None = None   # bp_count at the last full request: none again until it drops
+        self.full_due = False
         self.struggle = Struggle()
         ids = [int(p.stem.split("-")[1]) for p in self.dir.glob("request-*.json")]
         for n in ids:
@@ -438,8 +445,17 @@ class Consult:
     def due(self, d: dict, events: list[dict], res: "DriveResult") -> str | None:
         """Why to ask now, or None. Triggers: the struggle meter (stuck > 0),
         the timer (every > 0), a pickup of tier loot or better (one while a
-        request is pending asks once it is answered)."""
+        request is pending asks once it is answered), a pickup failing on a
+        full backpack (full: the state's backpack_full turning on; once until
+        the backpack holds fewer items than at that request)."""
         self.struggle.update(d, events, res.tics)
+        if self.full:
+            now, count = bool(d.get("backpack_full")), d.get("bp_count")
+            if self.full_count is not None and count is not None and count < self.full_count:
+                self.full_count = None
+            if now and not self.full_was and self.full_count is None:
+                self.full_due = True
+            self.full_was = now
         if self.loot is not None:
             # self.picked += [ev["tier"] for ev in events if ev.get("event") == "pickup" and not ev.get("practice")
             #                 and ev.get("tier") is not None and ev["tier"] >= self.loot]   (every one, until 2026-12-09)
@@ -450,6 +466,8 @@ class Consult:
             return None
         if self.picked:
             return "loot"
+        if self.full_due:
+            return "full"
         if self.stuck > 0 and self.struggle.seconds(res.tics) >= self.stuck:
             return "stuck"
         if self.every > 0 and res.tics - self.last_tic >= self.every * 35:
@@ -526,7 +544,8 @@ class Consult:
         # inventory opened after the mapshot (the character screen would show
         # under the map) and before the dump.
         # shot = self.dir / f"shot-{n}.png"   (the screenshot, until 2026-12-04)
-        backpack = "loot" in why.split("+") and not d.get("inventory")
+        # backpack = "loot" in why.split("+") and not d.get("inventory")   (before full, 2026-12-11)
+        backpack = bool({"loot", "full"} & set(why.split("+"))) and not d.get("inventory")
         if not backpack:
             self.dump_recent(engine, n)
         d2, events = _latest(engine, *engine.command("MAPSHOT"))
@@ -558,6 +577,8 @@ class Consult:
         }
         if why == "loot":
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
+        if why == "full":
+            self.full_due, self.full_count = False, d2.get("bp_count", d.get("bp_count"))
         req.update(self.looks)
         self.looks = {}
         # if engine.cfg.capture_dir:   (every request, until 2026-12-06)
@@ -607,6 +628,7 @@ class DriveConfig:
     consult_stuck: float = 0.0        # struggle meter seconds that ask (0: never)
     consult_loot: int | None = None   # a pickup of this tier or better asks (2 rare; None: never)
     consult_loot_rarity: bool = False  # 2026-12-09: each such pickup asks with Consult.loot_chance(tier)
+    consult_full: bool = False        # 2026-12-11: a pickup failing on a full backpack asks
     verbose: bool = False             # a line a decision
 
 
@@ -687,7 +709,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     wp_cur = None                     # the waypoint counted as set and not yet reached
     give_gun = cfg.give_gun
     consult = Consult(cfg.consult_dir, cfg.consult_every, cfg.consult_stuck, cfg.consult_loot,
-                      cfg.consult_loot_rarity, cfg.seed or 0) if cfg.consult_dir else None
+                      cfg.consult_loot_rarity, cfg.seed or 0, cfg.consult_full) if cfg.consult_dir else None
     frozen_at = None                  # monotonic time the driver froze for a consult
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
@@ -976,6 +998,9 @@ def parse_args(argv=None):
                    help="each such pickup asks with a chance from its tier's drop odds: a unique's odds over the "
                         "tier's (unique always, set ~2/3, rare ~3/10, magic ~1/7); without it, every one asks. The "
                         "item stays in the backpack for a later consult either way")
+    p.add_argument("--consult-full", action="store_true",
+                   help="ask when walking over an item fails because the backpack is full (once until the backpack "
+                        "holds fewer items than at that request)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
@@ -1040,7 +1065,8 @@ def main(argv=None) -> int:
                        on_death=args.on_death, give_gun=args.give_gun, gun_seed=seed,
                        seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
-                       consult_loot=args.consult_loot, consult_loot_rarity=args.consult_loot_rarity, verbose=args.verbose)
+                       consult_loot=args.consult_loot, consult_loot_rarity=args.consult_loot_rarity,
+                       consult_full=args.consult_full, verbose=args.verbose)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "

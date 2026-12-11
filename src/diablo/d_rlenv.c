@@ -3403,7 +3403,8 @@ void RL_EmitState(const char *why, int tics)
         // explore and an acquisition starts combat at once, so it has
         // not acquired the player (barrels are targets but never count).
         // backpack_full: a pickup failed on a full backpack within the
-        // last 4 s (the message's lifetime) and it is still full.
+        // last 4 s (the message's lifetime); 2026-12-11: whether or not a
+        // 1x1 item would still fit (an item too big for the gaps failed too).
         {
             boolean vis = false;
             if (T_InExplore())
@@ -3424,8 +3425,8 @@ void RL_EmitState(const char *why, int tics)
             }
             RL_PUT(",\"monstervis\":%s,\"backpack_full\":%s,\"bp_count\":%d",
                    vis ? "true" : "false",
-                   (gametic - rl_bpfull_tic < 4 * TICRATE && D_BackpackFull(p))
-                       ? "true" : "false",
+                   // (gametic - rl_bpfull_tic < 4 * TICRATE && D_BackpackFull(p))   (until 2026-12-11)
+                   gametic - rl_bpfull_tic < 4 * TICRATE ? "true" : "false",
                    p->diablo_bp_count);
         }
         // hp_max and hunted (2026-11-19, the env's frontier save checks):
