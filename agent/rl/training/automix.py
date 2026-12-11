@@ -17,7 +17,8 @@ their own best.
   at decorations). A key's best decays by `decay` an update, so one lucky
   window doesn't set a bar that can never be met again. A best counts as at
   least the key's `FLOOR` (2026-12-01), so a value near zero reads as
-  collapsed, not as noise against a best near zero. Health is
+  collapsed, not as noise against a best near zero (id's and fence's right
+  share against perfect, 2026-12-10: random firing scores 0.5). Health is
   current / best, capped at 1, per environment against that environment's own
   best (its decay only while it is played, so a map back in the rotation meets
   its old bar), averaged over the environments weighted by rollouts; an
@@ -41,10 +42,13 @@ from env.env import GUN_NAMES
 
 PROJ_GUNS = ("rocket", "plasma", "bfg")
 # The least a key's best counts as: aim and melee hits a rollout, proj shots a
-# rollout (per gun), waypoint reach share; id's share needs none.
+# rollout (per gun), waypoint reach share; id's and fence's right share against
+# perfect (2026-12-10: relative, it read healthy at 0.5, no discrimination at all).
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}   (until 2026-12-04)
+# FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
+#          "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}   (until 2026-12-10)
 FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
-         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}
+         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0}
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),

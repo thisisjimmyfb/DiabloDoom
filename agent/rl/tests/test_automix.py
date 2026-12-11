@@ -109,6 +109,16 @@ def test_floor():
     assert sum(a["aim"] for a in got[2:]) / 8 > 1 + 5 / 3
 
 
+def test_right_against_perfect():
+    """The fence drill's right share is judged against perfect, not its own
+    best: firing in half of every kind of scene (no telling them apart) reads
+    as half healthy however long it lasts."""
+    mix = AutoMix({"aim": 1, "fence": 1}, 2, window=2, every=1, decay=1.0, min_rollouts=1)
+    for _ in range(10):
+        mix.observe(recs("aim") + recs("fence", scenes={"fencemonster": [4, 0, 2], "fence": [4, 0, 2]}))
+    assert mix.health["fence"] == pytest.approx(0.5)
+
+
 def test_more_need_never_fewer_groups():
     """Two collapsing drills: the deeper one gets at least as many groups."""
     mix = make()
