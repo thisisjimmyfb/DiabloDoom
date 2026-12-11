@@ -592,14 +592,20 @@ static boolean RL_UsableLine(line_t *li)
 // a step too high -- within RL_WALL_RANGE; -1 when none. The env's
 // wall_look penalty (staring at a wall up close). Reward shaping only.
 #define RL_WALL_RANGE 128
+// look_dist (2026-12-10): the same through see-through fences (RL_Fence),
+// for wall_look: bars with a view past them are no bare wall; wall_dist
+// still stops at them (USE at a fence stays free, the user's call).
 static mobj_t *rl_wall_mo;
 static int rl_wall_dist;
+static int rl_look_dist;
+static boolean RL_Fence(line_t *li);
 static boolean rl_wall_special;    // the line the trace stopped at is usable
 static int rl_wall_line;           // the line the trace stopped at, -1 none
 
 static boolean RL_WallTraverse(intercept_t *in)
 {
     line_t *li;
+    int d;
     if (!in->isaline)
         return true;
     li = in->d.line;
@@ -609,9 +615,16 @@ static boolean RL_WallTraverse(intercept_t *in)
         if (openrange >= 56 * FRACUNIT && openbottom - rl_wall_mo->z <= 24 * FRACUNIT)
             return true;                    // passable: look on through it
     }
-    rl_wall_dist = FixedMul(in->frac, RL_WALL_RANGE * FRACUNIT) >> FRACBITS;
-    rl_wall_line = (int) (li - lines);
-    rl_wall_special = RL_UsableLine(li);
+    d = FixedMul(in->frac, RL_WALL_RANGE * FRACUNIT) >> FRACBITS;
+    if (rl_wall_dist < 0)
+    {
+        rl_wall_dist = d;
+        rl_wall_line = (int) (li - lines);
+        rl_wall_special = RL_UsableLine(li);
+    }
+    if (RL_Fence(li))
+        return true;
+    rl_look_dist = d;
     return false;
 }
 
@@ -620,6 +633,7 @@ static int RL_WallDist(mobj_t *mo)
     int a = mo->angle >> ANGLETOFINESHIFT;
     rl_wall_mo = mo;
     rl_wall_dist = -1;
+    rl_look_dist = -1;
     rl_wall_line = -1;
     rl_wall_special = false;
     P_PathTraverse(mo->x, mo->y,
@@ -2844,6 +2858,19 @@ static double RL_TexOpen(int tex)
     return open[tex];
 }
 
+// A fence the eye sees through: two-sided, no special, an opening, and a
+// middle texture at least RL_MESH_OPEN see-through.
+static boolean RL_Fence(line_t *li)
+{
+    if (li->backsector == NULL || li->special != 0)
+        return false;
+    if (RL_TexOpen(sides[li->sidenum[0]].midtexture) < RL_MESH_OPEN
+        && RL_TexOpen(sides[li->sidenum[1]].midtexture) < RL_MESH_OPEN)
+        return false;
+    P_LineOpening(li);
+    return openrange > 0;
+}
+
 // The heights a fence line's bars are drawn at, seen from pmo's side (as
 // R_RenderMaskedSegRange: its middle texture from the higher floor up, or the
 // lower ceiling down, moved by the row offset; clipped to the opening). False
@@ -3352,7 +3379,7 @@ void RL_EmitState(const char *why, int tics)
             // closest point can lie more than 45 degrees off the facing.
             int wd = RL_WallDist(mo);
             boolean use = (rl_wall_special && wd >= 0 && wd <= 64) || RL_WallUse(mo);
-            RL_PUT(",\"wall_dist\":%d,\"wall_use\":%s", wd, use ? "true" : "false");
+            RL_PUT(",\"wall_dist\":%d,\"look_dist\":%d,\"wall_use\":%s", wd, rl_look_dist, use ? "true" : "false");
             // wall_line (2026-11-17): that wall's line index, for the
             // env's once-per-wall USE reward.
             if (wd >= 0)

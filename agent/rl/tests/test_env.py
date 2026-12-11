@@ -554,8 +554,8 @@ def test_fall():
 
 
 def test_wall_look_rule():
-    """wall_look charges each tic the wall ahead is nearer than
-    wall_look_dist, unless a usable wall is in reach (wall_use) or there is
+    """wall_look charges each tic the wall ahead (look_dist: through
+    fences, when the engine sends it) is nearer than wall_look_dist, unless a usable wall is in reach (wall_use) or there is
     no wall ahead. Engine faked: one tic per step, no game needed."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0,
@@ -563,7 +563,9 @@ def test_wall_look_rule():
     e = make_env(rewards=only, max_tics=100000)
     states = iter([{"wall_dist": 20, "wall_use": False}, {"wall_dist": 47, "wall_use": False},
                    {"wall_dist": 48, "wall_use": False}, {"wall_dist": -1, "wall_use": False},
-                   {"wall_dist": 20, "wall_use": True}, {"wall_dist": 30}])
+                   {"wall_dist": 20, "wall_use": True}, {"wall_dist": 30},
+                   {"wall_dist": 20, "look_dist": -1}, {"wall_dist": 20, "look_dist": 90},    # a fence, a view past it
+                   {"wall_dist": 20, "look_dist": 40}])                                      # a wall close behind the fence
     e.engine.command = lambda line: ({"mode": "EXPLORE", "hp": 100, "tics": 1, **next(states)}, [])
     e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
     e.state = {"mode": "EXPLORE", "hp": 100}
@@ -571,8 +573,8 @@ def test_wall_look_rule():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
     e._stack.reset(e._frame())
-    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(6)]
-    assert got == [-1.0, -1.0, 0.0, 0.0, 0.0, -1.0], got
+    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(9)]
+    assert got == [-1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0], got
 
 
 @pytest.mark.game
@@ -2321,7 +2323,8 @@ def test_fence_drill():
 def test_fence_cage():
     """A fence with a cage on one side (2026-12-10): SPOT MESH puts the player
     inside, the drill's monster spawns outside, and running at it never takes
-    the player past the bars."""
+    the player past the bars; there wall_dist stops at them, look_dist (2026-12-10)
+    sees through."""
     from pathlib import Path
     wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
     if not wad.exists():
@@ -2346,6 +2349,8 @@ def test_fence_cage():
             rel = d.get("foe_rel") or 0
             d, _ = e.command("PRESS W L" if rel > 5 else "PRESS W R" if rel < -5 else "PRESS W")
             assert (d["x"] - spot["tx"]) * nx + (d["y"] - spot["ty"]) * ny > 0, ("past the bars", d["x"], d["y"], spot)
+        # at the bars facing the monster: wall_dist stops at them, look_dist sees past
+        assert 0 <= d["wall_dist"] < 48 and (d["look_dist"] == -1 or d["look_dist"] > d["wall_dist"]), d
     finally:
         e.close()
 
