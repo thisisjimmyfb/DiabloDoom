@@ -1033,6 +1033,8 @@ static void I_SDL_ShutdownSound(void)
     sound_initialized = false;
 }
 
+#define DUMMY_SLICE_MS 100
+
 // Calculate slice size, based on snd_maxslicetime_ms.
 // The result must be a power of two.
 
@@ -1040,8 +1042,18 @@ static int GetSliceSize(void)
 {
     int limit;
     int n;
+    const char *drv = getenv("SDL_AUDIODRIVER");
 
-    limit = (snd_samplerate * snd_maxslicetime_ms) / 1000;
+    // limit = (snd_samplerate * snd_maxslicetime_ms) / 1000;   (every driver, until 2026-12-11)
+    // The dummy driver (the farm's headless games, 2026-12-11) sleeps a
+    // slice between mixes and oversleeps on a loaded VM, recording about
+    // half the audio at 28 ms; slices of DUMMY_SLICE_MS make each
+    // oversleep cost a smaller share. Nothing is heard there, so the
+    // latency is free; the replay records what it mixes.
+    if (drv != NULL && !SDL_strcasecmp(drv, "dummy") && snd_maxslicetime_ms < DUMMY_SLICE_MS)
+        limit = (snd_samplerate * DUMMY_SLICE_MS) / 1000;
+    else
+        limit = (snd_samplerate * snd_maxslicetime_ms) / 1000;
 
     // Try all powers of two, not exceeding the limit.
 
