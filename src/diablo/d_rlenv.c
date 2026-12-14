@@ -4780,14 +4780,46 @@ void RL_ProjSelf(mobj_t *inflictor)
         }
 }
 
+// near (2026-12-14, the env's proj_miss by distance): map units from where the
+// projectile ended (exploded, or reached a sky) to the nearest living monster's
+// edge, in 3D (its middle height), -1 with none.
+static int RL_ProjNear(mobj_t *mo)
+{
+    thinker_t *th;
+    double best = -1;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *m;
+        double dx, dy, dz, d;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        m = (mobj_t *) th;
+        if (m->player != NULL || m->health <= 0
+            || (m->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
+            || !((m->flags & MF_COUNTKILL) || m->type == MT_SKULL))
+            continue;
+        dx = (m->x - mo->x) / (double) FRACUNIT;
+        dy = (m->y - mo->y) / (double) FRACUNIT;
+        dz = (m->z + m->height / 2 - mo->z) / (double) FRACUNIT;
+        d = sqrt(dx * dx + dy * dy + dz * dz) - m->radius / (double) FRACUNIT;
+        if (d < 0)
+            d = 0;
+        if (best < 0 || d < best)
+            best = d;
+    }
+    return best < 0 ? -1 : (int) best;
+}
+
 void RL_ProjEnd(mobj_t *mo)
 {
     int i;
     for (i = 0; i < RL_MAXPROJ; i++)
         if (rl_proj[i].mo == mo)
         {
-            RL_Emit("{\"event\":\"proj_end\",\"hits\":%d,\"self\":%d,\"type\":%d,\"fired\":%d,\"gametic\":%d}",
-                    rl_proj[i].n, rl_proj[i].self, (int) mo->type, rl_proj[i].fired, gametic);
+            // RL_Emit("{\"event\":\"proj_end\",\"hits\":%d,\"self\":%d,\"type\":%d,\"fired\":%d,\"gametic\":%d}",
+            //         rl_proj[i].n, rl_proj[i].self, (int) mo->type, rl_proj[i].fired, gametic);   (before near, 2026-12-14)
+            RL_Emit("{\"event\":\"proj_end\",\"hits\":%d,\"self\":%d,\"type\":%d,\"fired\":%d,\"gametic\":%d,\"near\":%d}",
+                    rl_proj[i].n, rl_proj[i].self, (int) mo->type, rl_proj[i].fired, gametic, RL_ProjNear(mo));
             rl_proj[i].mo = NULL;
             return;
         }

@@ -503,6 +503,12 @@ class RewardConfig:
     # so holding fire through a reload or cooldown is free, as for hitscan by pellet.
     # False: every such press, fired or not, as before.
     aim_off_proj_fired: bool = True
+    # A projectile press is "with no monster" when none is on screen (the engine's
+    # monstervis at the press; 2026-12-14, the user's: with any monster in line of
+    # sight, behind or beside, plasma and BFG sprayed walls and fences for only
+    # proj_miss, 7-13% of steps with none on screen against 0.5-1.5% for hitscan).
+    # False: none in line of sight in any direction (foe_dist), as before.
+    aim_off_proj_screen: bool = True
     aim_center: float = 3.0
     # aim_off: float = -10.0          (before 2026-11-30: a fresh policy firing at random was taught never to fire within 10 updates)
     aim_off: float = -8.0             # 0.8x, 2026-11-30; -5.0 before (late 2026-11-22: aim_on climbed, aim_off didn't fall); -7.0, then -10.0, just before that; -3.0, -2.0, then -1.0, earlier 2026-11-22 (at -1 firing spammed, on and off target alike); -aim (-7.0) before
@@ -523,6 +529,14 @@ class RewardConfig:
     # proj_hit: float = 6.25          # 2.5 before (2026-11-21)
     proj_hit: float = 10.0            # 2026-11-30: the rocket launcher stopped firing (0 a rollout after a proj-only stretch; a hit's +6.25 never paid for trying a shot); symmetric with proj_miss -10: break-even 50% (62% at 6.25 / -10)
     # proj_miss: float = -10.0        (before 2026-11-30, as aim_off)
+    # A miss by how far it ended from a monster (2026-12-14, the user's): proj_miss
+    # times the projectile's end point's distance to the nearest living monster's
+    # edge (the engine's proj_end near, 3D) over proj_miss_span, at least
+    # proj_miss_near of it and at most all; a sky shot ends where it reaches the
+    # sky, usually far. No near (an older engine) or no monster: all of it.
+    # 0 span: flat, as before.
+    proj_miss_span: float = 128.0     # a rocket's blast radius
+    proj_miss_near: float = 0.25
     proj_miss: float = -8.0           # 0.8x, 2026-11-30; symmetric with proj_hit since 2026-11-30 (break-even 50%); -20.0 before (2026-11-23: rocket firing fell, 23 to 16 a drill, at ~35% hits); -2.5 before (2026-11-23: the proj drill's 10x damage made a hit ~+20); -1.0 before (2026-11-21)
     # Self-hit (2026-11-23): proj_self in place of proj_hit / proj_miss when the
     # projectile hurt the player who fired it (direct or splash; the engine's
@@ -830,6 +844,7 @@ class DiabloDoomEnv(gym.Env):
         self._track_paid = -1             # the last step track credited (or passed over)
         self._pellets_ok = False          # the engine reports shots by pellet (RewardConfig.aim_per_pellet)
         self._press_foe = 0               # foe_dist before the last step: a shot event's press (aim_off_proj_fired)
+        self._press_vis = True            # monstervis before the last step (aim_off_proj_screen)
         self._deaths, self._gun_line = 0, None
         self._type, self._drill = None, False
         self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False   # the id drill
@@ -1080,6 +1095,7 @@ class DiabloDoomEnv(gym.Env):
         self._hurt_edges = [0, 0]            # steps onto and off a damaging floor (RewardConfig.hurt_edge)
         self._track_paid = -1
         self._press_foe = 0
+        self._press_vis = True
         self._deaths = 0
         self._nstep, self._proj_step = 0, {}  # steps so far; a projectile's fired gametic -> the step that fired it
         self._prev_hp = d.get("hp", 0)
@@ -1396,7 +1412,10 @@ class DiabloDoomEnv(gym.Env):
                 if (rc.aim_per_pellet and rc.aim and int(e.get("pellets", 0)) > 0
                         and prev.get("weapon") in AIMED):
                     self._shot_aim(e, prev, step_i, add, back)
-                if (e.get("proj") and rc.aim and rc.aim_off_proj_fired and self._press_foe < 0
+                # if (e.get("proj") and rc.aim and rc.aim_off_proj_fired and self._press_foe < 0
+                #         and not ("aim_on" in prev and prev.get("weapon") in AIMED)):   (before aim_off_proj_screen, 2026-12-14)
+                blind = not self._press_vis if rc.aim_off_proj_screen else self._press_foe < 0
+                if (e.get("proj") and rc.aim and rc.aim_off_proj_fired and blind
                         and not ("aim_on" in prev and prev.get("weapon") in AIMED)):
                     if step_i >= 1:
                         back.append([1, "aim", rc.aim_off * self._miss_scale])   # the press's step
@@ -1419,7 +1438,12 @@ class DiabloDoomEnv(gym.Env):
                 self._proj_stats[1] += n > 0
                 self._proj_stats[2] += n
                 # v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss   (before the miss ramp, 2026-11-30)
-                v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss * self._miss_scale
+                # v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss * self._miss_scale   (before proj_miss_span, 2026-12-14)
+                share = 1.0
+                near = e.get("near")
+                if rc.proj_miss_span > 0 and near is not None and near >= 0:
+                    share = min(1.0, max(rc.proj_miss_near, near / rc.proj_miss_span))
+                v = rc.proj_self if e.get("self") else rc.proj_hit * n if n else rc.proj_miss * self._miss_scale * share
                 # v = rc.proj_hit * n if n else rc.proj_miss   (before 2026-11-23)
                 j = self._proj_step.pop(e.get("fired"), None)
                 if j is None:
@@ -1529,6 +1553,7 @@ class DiabloDoomEnv(gym.Env):
         elif a in FIRES and rc.aim and not rc.aim_off_proj_fired and prev.get("foe_dist", 0) < 0:
             add("aim", rc.aim_off * self._miss_scale)
         self._press_foe = prev.get("foe_dist", 0)
+        self._press_vis = bool(prev.get("monstervis"))
         if a in FIRES and not pellet:
             self._track_paid = step_i - 1     # steps up to the press's are spent
         # Turning (RewardConfig.turn), on its step; in combat, turning is free.

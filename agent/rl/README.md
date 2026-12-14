@@ -158,8 +158,13 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     ray, credited to the press's step. Presses that fire nothing are free. A
     melee press with a monster ahead but out of reach is free
     (`melee_ray_neutral`, 2026-11-27). A projectile gun pays `aim_off` (-8; -10 until 2026-11-30)
-    for a shot with no monster in sight, only when it actually fires
-    (`aim_off_proj_fired`, 2026-11-29). `track` (+5 a step, one-off) pays
+    for a shot with no monster on screen (`aim_off_proj_screen`, 2026-12-14;
+    none in line of sight in any direction before, so plasma and the BFG sprayed
+    walls and fences while any monster was in sight), only when it actually fires
+    (`aim_off_proj_fired`, 2026-11-29). A projectile's `proj_miss` (-8) is scaled
+    by how far from a monster it ended (`proj_miss_span` 128, at least
+    `proj_miss_near` 0.25 of it; 2026-12-14): a near miss costs a quarter, a
+    shot into a wall or the sky far from any monster all of it. `track` (+5 a step, one-off) pays
     each step before a shot that lands that kept the crosshair on the same
     monster (the engine's `aim_streak`), credited back to those steps.
   - *The miss ramp* (2026-11-30, `train.py --miss-ramp` 100, `--miss-start`

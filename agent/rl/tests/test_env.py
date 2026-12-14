@@ -1935,24 +1935,56 @@ def test_aim():
 
 def test_aim_off_proj_fired():
     """aim_off_proj_fired (2026-11-29): a projectile gun pays aim_off with no
-    monster in sight only for a press that fires (its shot event, a tic
-    late, credited back to the press's step); a press that fires nothing,
-    or a shot with a monster in sight, is free. Engine faked."""
+    monster on screen (aim_off_proj_screen, 2026-12-14; none in sight before)
+    only for a press that fires (its shot event, a tic late, credited back to
+    the press's step); a press that fires nothing, or a shot with a monster on
+    screen, is free; one with a monster in sight but off screen pays, unless
+    aim_off_proj_screen is off. Engine faked."""
     only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0)
     shot = {"event": "shot", "hit": False, "proj": True, "gametic": 0}
 
-    def at(foe, events=()):
-        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "foe_dist": foe, "weapon": 4}, list(events)
+    def at(foe, vis, events=()):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "foe_dist": foe, "monstervis": vis,
+                "weapon": 4}, list(events)
     # press (no monster before it, no shot); press, nothing in sight, fires nothing; the
-    # next press, nothing in sight, fires; a press with a monster in sight fires.
-    e = _fake_explore(only, [at(-1), at(-1), at(300, [shot]), at(300), at(300, [shot])])
-    got = []
-    for x in ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS"]:
-        _, r, _, _, info = e.step(ACTIONS.index(x))
-        got.append((r, [b for b in info["reward_back"] if b[1] == "aim"]))
-    assert got == [(0, []), (0, []), (0, [[1, "aim", -0.25]]), (0, []), (0, [])], got
+    # next press, nothing in sight, fires; a press with a monster on screen fires;
+    # a press with one in sight off screen fires.
+    states = [at(-1, False), at(-1, False), at(300, True, [shot]), at(300, False), at(300, False, [shot]),
+              at(300, False, [shot])]
+    acts = ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS", "PRESS"]
+    for screen, off_screen in ((True, [[1, "aim", -0.25]]), (False, [])):
+        e = _fake_explore(dataclasses.replace(only, aim_off_proj_screen=screen), states)
+        got = []
+        for x in acts:
+            _, r, _, _, info = e.step(ACTIONS.index(x))
+            got.append((r, [b for b in info["reward_back"] if b[1] == "aim"]))
+        assert got == [(0, []), (0, []), (0, [[1, "aim", -0.25]]), (0, []), (0, []), (0, off_screen)], (screen, got)
+
+
+def test_proj_miss_near():
+    """proj_miss by distance (2026-12-14): a miss costs proj_miss times its end
+    point's distance to the nearest monster (proj_end near) over
+    proj_miss_span, at least proj_miss_near and at most all of it; no near
+    (an older engine) or no monster (-1): all of it; a hit or a self-hit is
+    unchanged. Engine faked."""
+    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
+                        damage=0, kill=0, view=0, aim=0, proj_hit=2.0, proj_miss=-1.0, proj_self=-5.0)
+    span = only.proj_miss_span
+
+    def end(n=0, near=None, me=0):
+        return {"event": "proj_end", "hits": n, "self": me, "type": 33, **({} if near is None else {"near": near})}
+    cases = [(end(near=span / 2), only.proj_miss / 2), (end(near=0), only.proj_miss * only.proj_miss_near),
+             (end(near=10 * span), only.proj_miss), (end(near=-1), only.proj_miss), (end(), only.proj_miss),
+             (end(n=1, near=0), only.proj_hit), (end(near=span / 2, me=1), only.proj_self)]
+    e = _fake_explore(only, [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0}, [ev]) for ev, _ in cases])
+    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in cases]
+    assert got == pytest.approx([v for _, v in cases]), got
+    e = _fake_explore(dataclasses.replace(only, proj_miss_span=0.0),
+                      [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0}, [end(near=0)])])
+    assert e.step(ACTIONS.index("PRESS"))[1] == pytest.approx(only.proj_miss), "span 0: flat"
 
 
 def test_track():
