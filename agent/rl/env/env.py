@@ -961,7 +961,8 @@ class DiabloDoomEnv(gym.Env):
             if self.cfg.map:
                 if not self.engine.map_ofs:
                     raise EngineError("EnvConfig.map: this engine has no automap plane (shm before v3): rebuild it")
-                self._map_pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height)
+                # self._map_pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height)   (before shm v4)
+                self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height)
 
         slot = opts.get("slot")
         if slot is None and self.cfg.start_slots:

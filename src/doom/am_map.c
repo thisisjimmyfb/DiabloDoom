@@ -1614,6 +1614,10 @@ void AM_drawMarks(void)
 // #define WP_DISC_H 7
 // #define WP_DISC_H 5
 #define WP_DISC_H 6
+// The policy's map (AM_DrawOffscreen at the policy's size, 2026-12-14): a 3 x 3
+// square there, where 7 x 6 was 2.8 x 2.4 policy pixels after the env's resize.
+#define WP_DISC_SMALL 3
+static int wp_disc_w = WP_DISC_W, wp_disc_h = WP_DISC_H;
 static void AM_drawWaypoint(void)
 {
     int wx, wy, fx, fy, i, j;
@@ -1628,12 +1632,12 @@ static void AM_drawWaypoint(void)
     fx = CXMTOF(mx);
     fy = CYMTOF(my);
     // if (fx < f_x + 3 || fx > f_x + f_w - 4 || fy < f_y + 3 || fy > f_y + f_h - 4)
-    fx -= WP_DISC_W / 2;
-    fy -= WP_DISC_H / 2;
-    if (fx < f_x || fx + WP_DISC_W > f_x + f_w || fy < f_y || fy + WP_DISC_H > f_y + f_h)
+    fx -= wp_disc_w / 2;
+    fy -= wp_disc_h / 2;
+    if (fx < f_x || fx + wp_disc_w > f_x + f_w || fy < f_y || fy + wp_disc_h > f_y + f_h)
         return;
-    for (j = 0; j < WP_DISC_H; j++)
-        for (i = 0; i < WP_DISC_W; i++)
+    for (j = 0; j < wp_disc_h; j++)
+        for (i = 0; i < wp_disc_w; i++)
             fb[(fy + j) * f_w + fx + i] = D_Color(DC_WP_CORE);
     // The circle's test, per pixel: dx = 2i+1-W, dy = 2j+1-H, drawn where
     // dx*dx*H*H + dy*dy*W*W <= W*W*H*H.
@@ -1690,7 +1694,11 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     // its facing, so a marker always sat at the centre pointing up and told the
     // policy nothing; it covered the waypoint and walls right at the player.
     // AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before   (the arrow, until 2026-12-09)
+    if (w < SCREENWIDTH)
+        wp_disc_w = wp_disc_h = WP_DISC_SMALL;
     AM_drawWaypoint();
+    wp_disc_w = WP_DISC_W;
+    wp_disc_h = WP_DISC_H;
 
     V_RestoreBuffer();
     fb = old_fb;

@@ -256,7 +256,8 @@ class Observer:
         w, h = policy.obs_size
         self.engine, self.depth, self.map = engine, policy.obs_depth, policy.obs_map
         self.pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
-        self.map_pre = Preprocessor(engine.width, engine.height, w, h) if self.map else None
+        # self.map_pre = Preprocessor(engine.width, engine.height, w, h) if self.map else None   (before shm v4)
+        self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h) if self.map else None
         # self.stack = FrameStack(4, h, w)   (4 always, until 2026-12-04)
         # self.stack = FrameStack(policy.obs_frames, h, w)   (the last N decisions, until 2026-12-06)
         self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)

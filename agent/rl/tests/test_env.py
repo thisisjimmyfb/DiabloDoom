@@ -2262,6 +2262,11 @@ def test_map_channel():
         obs, _ = e.reset(seed=0)
         n = e.cfg.frame_stack * (2 if e.cfg.depth else 1)
         assert obs.shape == (n + 1, e.cfg.height, e.cfg.width) == e.observation_space.shape
+        # drawn at the policy's size (shm v4, 2026-12-14): the channel is the engine's map as is
+        assert (e.engine.map_w, e.engine.map_h) == (e.cfg.width, e.cfg.height)
+        _, pal, _ = e.engine.frame()
+        luma = np.clip((pal.astype(np.float32) * np.array([0.299, 0.587, 0.114], np.float32)).sum(axis=1) + 0.5, 0, 255)
+        assert np.abs(luma[e.engine.automap()].astype(np.uint8).astype(int) - obs[-1]).max() <= 1, "no resize"
         before = obs[-1].copy()
         assert (before > 0).sum() > 50, "the seen walls"
         turn = ACTIONS.index("PRESS L")

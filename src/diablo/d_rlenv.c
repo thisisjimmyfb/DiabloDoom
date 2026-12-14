@@ -69,7 +69,13 @@ static int rl_statefd = -1;     // -1 = stdout with "[RL] " prefix
 #define RL_SHM_DEPTH_OFS (RL_SHM_HDR + RL_SHM_PIX + 768)
 #define RL_SHM_MAP_OFS (RL_SHM_DEPTH_OFS + RL_SHM_PIX * 2)
 #define RL_SHM_SIZE  (RL_SHM_MAP_OFS + RL_SHM_PIX)    // RL_SHM_MAP_OFS before (version 2)
-#define RL_MAP_UPP   8                                // the map's map units a pixel: 2560 x 1600 units
+// #define RL_MAP_UPP   8                                // the map's map units a pixel: 2560 x 1600 units   (320 x 200, the env shrank it, before 2026-12-14)
+// The policy's map drawn at the policy's own size (2026-12-14, the user's): the env's
+// area resize of a 320 x 200 map blurred 1-px walls to ~40% and the waypoint to a dim
+// ~3 x 2 blob; drawn at 128 x 80 the lines and the waypoint stay crisp. Same coverage.
+#define RL_MAP_W     128
+#define RL_MAP_H     80
+#define RL_MAP_UPP   20                               // 2560 x 1600 units, as before
 static byte *rl_shm = NULL;
 static uint16_t rl_depth[SCREENWIDTH * SCREENHEIGHT];
 boolean rl_depth_on = false;
@@ -140,12 +146,15 @@ void RL_Init(void)
                 rl_shm = (byte *) m;
                 memset(rl_shm, 0, RL_SHM_HDR);
                 h[0] = 0x42464444;      // 'DDFB'
-                h[1] = 3;               // 2 before 2026-12-03 (no map), 1 before 2026-11-22 (no depth)
+                // h[1] = 3;               // 2 before 2026-12-03 (no map), 1 before 2026-11-22 (no depth)
+                h[1] = 4;               // 3 before 2026-12-14 (the map at the screen's size)
                 h[2] = SCREENWIDTH;
                 h[3] = SCREENHEIGHT;
                 h[6] = RL_SHM_DEPTH_OFS;
                 h[7] = RL_SHM_MAP_OFS;
                 h[8] = RL_MAP_UPP;
+                h[9] = RL_MAP_W;
+                h[10] = RL_MAP_H;
                 rl_depth_on = true;
             }
         }
@@ -275,7 +284,8 @@ void RL_PublishFrame(void)
     I_GetPaletteRGB(rl_shm + RL_SHM_HDR + RL_SHM_PIX);
     memcpy(rl_shm + RL_SHM_DEPTH_OFS, rl_depth, sizeof(rl_depth));
     if (gamestate == GS_LEVEL)
-        AM_DrawOffscreen((pixel_t *) (rl_shm + RL_SHM_MAP_OFS), SCREENWIDTH, SCREENHEIGHT, RL_MAP_UPP);
+        // AM_DrawOffscreen((pixel_t *) (rl_shm + RL_SHM_MAP_OFS), SCREENWIDTH, SCREENHEIGHT, RL_MAP_UPP);   (before 2026-12-14)
+        AM_DrawOffscreen((pixel_t *) (rl_shm + RL_SHM_MAP_OFS), RL_MAP_W, RL_MAP_H, RL_MAP_UPP);
     else
         memset(rl_shm + RL_SHM_MAP_OFS, 0, RL_SHM_PIX);
     h[5] = (uint32_t) gametic;
