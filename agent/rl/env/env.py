@@ -255,6 +255,14 @@ class RewardConfig:
     waypoint_facing_min: float = 0.25
     # waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
     waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
+    # Path approach (2026-12-14, the user's call): ground closed is the engine's
+    # wp_path, the walking distance to the waypoint (a field built once per
+    # waypoint), where the straight line charged every detour round a wall (the
+    # term averaged -8 a waypoint-drill rollout however many were reached). It
+    # telescopes: hovering or circling near nets nothing, at most the start's
+    # distance in all. Straight-line where wp_path is missing or the step's two
+    # ends measure different waypoints.
+    waypoint_path: bool = True
     # waypoint_next_approach: float = 0.015   # toward the route's next waypoint, the darker marker (2026-11-30); removed 2026-12-03, the next is no longer drawn
     waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost)
     # Every term is in points, the one-off terms (immediate, below) too (late
@@ -556,7 +564,8 @@ class RewardConfig:
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss")   (before door, 2026-11-24)
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss", "door")   (door removed 2026-11-29)
     # immediate: tuple = ("consult", "turn_waste", "aim", "proj", "track", "use_miss")   (consult removed 2026-11-30)
-    immediate: tuple = ("turn_waste", "aim", "proj", "track", "use_miss")    # move_flip (momentum_flip since) until 2026-11-24 (chained since: momentum); no track before 2026-11-22; blind_fire until 2026-11-22 (deleted)
+    # immediate: tuple = ("turn_waste", "aim", "proj", "track", "use_miss")   (before 2026-12-14's path approach)
+    immediate: tuple = ("turn_waste", "aim", "proj", "track", "use_miss", "waypoint_look_approach")    # move_flip (momentum_flip since) until 2026-11-24 (chained since: momentum); no track before 2026-11-22; blind_fire until 2026-11-22 (deleted)
 
 
 def rooms(state: dict, default: int = 0) -> int:
@@ -1255,7 +1264,8 @@ class DiabloDoomEnv(gym.Env):
         sec = rooms(d, self._best_sectors)
         goal = goal_dist(d)
         if wp is not None and "x" in prev and "x" in d:   # and not a DOORSPOT teleport, until 2026-11-29
-            appr = self._wp_approach(prev, d, wp)
+            # appr = self._wp_approach(prev, d, wp)   (straight-line only, before 2026-12-14)
+            appr = self._wp_approach(prev, d, wp, rc.waypoint_path)
             if foe and appr > 0:
                 appr *= rc.waypoint_foe       # closing in with an enemy on screen; ground lost costs as ever
             add("waypoint_look_approach", rc.waypoint_look_approach * appr)
@@ -1867,17 +1877,25 @@ class DiabloDoomEnv(gym.Env):
                 or (self._type == "waypoint" and self.cfg.drill_waypoint_place == "route"))
 
     @staticmethod
-    def _wp_approach(prev: dict, d: dict, pt) -> float:
+    def _wp_approach(prev: dict, d: dict, pt, path: bool = False) -> float:
         """Map units closed toward pt over the step, times cos a, a the angle from
         the facing at the step's start to it (signed, 2026-11-24: backing in
         costs); ground lost counts in full whatever the facing; a jump of more
-        than 64 (a teleport) is 0. waypoint_look_approach."""
+        than 64 (a teleport) is 0. waypoint_look_approach. path
+        (RewardConfig.waypoint_path): closed along the engine's wp_path when both
+        ends have it for pt, the facing then toward wp_ahead, where the path heads."""
         closed = np.hypot(prev["x"] - pt[0], prev["y"] - pt[1]) - np.hypot(d["x"] - pt[0], d["y"] - pt[1])
+        same = [list(pt)] * 2 == [list(prev.get("waypoint") or ()), list(d.get("waypoint") or ())]
+        aim = pt
+        if path and same and prev.get("wp_path", -1) >= 0 and d.get("wp_path", -1) >= 0:
+            closed = float(prev["wp_path"] - d["wp_path"])
+            aim = prev.get("wp_ahead") or pt   # the facing along the path, not across the wall
         if abs(closed) > 64:              # a jump (teleport) is not walking
             return 0.0
         facing = 1.0
         if prev.get("angle") is not None:
-            ang = np.degrees(np.arctan2(pt[1] - prev["y"], pt[0] - prev["x"])) - prev["angle"]
+            # ang = np.degrees(np.arctan2(pt[1] - prev["y"], pt[0] - prev["x"])) - prev["angle"]   (before wp_ahead, 2026-12-14)
+            ang = np.degrees(np.arctan2(aim[1] - prev["y"], aim[0] - prev["x"])) - prev["angle"]
             # facing = max(0.0, float(np.cos(np.radians(ang))))   (before 2026-11-24's signed approach)
             facing = float(np.cos(np.radians(ang)))
         return float(closed) * (facing if closed > 0 else 1.0)
