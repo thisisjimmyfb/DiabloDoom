@@ -116,7 +116,7 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     switches to the nearest point still reachable by walking distance when the
     player falls off course, skips ahead to a later point nearer by walking,
     builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
-    one follows, for every group. Reaching one pays `waypoint` (5 since 2026-11-30; 15, then 7.5, earlier that day; with a monster on screen it and ground closed toward it cost instead, `waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.015; since 2026-12-14 along the walking path, the engine's `wp_path`, faced toward `wp_ahead`, and one-off) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
+    one follows, for every group. Reaching one pays `waypoint` (5 since 2026-11-30; 15, then 7.5, earlier that day; with a monster on screen it and ground closed toward it cost instead, `waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.015) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither), through `training/autowaypoint.py`
     (2026-12-03): automatic waypoints are training's alone. The farm's

@@ -1656,45 +1656,6 @@ def test_waypoint_signed_approach():
     assert got == pytest.approx([-10 * k, -10 * k, 0.0], abs=1e-9)
 
 
-def test_waypoint_path_approach():
-    """RewardConfig.waypoint_path (2026-12-14): ground closed is the engine's
-    wp_path, faced toward wp_ahead -- a detour round a wall, away from the
-    waypoint in a straight line, pays; hovering back and forth nets no gain;
-    a step whose ends measure different waypoints falls back to the straight
-    line. One-off (RewardConfig.immediate). Engine faked."""
-    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
-                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
-                        fall=0, wall_look=0, waypoint=0)
-    e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
-                 waypoint_min=0.0, waypoint_place="path")
-    wp = {"waypoint": [100, 0]}
-    script = iter([
-        dict(wp, x=-10, y=0, wp_path=290, wp_ahead=[-100, 0]),    # detour: 10 away in a line, 10 closer by path
-        dict(wp, x=-10, y=10, wp_path=300, wp_ahead=[-100, 0]),   # hovering: back 10
-        dict(wp, x=-10, y=0, wp_path=290, wp_ahead=[-100, 0]),    # and forth 10
-        dict(x=-20, y=0, waypoint=[500, 0], wp_path=50, wp_ahead=[-100, 0]),   # a new waypoint: the line, to the old
-    ])
-
-    def command(line):
-        return dict({"mode": "EXPLORE", "hp": 100, "tics": 1, "path_ahead": [100, 0]}, **next(script)), []
-    e.engine.command = command
-    e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
-    e.state = {"mode": "EXPLORE", "hp": 100, "x": 0, "y": 0, "angle": 180, "path_ahead": [100, 0],
-               "waypoint": [100, 0], "wp_path": 300, "wp_ahead": [-100, 0]}
-    e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
-    e._best_sectors = e._start_sectors = 0
-    e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
-    e._wp_on, e._wp = True, (100, 0)
-    e._stack.reset(e._frame())
-    k = only.waypoint_look_approach
-    infos = [e.step(ACTIONS.index("PRESS W"))[4] for _ in range(4)]
-    got = [i["terms"].get("waypoint_look_approach", 0.0) for i in infos]
-    assert got[0] == pytest.approx(10 * k), "the detour, faced along the path, pays"
-    assert got[1] + got[2] <= 1e-9, "back and forth gains nothing"
-    assert got[3] == pytest.approx(-10 * k), "a different waypoint: the straight line to the old, 110 -> 120"
-    assert [i["reward_now"] for i in infos] == pytest.approx(got), "one-off"
-
-
 def test_waypoints():
     """EnvConfig.waypoints: the first step sends WAYPOINT at path_ahead with
     the action; no clock runs (no "time"; "waypoint_time" before

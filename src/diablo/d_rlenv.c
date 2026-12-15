@@ -754,7 +754,6 @@ static short *rl_gdoor;         // [cell * 8 + d]: the door sector edge d crosse
 static int *rl_gdist;           // distance to the nearest target, -1 none reachable
 static byte *rl_doorok;         // per sector, for the current field: a door the player can pass
 static boolean rl_graph_dirty = true;
-static unsigned rl_graph_gen;   // counts RL_BuildGraph runs: a field built on an older grid is stale
 static sector_t *rl_graph_for;
 static unsigned rl_path_sig;
 static boolean rl_path_have;
@@ -781,7 +780,6 @@ static void RL_BuildGraph(mobj_t *pmo)
     rl_gedge = NULL; rl_gsec = NULL; rl_gdoor = NULL; rl_gdist = NULL; rl_doorok = NULL; rl_gpen = NULL;
     rl_glift = NULL;
     rl_graph_dirty = false;
-    rl_graph_gen++;
     rl_graph_for = sectors;
     rl_path_have = false;
     if (numvertexes <= 0)
@@ -931,27 +929,21 @@ static unsigned RL_PathSignature(void)
     return sig;
 }
 
-// Doors the player can pass: open now, or a manual door it can open.
-static void RL_DoorOkFill(byte *ok)
-{
-    int i;
-    for (i = 0; i < numsectors; i++)
-        ok[i] = sectors[i].ceilingheight - sectors[i].floorheight >= 56 * FRACUNIT;
-    for (i = 0; i < numlines; i++)
-        if (RL_PassageSpecial(lines[i].special) == 1 && lines[i].backsector != NULL
-            && RL_HasKeyFor(lines[i].special))
-            ok[lines[i].backsector - sectors] = 1;
-}
-
 // The field: Dijkstra from the targets, over the edges into each cell
 // (a binary heap of cells keyed by distance).
 static void RL_PathField(void)
 {
-    int n = rl_gw * rl_gh, c, d, hn = 0;
+    int n = rl_gw * rl_gh, i, c, d, hn = 0;
     int *heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
     int *hkey = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
 
-    RL_DoorOkFill(rl_doorok);
+    // Doors the player can pass: open now, or a manual door it can open.
+    for (i = 0; i < numsectors; i++)
+        rl_doorok[i] = sectors[i].ceilingheight - sectors[i].floorheight >= 56 * FRACUNIT;
+    for (i = 0; i < numlines; i++)
+        if (RL_PassageSpecial(lines[i].special) == 1 && lines[i].backsector != NULL
+            && RL_HasKeyFor(lines[i].special))
+            rl_doorok[lines[i].backsector - sectors] = 1;
 
 #define RL_HPUSH(cell, key) do { \
         int at_ = hn++; \
@@ -1092,192 +1084,6 @@ static int RL_PathStart(mobj_t *mo, double *best_out)
     }
     *best_out = best;
     return start;
-}
-
-// wp_path (2026-12-14): the walking distance from the player to the waypoint,
-// the env's waypoint approach shaping. A field of its own, built once per
-// waypoint (Dijkstra out from the waypoint over the edges into each cell, so
-// one-way drops count right), with the doors as they are then -- a manual
-// door passable open or shut, so opening one never changes it. Ordered by
-// RL_StepCost (ledges, lifts, damaging floors), it keeps the chosen path's
-// length alone: the shaping pays map units walked, not costs avoided.
-static int *rl_wpcost, *rl_wplen;   // per cell, -1 none
-static byte *rl_wpdoorok;
-static int rl_wpfx, rl_wpfy, rl_wpfn;
-static unsigned rl_wpfgen;
-static boolean rl_wpfhave;
-
-static void RL_WaypointField(int wx, int wy)
-{
-    int n = rl_gw * rl_gh, c, d, k, hn = 0;
-    int gx = (wx - rl_gx0) / RL_CELL, gy = (wy - rl_gy0) / RL_CELL;
-    int *heap, *hkey;
-
-    if (rl_wpfn != n)
-    {
-        free(rl_wpcost);
-        free(rl_wplen);
-        rl_wpcost = malloc(n * sizeof(int));
-        rl_wplen = malloc(n * sizeof(int));
-        rl_wpfn = n;
-    }
-    free(rl_wpdoorok);
-    rl_wpdoorok = calloc(numsectors > 0 ? numsectors : 1, 1);
-    RL_DoorOkFill(rl_wpdoorok);
-    rl_wpfx = wx;
-    rl_wpfy = wy;
-    rl_wpfgen = rl_graph_gen;
-    rl_wpfhave = true;
-    for (c = 0; c < n; c++)
-        rl_wpcost[c] = rl_wplen[c] = -1;
-    heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
-    hkey = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
-#define RL_WPUSH(cell, key) do { int at_ = hn++; \
-        while (at_ > 0 && hkey[(at_ - 1) / 2] > (key)) { \
-            heap[at_] = heap[(at_ - 1) / 2]; hkey[at_] = hkey[(at_ - 1) / 2]; at_ = (at_ - 1) / 2; } \
-        heap[at_] = (cell); hkey[at_] = (key); } while (0)
-    for (k = 0; k < 9; k++)              // the cells around the waypoint, at their distance from it
-    {
-        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, v;
-        double ex, ey;
-        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
-            continue;
-        c = cy * rl_gw + cx;
-        if (rl_gsec[c] < 0)
-            continue;
-        ex = RL_CellX(c) / (double) FRACUNIT - wx;
-        ey = RL_CellY(c) / (double) FRACUNIT - wy;
-        v = (int) sqrt(ex * ex + ey * ey);
-        rl_wpcost[c] = rl_wplen[c] = v;
-        RL_WPUSH(c, v);
-    }
-    while (hn > 0)
-    {
-        int cur = heap[0], key = hkey[0], lastc, lastk, at = 0;
-        hn--;
-        lastc = heap[hn];
-        lastk = hkey[hn];
-        while (2 * at + 1 < hn)
-        {
-            int ch = 2 * at + 1;
-            if (ch + 1 < hn && hkey[ch + 1] < hkey[ch])
-                ch++;
-            if (hkey[ch] >= lastk)
-                break;
-            heap[at] = heap[ch];
-            hkey[at] = hkey[ch];
-            at = ch;
-        }
-        heap[at] = lastc;
-        hkey[at] = lastk;
-        if (key > rl_wpcost[cur])
-            continue;
-        for (d = 0; d < 8; d++)
-        {
-            int px = cur % rl_gw + rl_dx[d], py = cur / rl_gw + rl_dy[d], pc, e, door, nd;
-            if (px < 0 || py < 0 || px >= rl_gw || py >= rl_gh)
-                continue;
-            pc = py * rl_gw + px;
-            e = (d + 4) & 7;
-            if (!(rl_gedge[pc] & (1 << e)))
-                continue;
-            door = rl_gdoor[pc * 8 + e];
-            if (door >= 0 && !rl_wpdoorok[door])
-                continue;
-            nd = key + RL_StepCost(pc, e);
-            if (rl_wpcost[pc] < 0 || nd < rl_wpcost[pc])
-            {
-                rl_wpcost[pc] = nd;
-                rl_wplen[pc] = rl_wplen[cur] + rl_cost[e];
-                if (hn < n * 8)
-                    RL_WPUSH(pc, nd);
-            }
-        }
-    }
-#undef RL_WPUSH
-    free(heap);
-    free(hkey);
-}
-
-// The next cell down the waypoint field from cur (through a door it counts
-// passable), -1 at the waypoint's cells or a dead end.
-static int RL_WaypointNext(int cur)
-{
-    int next = -1, nv = rl_wpcost[cur], d;
-    for (d = 0; d < 8; d++)
-    {
-        int nx = cur % rl_gw + rl_dx[d], ny = cur / rl_gw + rl_dy[d], nc, door;
-        if (!(rl_gedge[cur] & (1 << d)) || nx < 0 || ny < 0 || nx >= rl_gw || ny >= rl_gh)
-            continue;
-        nc = ny * rl_gw + nx;
-        door = rl_gdoor[cur * 8 + d];
-        if (rl_wpcost[nc] < 0 || rl_wpcost[nc] >= nv || (door >= 0 && !rl_wpdoorok[door]))
-            continue;
-        nv = rl_wpcost[nc];
-        next = nc;
-    }
-    return next;
-}
-
-// The player's wp_path: straight to the waypoint when near and walkable
-// (RL_Reach), else through the best cell around it with a field value (as
-// RL_PathStart: cost plus the way to the cell, a cell across a wall no start),
-// its path length plus the way to it. -1 when there is none. *ax, *ay
-// (wp_ahead): where the path heads, the env's facing for the shaping -- the
-// waypoint when walkable straight, else the farthest of the next RL_PATH_AIM
-// cells down the field the player can walk to straight, else the next cell
-// (a shut door: none past it is walkable straight), else the start cell.
-static int RL_WaypointPath(mobj_t *mo, int wx, int wy, int *ax, int *ay)
-{
-    int px = (mo->x >> FRACBITS) - rl_gx0, py = (mo->y >> FRACBITS) - rl_gy0;
-    int gx = px >= 0 ? px / RL_CELL : -1, gy = py >= 0 ? py / RL_CELL : -1, k;
-    double sx = (mo->x >> FRACBITS) - wx, sy = (mo->y >> FRACBITS) - wy, straight = sqrt(sx * sx + sy * sy);
-    double best = -1, len = -1;
-    int start = -1;
-
-    *ax = wx;
-    *ay = wy;
-    if (rl_graph_dirty || rl_graph_for != sectors)
-        RL_BuildGraph(mo);
-    if (rl_gedge == NULL)
-        return -1;
-    if (!rl_wpfhave || rl_wpfgen != rl_graph_gen || rl_wpfx != wx || rl_wpfy != wy)
-        RL_WaypointField(wx, wy);
-    if (straight <= 2 * RL_CELL && RL_Reach(mo, (fixed_t) wx << FRACBITS, (fixed_t) wy << FRACBITS))
-        return (int) straight;
-    for (k = 0; k < 9; k++)
-    {
-        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c;
-        double ex, ey, e, v;
-        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
-            continue;
-        c = cy * rl_gw + cx;
-        if (rl_wpcost[c] < 0)
-            continue;
-        ex = (RL_CellX(c) - mo->x) / (double) FRACUNIT;
-        ey = (RL_CellY(c) - mo->y) / (double) FRACUNIT;
-        e = sqrt(ex * ex + ey * ey);
-        v = rl_wpcost[c] + e;
-        if (best >= 0 && v >= best)
-            continue;
-        if (!RL_Reach(mo, RL_CellX(c), RL_CellY(c)))
-            continue;
-        best = v;
-        len = rl_wplen[c] + e;
-        start = c;
-    }
-    if (start < 0)
-        return -1;
-    gx = RL_WaypointNext(start) >= 0 ? RL_WaypointNext(start) : start;   // a shut door next: still the way on
-    *ax = RL_CellX(gx) >> FRACBITS;
-    *ay = RL_CellY(gx) >> FRACBITS;
-    for (k = 0, gx = RL_WaypointNext(start); k < RL_PATH_AIM && gx >= 0; k++, gx = RL_WaypointNext(gx))
-        if (RL_Reach(mo, RL_CellX(gx), RL_CellY(gx)))
-        {
-            *ax = RL_CellX(gx) >> FRACBITS;
-            *ay = RL_CellY(gx) >> FRACBITS;
-        }
-    return (int) len;
 }
 
 // The next cell down the path field from cur, -1 at a target or a dead end;
@@ -3462,16 +3268,7 @@ void RL_EmitState(const char *why, int tics)
         {
             int wx, wy;
             if (D_WaypointGet(&wx, &wy))
-            {
                 RL_PUT(",\"waypoint\":[%d,%d]", wx, wy);   // WAYPOINT set, not yet reached
-                if (rlenv && level)
-                {
-                    int ax, ay, wd = RL_WaypointPath(mo, wx, wy, &ax, &ay);
-                    RL_PUT(",\"wp_path\":%d", wd);
-                    if (wd >= 0)
-                        RL_PUT(",\"wp_ahead\":[%d,%d]", ax, ay);
-                }
-            }
             if (D_WaypointGetNext(&wx, &wy))
                 RL_PUT(",\"waypoint_next\":[%d,%d]", wx, wy);   // a route's next point, drawn (2026-11-30)
             if (RL_RouteGet(&wx, &wy))
