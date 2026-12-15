@@ -183,8 +183,10 @@ class RewardConfig:
     # portal goal (training) the first new sector also ends the rollout.
     # A door's own sector never counts (2026-11-17; rooms()): a door
     # crossing pays once, for the room behind it.
-    sector: float = 15.0
-    exit: float = 100.0               # level complete triggered (ends the rollout): the top reward
+    # sector: float = 15.0   (removed 2026-12-14, the user's call: rooms are a metric only, sectors / eval_sectors; in the waypoint drill ~3 rooms (~47) a rollout paid wandering with no waypoint reached)
+    # exit: float = 100.0               # level complete triggered (ends the rollout): the top reward
+    #   (removed 2026-12-14, the user's call: the exit is a metric only, exit_rate / eval_exit_rate; it still ends the rollout.
+    #   Freedoom E3M5's waypoint drill exited in 236 of 240 rollouts, about 36 tics in, +145)
     # death: float = -200.0
     death: float = -1000.0            # the player died (ends the rollout; a drill respawns): 10x the exit, 100x a blind press (2026-11-24: dying should be very expensive; -200 before, 2x the exit; -150 before 2026-11-20, when a death also forfeited the combat pay; -100 before 2026-11-18)
     mechanism: float = 10.0           # USE that sets a mechanism going (once per mechanism per rollout until 2026-11-30)
@@ -633,7 +635,7 @@ class EnvConfig:
     start_slots: list[int] = field(default_factory=list)
     bootstrap_slot: int = 4
     max_combat_steps: int = 20        # steps in combat before truncation
-    # n > 0: the rollout ends (terminated; the sectors pay RewardConfig.sector) once it
+    # n > 0: the rollout ends (terminated; the sectors paid RewardConfig.sector until 2026-12-14) once it
     # has entered n sectors not yet visited -- through n portals. A start
     # installed with a visited list (install_state) counts those as
     # visited, so going back through the portal it came in by is not new.
@@ -1335,9 +1337,9 @@ class DiabloDoomEnv(gym.Env):
                     add("momentum_flip", rc.momentum_flip)
                 self._flip_v = (vx, vy, self._tics)
 
-        # Exploration: newly visited sectors.
+        # Newly visited sectors: the portal goal's count (the sector reward, removed 2026-12-14, paid them).
         if sec > self._best_sectors:
-            add("sector", rc.sector * (sec - self._best_sectors))
+            # add("sector", rc.sector * (sec - self._best_sectors))   (before 2026-12-14)
             self._best_sectors = sec
 
         # Mechanisms: a USE that sets a door, lift, floor, switch...
@@ -1497,7 +1499,7 @@ class DiabloDoomEnv(gym.Env):
         exited = any(e.get("event") == "exit" for e in events)
         end = None
         if exited:
-            add("exit", rc.exit)
+            # add("exit", rc.exit)   (before 2026-12-14)
             terminated, end = True, "exit"
         elif d.get("dead") and self._type in DRILLS:
             # A drill plays on (2026-11-22): RESPAWN at the map start at once

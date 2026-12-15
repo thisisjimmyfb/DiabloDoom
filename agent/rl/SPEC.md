@@ -106,8 +106,6 @@ The reward is computed by the env (`env/env.py`, `DiabloDoomEnv.step`) from the 
 
 | Term | Value | Purpose | Rule |
 |---|---|---|---|
-| `sector` | +15 per room | Exploration: a new room is the main sign of progress. | Each sector visited for the first time this rollout, except door sectors (`sectors − door_sectors`, `rooms()`), so walking through a door pays once, for the room behind it. Sectors visited at the start never pay. Chained. |
-| `exit` | +100 | The goal: finishing the level. | Level completion triggered. Ends the rollout. Chained. |
 | `key` | +25 per colour | Keys open the locked doors on the way to the exit. | A key colour first held this rollout (the state line's `keys`). In training a new key also ends the rollout (the key goal). Chained. |
 | `mechanism` | +10; −10 a door shut (`mechanism_shut`, 2026-11-29) | Doors, lifts and switches gate progress; don't close doors. | A USE that sets a mechanism going (a sector starts moving, or a switch flips), from the engine's `use` event, once a step. Since 2026-11-30 every use pays, doors included, the same one again too (`mechanism_once` False; the user's call): with doors left out and paid by nothing, the waypoint drill's useful USEs fell from ~2.5 to ~0.6 a rollout while its USE presses fell 60% -- it learned to press USE less, not to press it at doors. Door farming (reopening one as it shuts, ~every 5 s) is the risk to watch. Before: once per mechanism per rollout, never a door (`mechanism_once` True). A USE that sends an opening or open door closing (vanilla reverses it; the `use` event's `shut`) pays `mechanism_shut` instead, once a step: pressing USE freely, the policy opened and closed doors over and over. Chained. |
 | `use_miss` | −8 (2026-12-04, the user's call: a USE at nothing almost as bad as shutting a door, −10; walls free since; −4 from 2026-12-01: USE still spreading at −2 -- walls and decorations about half the id scenes, 16 misses a melee rollout; −2 from 2026-11-30, −3 briefly that day; −1 from 2026-11-24: with every door and switch use paying `mechanism`, USE spread to every drill) | Keeps USE for doors and switches. | A USE (alone or with keys) with no `use` event, no switch or closed door in reach (`wall_use`) and no wall within `use_reach` (64, Doom's USERANGE; `wall_dist`) at the step's start: a USE at nothing. A USE against a plain wall is free since 2026-12-04 (the user's call). One-off. |
@@ -115,7 +113,11 @@ The reward is computed by the env (`env/env.py`, `DiabloDoomEnv.step`) from the 
 | `item` | +0.01 per unit | A dense guide to `loot`. | While a practice item lies, each map unit closed toward it; moving away costs the same (`item_approach`). Chained. |
 | `health` | +0.75 per HP | Healing worth a detour when hurt; the mirror of the hit penalties. | The HP a health pickup actually gave. Chained. |
 
-The `door` reward (+10 each time a shut door was opened, 2026-11-24) was removed 2026-11-29: the policy opened doors in the drills without it, and on the USE key it pulled against `use_miss` by construction, so the conflict check stopped the run (cosine −0.50). A door pays nothing itself; the room behind it pays `sector`.
+The `exit` reward (+100, level completion, chained) was removed 2026-12-14 (the user's call): Freedoom E3M5's waypoint drill start sits by an exit, and 236 of its 240 drill rollouts exited about 36 tics in for +145, the drill's best payoff. The exit stays a metric (`exit_rate`, `eval_exit_rate`) and still ends the rollout.
+
+The `sector` reward (+15 per room) was removed 2026-12-14 (the user's call): in the waypoint drill, the only training group it still paid in (the others start with every sector visited), it paid ~3 rooms (~47) a rollout of wandering with no waypoint reached. Rooms stay a metric: `sectors` in the rollout log, `eval_sectors` in evals, and the portal goal still counts them.
+
+The `door` reward (+10 each time a shut door was opened, 2026-11-24) was removed 2026-11-29: the policy opened doors in the drills without it, and on the USE key it pulled against `use_miss` by construction, so the conflict check stopped the run (cosine −0.50). A door pays nothing itself; the room behind it paid `sector` (until 2026-12-14).
 
 #### Waypoints and direction
 
@@ -184,7 +186,7 @@ maze and mixed rotate over the IWAD/map pairs with the frontier and the tic budg
 
 | End | Kind | When |
 |---|---|---|
-| `exit` | terminated | The level is completed (+100). |
+| `exit` | terminated | The level is completed (no reward since 2026-12-14; +100 before). |
 | `death` | terminated | The player dies (−1000); in a drill it respawns and plays on. |
 | `key` | terminated | Training only: a new key colour (+25). |
 | `portal` | terminated | Training only, `--portal-goal n` (default 1): n new rooms entered. |

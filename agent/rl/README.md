@@ -75,10 +75,11 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   harness's, on a struggle meter (stalled progress). The engine's `CONSULT`
   driver command stays for the farm.
 - **Rewards:** `RewardConfig` (SPEC.md §5.3).
-  - *Goals.* `exit` (100, the top reward, ends the rollout), `key` (25, each
+  - *Goals.* `exit` (ends the rollout; 100, the top reward, before 2026-12-14,
+    now a metric only, `exit_rate` / `eval_exit_rate`), `key` (25, each
     key colour the first time it is held; a new key also ends a training
-    rollout, the key goal), `sector` (15 per new sector; a door's own small
-    sector never pays, so a door crossing pays once, for the room behind it),
+    rollout, the key goal), `sector` (15 per new sector; removed 2026-12-14, rooms are a
+    metric only, `sectors` / `eval_sectors`),
     `mechanism` (10 for each USE that sets a door, lift or switch going, the
     same one again too, since 2026-11-30; once per mechanism per rollout and
     never doors before, `mechanism_once`). The portal goal (`--portal-goal`, default 1) ends a rollout

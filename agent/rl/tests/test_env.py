@@ -174,7 +174,7 @@ def test_hits_and_death():
     HP; a blast's pellets once) costs hit_unavoidable for a hitscan hit and
     hit_avoidable for any other kind, healing pays nothing, and a death
     ends the rollout with the death penalty. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=-0.05, hit_avoidable=-0.2, death=-100.0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=-0.05, hit_avoidable=-0.2, death=-100.0,
                         loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000)
     hurt = lambda tic, kind: {"event": "hurt", "amount": 10, "monster": True, "kind": kind, "gametic": tic}
@@ -204,7 +204,7 @@ def test_fast_tics():
     """E1M1: running (PRESS W) passes 4 units/tic within a few tics and
     then every tic counts (fast_tics, -rlfast added by the env), each
     paying `fast`; running into a wall has none."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0.005, fast_speed=4, fast_path=False, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
     try:
@@ -267,7 +267,7 @@ def test_turn_waste():
     net turn costs turn_waste per 45 degrees of 2 x min(|turn|, |net|) --
     a steady turn either way, holding still, a turn after the window has
     passed and a teleport cost nothing. Engine faked: one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=-45.0, turn_waste_window=8, momentum_flip=0,
                         fall=0, wall_look=0)     # -45 per 45 degrees: reward = -wasted degrees
     e = make_env(rewards=only, max_tics=100000)
@@ -295,7 +295,7 @@ def test_momentum_flip():
     90 degrees from the last such velocity within momentum_flip_window tics,
     costs momentum_flip in any direction; slow wobble, gradual turns, a reversal
     after the window and a teleport don't. Engine faked: one tic per step."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(turn=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=-1.0, momentum_flip_window=5, momentum_flip_speed=4.0,
                         fall=0, wall_look=0, wall_look_dist=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -322,7 +322,7 @@ def test_momentum_flip():
 def test_momentum_flip_melee():
     """Fists reverse free only with a monster in line of sight (foe_dist);
     a gun pays either way."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(turn=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=-1.0, fall=0, wall_look=0, wall_look_dist=0, range=0, range_melee=0)
 
     def flips(weapon, foe):
@@ -355,7 +355,7 @@ def test_item_approach():
     """While a practice item lies, each unit closed toward it pays
     item_approach and each unit away costs it; nothing once it is picked
     up or its 10 s are up. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, item_approach=0.01)
 
@@ -377,7 +377,7 @@ def test_range():
     weapon's band (RANGE_BANDS) pays range, each unit away costs it;
     inside the band, with no monster, or on a jump (another monster)
     nothing. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0.01)
 
     def at(foe, weapon=4):                       # the rocket launcher: 192..768
@@ -397,7 +397,7 @@ def test_turn():
     paid when the rollout ended before); CTRL alone isn't a turn, nor a turn in combat (a monster began
     an attack within turn_combat_tics before the step, attack_age). Engine
     faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, orbit=0, turn=-1.0)
 
     def at(age=-1):
@@ -415,7 +415,7 @@ def test_view():
     """Each hit pays view x its share of the monster's max HP x the monsters
     in the view cone then (the damage event's inview), on the hit's step
     like damage, kept after a death. Engine faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=2.0)
 
@@ -432,11 +432,11 @@ def test_view():
 
 
 def test_door_pays_once():
-    """A door's own sector never pays (the engine's door_sectors): walking
-    through a door pays the sector reward once, for the room behind it,
-    and stepping into the door doesn't reach the portal goal. Engine
-    faked: no game needed."""
-    only = RewardConfig(sector=15.0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    """A door's own sector never counts (the engine's door_sectors):
+    stepping into the door doesn't reach the portal goal, the room behind
+    it does, and neither pays (the sector reward, removed 2026-12-14).
+    Engine faked: no game needed."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, portal_goal=1)
     states = iter([(5, 0), (6, 1), (7, 1)])      # (sectors, door_sectors): room, door, next room
@@ -453,7 +453,8 @@ def test_door_pays_once():
     e._stack.reset(e._frame())
     w = ACTIONS.index("PRESS W")
     got = [(round(r, 6), term) for _, r, term, _, _ in (e.step(w) for _ in range(3))]
-    assert got == [(0.0, False), (0.0, False), (15.0, True)], got
+    # assert got == [(0.0, False), (0.0, False), (15.0, True)], got   (the sector reward, before 2026-12-14)
+    assert got == [(0.0, False), (0.0, False), (0.0, True)], got
 
 
 def test_fast_forward():
@@ -462,7 +463,7 @@ def test_fast_forward():
     diagonal, nothing strafing or backing up; off, every fast tic pays.
     Engine faked: one tic per step, one fast tic each."""
     def run(dx, dy, angle, forward=True):
-        only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+        only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                             fast=1.0, fast_forward=forward, look=0, turn_waste=0, momentum_flip=0,
                             fall=0, wall_look=0)
         e = make_env(rewards=only, max_tics=100000)
@@ -489,7 +490,7 @@ def test_fall_floor():
     than a step (24) lower than a tic ago costs fall -- a 32-unit ledge too;
     stairs (24 or less a tic, however many), a lift (8 a tic), going up, a
     teleport and a multi-tic step never do. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=-1.0, wall_look=0)
 
     def run(floors, xs=None, tics=None):
@@ -520,7 +521,7 @@ def test_fall():
     once, on landing, whatever its height; a lift lowering 4 or 8 a tic
     (the blazing one), stairs down,
     going up and a teleport never do. Engine faked: one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=-1.0, wall_look=0)
 
     def run(zs, xs=None):
@@ -557,7 +558,7 @@ def test_wall_look_rule():
     """wall_look charges each tic the wall ahead (look_dist: through
     fences with a monster in view past them, when the engine sends it) is nearer than wall_look_dist, unless a usable wall is in reach (wall_use) or there is
     no wall ahead. Engine faked: one tic per step, no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0,
                         wall_look=-1.0, wall_look_dist=48.0)
     e = make_env(rewards=only, max_tics=100000)
@@ -585,7 +586,7 @@ def test_wall_dist():
     """E1M1: the state line's wall_dist is the distance to the wall straight
     ahead: running into one brings it under 48 (charged), facing back into
     the room puts it beyond (or -1, nothing within 128)."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(turn=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0,
                         wall_look=-1.0, wall_look_dist=48.0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
@@ -611,7 +612,7 @@ def test_look_reward():
     max(0, cos(portal_rel)) -- portal_rel, the angle to the nearest
     portal of the current sector into an unvisited sector -- so full
     credit facing it and nothing facing away."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(turn=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0, look=1.0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only, max_tics=100000)
     try:
@@ -662,7 +663,7 @@ def test_key_goal():
     """With key_goal a new key colour ends the rollout (terminated, end
     "key", the key reward paid); one held from the start never does, and
     without key_goal a key only pays. Engine faked: no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=25.0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(mechanism=0, key=25.0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     for goal in (True, False):
         e = make_env(rewards=only, max_tics=100000, key_goal=goal)
@@ -689,7 +690,7 @@ def test_pickup_rewards():
     """Pickup events: loot and armor pay `loot` per item, health pays
     `health` per HP healed, keys and other things pay nothing here (keys
     pay through the state's key mask). Engine faked: no game needed."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0,
                         loot=5.0, health=0.2)
     e = make_env(rewards=only, max_tics=100000)
     st = {"mode": "EXPLORE", "hp": 50, "tics": 5}
@@ -892,7 +893,7 @@ def test_time_distance_penalty():
     portal_dist, and with every other reward off each step costs time *
     its tics * (1 + d / far_scale), d the mean of its start and end
     distances to the nearest portal of the current sector."""
-    only = RewardConfig(turn=0, sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
+    only = RewardConfig(turn=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         time=1.0, far_scale=256.0)
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only,
                  max_tics=100000)
@@ -922,12 +923,12 @@ def test_time_distance_penalty():
 @pytest.mark.game
 def test_portal_goal():
     """E1M1, portal goal 1: the rollout ends (terminated, portal) on its
-    first new sector, and with only time and sector rewards on its return
-    is the sector's reward minus time * tics. Its end state saved with its visited
+    first new sector, and with only the time reward on its return
+    is -time * tics (the sector reward, removed 2026-12-14, added 15). Its end state saved with its visited
     list (VISITED) and reinstalled restores that visited count after the
     load (VISIT), so the next rollout's goal is a sector beyond it."""
-    only = RewardConfig(sector=15.0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
-                        time=0.01, far_scale=1e12, range=0, turn=0)   # time and sector only
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
+                        time=0.01, far_scale=1e12, range=0, turn=0)   # time only
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), rewards=only,
                                 max_tics=100000, portal_goal=1))
     try:
@@ -943,7 +944,8 @@ def test_portal_goal():
                 break
         assert term and info["portal"], "a new sector ends the rollout"
         assert info["state"]["sectors"] == start + 1
-        assert abs(ret - (15.0 - 0.01 * info["rollout_tics"])) < 1e-6, ret
+        # assert abs(ret - (15.0 - 0.01 * info["rollout_tics"])) < 1e-6, ret   (the sector reward, before 2026-12-14)
+        assert abs(ret - (-0.01 * info["rollout_tics"])) < 1e-6, ret
 
         visited = e.visited()
         assert bin(int(visited[::-1], 16)).count("1") == start + 1
@@ -984,7 +986,7 @@ def test_fast_path():
     start), not the facing: running along it pays in full, running
     forward but across it (a circle's side) pays nothing, at 45 degrees
     about 70%; no way known, the facing as before. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=1.0, look=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0)
 
@@ -1012,7 +1014,7 @@ def test_frontier_waypoints():
     """mixed (2026-11-25): WAYPOINT FRONTIER with no count limit; one past a
     door or in the room is reached by touch only; the point just reached again
     is dropped, and a touch with no waypoint set neither counts nor pays."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True)
@@ -1053,7 +1055,7 @@ def test_hurt_edge():
     hurt_floor flag) costs it and stepping off pays it back, in the chained
     hurt_floor term, counted in hurt_edges; never across a teleport (over 64
     units in a step), a death or the exit. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, waypoint=0,
                         waypoint_look_approach=0, hurt_floor=0, hurt_edge=10.0)
     def run(steps):
@@ -1101,7 +1103,7 @@ def test_frontier_reset():
     the player is -- a new point is a new waypoint, never a reached one; one
     that comes back the same is kept, not counted again, and now measured from
     there. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True)
@@ -1172,7 +1174,7 @@ def test_corner_waypoints():
     a waypoint set, reached and paid only on the engine's waypoint_reached (no
     env distance reach); a request that builds nothing waits a second. Engine
     faked, one tic per step."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=30.0, waypoint_facing_min=1.0, waypoint_look_approach=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_place="corner")
@@ -1452,7 +1454,7 @@ def test_use_miss():
     door in reach (wall_use) and no wall within use_reach (wall_dist) at the
     step's start costs use_miss; one in reach, against a plain wall
     (2026-12-04), or one that sets something going, costs nothing. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=-1.0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1483,7 +1485,7 @@ def test_mechanism_skips_doors():
     """mechanism_once (until 2026-11-30 the only rule) leaves the door sectors
     out (2026-11-24; the door reward paid them until 2026-11-29, since nothing):
     opening a door pays no mechanism, a switch's line still pays once. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_once=True, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=5.0, mechanism_once=True, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1516,7 +1518,7 @@ def test_mechanism_every_use():
     """mechanism (2026-11-30, mechanism_once False): every USE step that sets a
     mechanism going pays, doors included, the same door or switch again too,
     once a step; one that shut a door pays only mechanism_shut. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1552,7 +1554,7 @@ def test_mechanism_shut():
     closing (the use event's shut list) pays mechanism_shut into mechanism,
     once a step, and is no use_miss; one that opens or moves nothing doesn't
     pay it. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=5.0, mechanism_shut=-7.0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0, use_miss=-1.0)
     e = make_env(rewards=only, max_tics=100000)
@@ -1586,7 +1588,7 @@ def test_waypoint_foe():
     either end of the step, ground closed toward the waypoint and reaching it
     pay waypoint_foe times as much (a cost when negative); ground lost costs
     as ever; with none on screen they pay as usual. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
@@ -1626,7 +1628,7 @@ def test_waypoint_signed_approach():
     """waypoint_look_approach (2026-11-24): closing pays closed * cos a, so
     backing in costs and strafing in pays nothing; losing ground costs in
     full whichever way the player faces. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
@@ -1660,7 +1662,7 @@ def test_waypoint_path_approach():
     waypoint in a straight line, pays; hovering back and forth nets no gain;
     a step whose ends measure different waypoints falls back to the straight
     line. One-off (RewardConfig.immediate). Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
@@ -1699,7 +1701,7 @@ def test_waypoints():
     2026-11-20), the distance closed facing it pays waypoint_look_approach
     (look pays nothing), fast points at it; reaching it pays waypoint and clears it, and the next comes
     waypoint_gap tics later. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, far_scale=100.0, fast=1.0, look=1.0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0, waypoint_facing_min=1.0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0, waypoint_gap=2, waypoint_min=0.0,
@@ -1753,7 +1755,7 @@ def test_waypoints_sector():
     """waypoint_place "sector": the env sends WAYPOINT RANDOM <seed> <min>
     with the action and takes the point the engine picked from the state
     line; none picked (no point far enough), none set. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=1.0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0)
     e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_gap=1)
     sent, picks = [], iter([None, [50, 60]])
@@ -1806,7 +1808,7 @@ def test_waypoint_count_and_goal():
     been; a goal ending the rollout early (here the portal) pays
     waypoint for each not reached. Engine faked: each waypoint is reached
     on the step after it is set."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         waypoint=2.0, waypoint_look_approach=0, waypoint_facing_min=1.0)
 
@@ -1856,7 +1858,7 @@ def test_combat_rewards():
     hit's step, kept whatever comes after (a death included; at the
     rollout's end before, nothing after a death); info["combat"] counts
     them. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0,
                         damage=10.0, kill=4.0)
 
@@ -1944,7 +1946,7 @@ def test_aim():
     a projectile gun pays aim_off for a press with no monster in sight, and
     fists (0) are judged by aim_on like a hitscan gun.
     One-off (2026-11-22). Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0,
                         aim_off_proj_fired=False)   # by press (test_aim_off_proj_fired: by shot)
@@ -1979,7 +1981,7 @@ def test_aim_off_proj_fired():
     the press's step); a press that fires nothing, or a shot with a monster on
     screen, is free; one with a monster in sight but off screen pays, unless
     aim_off_proj_screen is off. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=0, proj_miss=0)
     shot = {"event": "shot", "hit": False, "proj": True, "gametic": 0}
@@ -2008,7 +2010,7 @@ def test_proj_miss_near():
     proj_miss_span, at least proj_miss_near and at most all of it; no near
     (an older engine) or no monster (-1): all of it; a hit or a self-hit is
     unchanged. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=2.0, proj_miss=-1.0, proj_self=-5.0)
     span = only.proj_miss_span
@@ -2030,7 +2032,7 @@ def test_track():
     """track (2026-11-22): an on-target press pays track back to each step
     that held the target (the engine's aim_streak), at most track_tics, each
     step once; an off-target press pays none but spends its steps."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=0, proj_miss=0,
                         track=0.5, track_tics=6)
@@ -2070,7 +2072,7 @@ def test_proj():
     info["reward_back"]; a proj_end with no known shot pays on its own step.
     One that hurt its shooter costs proj_self instead (2026-11-23).
     Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=2.0, proj_miss=-1.0, proj_self=-5.0)
 
@@ -2098,7 +2100,7 @@ def test_hurt_floor():
     """hurt_floor (2026-12-04): each tic standing on a damaging floor (the
     engine's hurt_floor event) costs hurt_floor, counted in hurt_floor_tics.
     Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, hurt_floor=-2.0)
     tic = lambda g: {"event": "hurt_floor", "special": 7, "gametic": g}
@@ -2223,7 +2225,7 @@ def test_band_stats():
     projectiles fired with a monster in sight at the press, how many left from
     within the gun's RANGE_BANDS; one fired with none in sight isn't counted.
     Engine faked: each shot event's press is two states back."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0, proj_hit=0, proj_miss=0, proj_self=0)
     rocket = next(k for k, v in GUN_NAMES.items() if v == "rocket")
@@ -2243,7 +2245,7 @@ def test_band_stats():
 def test_miss_scale():
     """set_miss_scale (2026-11-30, train.py's --miss-ramp): aim_off and
     proj_miss are paid times the scale; aim and proj_hit are not. Engine faked."""
-    only = RewardConfig(sector=0, exit=0, mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, turn=0,
                         damage=0, kill=0, view=0, aim=0.5, aim_off=-0.25, proj_hit=2.0, proj_miss=-1.0,
                         aim_off_proj_fired=False)
