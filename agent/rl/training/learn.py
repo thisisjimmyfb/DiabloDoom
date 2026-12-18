@@ -114,8 +114,14 @@ CONFLICT_MERGE = {"waypoint_time": "time"}
 # the other, so these two always trade off within a fight -- not a conflict.
 # health|hit_avoidable too (2026-11-23): a health pickup follows a hurt, so
 # within a rollout the two always pull apart (the aim drill stopped on it).
+# fall|health too (2026-12-17, the user's): both rare, so a check often has one sequence
+# with each, a drop and a stimpack at its foot together; their gradients then are one
+# vector, negated (-0.99999 between checks near 0), and the waypoint drill stopped on it.
 CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable")),
-                 frozenset(("health", "hit_avoidable"))}
+                 frozenset(("health", "hit_avoidable")),
+                 frozenset(("fall", "health"))}
+# CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable")),
+#                  frozenset(("health", "hit_avoidable"))}   (before 2026-12-17)
 # CONFLICT_SKIP = {frozenset(("hit_avoidable", "hit_unavoidable"))}   (before 2026-11-23)
 
 
@@ -699,8 +705,10 @@ def add_learn_args(p) -> None:
     # p.add_argument("--lr", type=float, default=2.5e-4)
     # p.add_argument("--lr", type=float, default=1.5e-4, action=_Given,   # 2026-12-06: KL had climbed to 0.020, clipfrac 0.20 (2.5e-4 before)
     #                help="Adam step size (default 1.5e-4; a resumed run keeps its checkpoint's unless given)")
-    p.add_argument("--lr", type=float, default=7e-5, action=_Given,   # 2026-12-15: the lr stage1 has run at; KL 0.030, clipfrac 0.25 even there (1.5e-4 before)
-                   help="Adam step size (default 7e-5; a resumed run keeps its checkpoint's unless given)")
+    # p.add_argument("--lr", type=float, default=7e-5, action=_Given,   # 2026-12-15: the lr stage1 has run at; KL 0.030, clipfrac 0.25 even there (1.5e-4 before)
+    #                help="Adam step size (default 7e-5; a resumed run keeps its checkpoint's unless given)")
+    p.add_argument("--lr", type=float, default=5e-5, action=_Given,   # 2026-12-17, the user's: the lr stage1 has run at since 2026-12-16 (7e-5 before)
+                   help="Adam step size (default 5e-5; a resumed run keeps its checkpoint's unless given)")
     # p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--epochs", type=int, default=3)   # 2026-11-27: at 4 the clip fraction reached 0.4 and accuracy oscillated (4 before)
     p.add_argument("--minibatch", type=int, default=4096,   # 8192 before 2026-11-20
