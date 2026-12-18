@@ -1546,7 +1546,11 @@ class DiabloDoomEnv(gym.Env):
                     self._combat_stats[2] += 1
             if e.get("event") == "shot":
                 self._combat_stats[0] += 1
-                self._combat_stats[1] += bool(e.get("hit"))
+                # A projectile's hit counts once, at its proj_end (2026-12-17): one exploding on its
+                # first tic (point-blank) also set the shot's hit, counted twice, and the console's
+                # hitscan hit (hits less projectile hits) went over 1.
+                # self._combat_stats[1] += bool(e.get("hit"))
+                self._combat_stats[1] += bool(e.get("hit")) and not e.get("proj")
                 if "pellets" in e:
                     self._pellets_ok = True
                 if (rc.aim_per_pellet and rc.aim and int(e.get("pellets", 0)) > 0
