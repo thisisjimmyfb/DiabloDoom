@@ -13,6 +13,10 @@ import numpy as np
 
 # ITU-R BT.601 luma weights.
 _LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+# The waypoint's palette index on the policy's map (2026-12-15, the engine's
+# WP_POLICY_INDEX, am_map.c): Preprocessor(mark=) makes it 255 under any palette
+# tint and every other index at most 254, so 255 on the map is the waypoint alone.
+MAP_WP_INDEX = 4
 
 
 # Depth code (2026-11-22): near bright. 255 outside the 3D view (status bar)
@@ -101,9 +105,10 @@ class Preprocessor:
     behind it; an average would blend them)."""
 
     def __init__(self, src_w: int = 320, src_h: int = 200, width: int = 84, height: int | None = None,
-                 depth: bool = False):
+                 depth: bool = False, mark: int | None = None):
         self.width, self.height = width, height or width
         self.depth = depth
+        self.mark = mark                  # a palette index always 255, every other at most 254 (MAP_WP_INDEX)
         self._iy, self._wy = _sparse(_area_matrix(src_h, self.height))   # height x ky
         self._ix, self._wx = _sparse(_area_matrix(src_w, self.width))    # width x kx
         self._sy = _support(_area_matrix(src_h, self.height))
@@ -112,6 +117,9 @@ class Preprocessor:
     def __call__(self, pix: np.ndarray, pal: np.ndarray, depth: np.ndarray | None = None) -> np.ndarray:
         # Palette -> luma per index (256 entries), then look up per pixel.
         luma_pal = (pal.astype(np.float32) * _LUMA).sum(axis=1)
+        if self.mark is not None:
+            luma_pal = np.minimum(luma_pal, 254.0)
+            luma_pal[self.mark] = 255.0
         gray = luma_pal[pix]                                          # H x W
         rows = (gray[self._iy] * self._wy[:, :, None]).sum(axis=1)   # height x W
         small = (rows[:, self._ix] * self._wx[None]).sum(axis=2)     # height x width

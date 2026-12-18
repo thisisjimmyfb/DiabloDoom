@@ -24,7 +24,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .engine import Engine, EngineConfig, EngineError
-from .obs import FrameStack, Preprocessor, stack_channels
+from .obs import MAP_WP_INDEX, FrameStack, Preprocessor, stack_channels
 
 # SPEC.md §5.2. Index = action id. A decision every game tic
 # (2026-11-15): each action is the keys held for the next tic, the way a
@@ -251,7 +251,8 @@ class RewardConfig:
     # actions ran backward, 2-8% forward). 1 turns it off.
     waypoint_facing_min: float = 0.25
     # waypoint_look_approach: float = 0.03   # 0.01 before 2026-11-24 (a full approach paid ~1.9, less than turning to it cost)
-    waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
+    # waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
+    waypoint_look_approach: float = 0.06   # x4 (2026-12-15, the user's call): flat at about -10 a waypoint-drill rollout for 5000 iterations, a running step worth at most 0.25 against the rest
     # waypoint_next_approach: float = 0.015   # toward the route's next waypoint, the darker marker (2026-11-30); removed 2026-12-03, the next is no longer drawn
     waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost)
     # Every term is in points, the one-off terms (immediate, below) too (late
@@ -770,7 +771,8 @@ class EnvConfig:
     # drill_door_max: int = 384
     # The waypoint drill's practice items (ITEMS): mean tics between them
     # and the unique share, percent.
-    drill_item_tics: int = 175
+    # drill_item_tics: int = 175
+    drill_item_tics: int = 0          # none (2026-12-14, the user's call): items pulled the drill off its waypoints (loot ~+11 a rollout)
     # Damaging floors in the waypoint drill (2026-12-04): this share of its
     # rollouts (by seed) start teleported to a damaging floor's edge, facing it
     # (the engine's SPOT HURT, drill_hurt_dist units out), the route (which
@@ -1011,7 +1013,9 @@ class DiabloDoomEnv(gym.Env):
                 if not self.engine.map_ofs:
                     raise EngineError("EnvConfig.map: this engine has no automap plane (shm before v3): rebuild it")
                 # self._map_pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height)   (before shm v4)
-                self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height)
+                # self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height)   (before the 1-pixel waypoint, 2026-12-15)
+                self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height,
+                                             mark=MAP_WP_INDEX)
 
         slot = opts.get("slot")
         if slot is None and self.cfg.start_slots:

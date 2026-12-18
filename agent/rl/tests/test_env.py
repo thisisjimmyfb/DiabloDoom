@@ -22,7 +22,7 @@ VECTOR_STEPS = 1000       # throughput: steps per instance
 MOVES = list(range(len(ACTIONS)))
 
 
-from env.obs import stack_channels  # noqa: E402
+from env.obs import MAP_WP_INDEX, Preprocessor, stack_channels  # noqa: E402
 
 
 def make_env(**kw) -> DiabloDoomEnv:
@@ -2390,6 +2390,8 @@ def test_map_channel():
         assert (e.engine.map_w, e.engine.map_h) == (e.cfg.width, e.cfg.height)
         _, pal, _ = e.engine.frame()
         luma = np.clip((pal.astype(np.float32) * np.array([0.299, 0.587, 0.114], np.float32)).sum(axis=1) + 0.5, 0, 255)
+        luma = np.minimum(luma, 254.0)      # the waypoint's index alone is 255 (MAP_WP_INDEX, 2026-12-15)
+        luma[MAP_WP_INDEX] = 255.0
         assert np.abs(luma[e.engine.automap()].astype(np.uint8).astype(int) - obs[-1]).max() <= 1, "no resize"
         before = obs[-1].copy()
         assert (before > 0).sum() > 50, "the seen walls"
@@ -2492,6 +2494,56 @@ def test_hurt_dist():
                 break
         assert e.state.get("hurt_floor") and e.state["hurt_dist"] == 0 and info["threat"][0] == 1.0, dists
         assert all(b <= a + 1 for a, b in zip(dists, dists[1:])), dists
+    finally:
+        e.close()
+
+
+def test_map_waypoint_mark():
+    """The policy's map waypoint (2026-12-15): Preprocessor(mark=MAP_WP_INDEX)
+    makes that palette index 255 and every other at most 254, under any
+    palette -- a tinted one (pain, pickup) included, where white comes out
+    darker and another colour may be brighter. No game needed."""
+    rng = np.random.default_rng(0)
+    pal = rng.integers(0, 256, (256, 3)).astype(np.uint8)
+    pal[MAP_WP_INDEX] = (90, 10, 10)            # the mark, tinted dark red
+    pal[7] = (255, 255, 255)                    # another index brighter than it
+    pix = rng.integers(0, 256, (80, 128)).astype(np.uint8)
+    pix[pix == MAP_WP_INDEX] = 7
+    pix[40, 64] = MAP_WP_INDEX
+    out = Preprocessor(128, 80, 128, 80, mark=MAP_WP_INDEX)(pix, pal)
+    assert out[40, 64] == 255 and (out == 255).sum() == 1
+    plain = Preprocessor(128, 80, 128, 80)(pix, pal)
+    assert plain[pix == 7].min() == 255 and plain[40, 64] < 255, "without mark, the palette decides"
+
+
+@pytest.mark.game
+def test_map_waypoint_pixel():
+    """The engine draws the waypoint on the policy's map as one pixel of
+    MAP_WP_INDEX (2026-12-15): the map channel's only 255, where the waypoint
+    lies relative to the player (egocentric, facing up, the map's units a pixel)."""
+    e = make_env(map=True, max_tics=100000, waypoints=True, drill_hurt_share=0.0,
+                 engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        e.reset(options={"seed": 0, "type": "waypoint"})
+        seen = 0
+        for _ in range(200):
+            obs, *_ = e.step(ACTIONS.index("PRESS L"))
+            d = e.state
+            wp = d.get("waypoint")
+            if not wp or "x" not in d:
+                continue
+            hits = np.argwhere(obs[-1] == 255)
+            dx, dy = wp[0] - d["x"], wp[1] - d["y"]
+            a = np.radians(d["angle"])
+            fwd, right = dx * np.cos(a) + dy * np.sin(a), dx * np.sin(a) - dy * np.cos(a)
+            upp = 2560 / e.engine.map_w                       # the map's units a pixel (RL_MAP_UPP)
+            col, row = e.engine.map_w / 2 + right / upp, e.engine.map_h / 2 - fwd / upp
+            if not (1 <= col < e.engine.map_w - 1 and 1 <= row < e.engine.map_h - 1):
+                continue
+            assert len(hits) == 1, hits
+            assert abs(hits[0][0] - row) <= 1.5 and abs(hits[0][1] - col) <= 1.5, (hits, row, col)
+            seen += 1
+        assert seen > 20, "a waypoint on the map most steps"
     finally:
         e.close()
 

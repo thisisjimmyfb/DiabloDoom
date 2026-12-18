@@ -1616,8 +1616,15 @@ void AM_drawMarks(void)
 #define WP_DISC_H 6
 // The policy's map (AM_DrawOffscreen at the policy's size, 2026-12-14): a 3 x 3
 // square there, where 7 x 6 was 2.8 x 2.4 policy pixels after the env's resize.
-#define WP_DISC_SMALL 3
-static int wp_disc_w = WP_DISC_W, wp_disc_h = WP_DISC_H;
+// #define WP_DISC_SMALL 3
+// One pixel since 2026-12-15 (the user's): the 3 x 3 square hid the walls beside it,
+// a turn's gap, and its gray (111) was a wall colour's too (GRAYS+3). Drawn in
+// palette index 4 (white in Doom's and Freedoom's PLAYPAL, no wall's colour); the
+// env's map preprocessing (obs.MAP_WP_INDEX) makes that index 255 under any palette
+// tint and every other colour at most 254, so 255 is the waypoint alone.
+#define WP_DISC_SMALL 1
+#define WP_POLICY_INDEX 4
+static int wp_disc_w = WP_DISC_W, wp_disc_h = WP_DISC_H, wp_disc_color = -1;
 static void AM_drawWaypoint(void)
 {
     int wx, wy, fx, fy, i, j;
@@ -1638,7 +1645,8 @@ static void AM_drawWaypoint(void)
         return;
     for (j = 0; j < wp_disc_h; j++)
         for (i = 0; i < wp_disc_w; i++)
-            fb[(fy + j) * f_w + fx + i] = D_Color(DC_WP_CORE);
+            // fb[(fy + j) * f_w + fx + i] = D_Color(DC_WP_CORE);   (the policy's map too, until 2026-12-15)
+            fb[(fy + j) * f_w + fx + i] = wp_disc_color >= 0 ? wp_disc_color : D_Color(DC_WP_CORE);
     // The circle's test, per pixel: dx = 2i+1-W, dy = 2j+1-H, drawn where
     // dx*dx*H*H + dy*dy*W*W <= W*W*H*H.
     // V_DrawFilledBox(fx - 3, fy - 3, 7, 7, D_Color(DC_WP_EDGE));
@@ -1695,10 +1703,14 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     // policy nothing; it covered the waypoint and walls right at the player.
     // AM_drawFilledArrow(plr->mo->x, plr->mo->y, plr->mo->angle, WHITE, 7, 3);   // 24, 9 before   (the arrow, until 2026-12-09)
     if (w < SCREENWIDTH)
+    {
         wp_disc_w = wp_disc_h = WP_DISC_SMALL;
+        wp_disc_color = WP_POLICY_INDEX;
+    }
     AM_drawWaypoint();
     wp_disc_w = WP_DISC_W;
     wp_disc_h = WP_DISC_H;
+    wp_disc_color = -1;
 
     V_RestoreBuffer();
     fb = old_fb;
