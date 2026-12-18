@@ -785,6 +785,16 @@ class EnvConfig:
     drill_hurt_share: float = 0.3
     drill_hurt_dist: tuple = (48, 128)
     drill_player_hp: int = 10
+    # Random route targets (2026-12-17, the user's): from the map start the route to the
+    # nearest unvisited room was the same path every time, and the policy learned the
+    # paths, not the waypoint (no reach on waypoints off them). This share of the
+    # waypoint drill's rollouts (by seed) start with each sector marked visited with
+    # probability drill_wp_random_visit (VISIT), so their routes lead to other rooms:
+    # at 0.5 a small sector next to the start (a step, a light strip) was still
+    # unvisited and every route the same one hop; at 0.95 some E1M1 starts had none.
+    drill_wp_random_share: float = 0.5
+    # drill_wp_random_visit: float = 0.5
+    drill_wp_random_visit: float = 0.9
     # The aim drill's (2026-11-22): the player's damage to its monster, percent.
     # aim_drill_damage: int = 10
     aim_drill_damage: int = 100       # full (2026-11-28): the game's own damage; aim_drill_hp makes it last instead (10 % before)
@@ -922,6 +932,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
         self._ambush = False                 # an aim or melee drill rollout with an ambush monster (EnvConfig.drill_ambush_share)
+        self._wp_random = False              # a waypoint drill rollout with random route targets (EnvConfig.drill_wp_random_share)
         self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
         self._wp_reset = None                # the frontier waypoint a pending reset replaces
         self._wp_resets = 0                  # frontier waypoints placed again, left behind (frontier_reset_slack)
@@ -1081,6 +1092,8 @@ class DiabloDoomEnv(gym.Env):
             self._gun_line = None
         self._ambush = (self._type in ("aim", "melee")
                         and (int(rng_seed) * 2654435761 % 1000) / 1000.0 < self.cfg.drill_ambush_share)
+        self._wp_random = (self._type == "waypoint"
+                           and (int(rng_seed) * 3735928559 % 1000) / 1000.0 < self.cfg.drill_wp_random_share)
         ambush = (" AMBUSH {} {} {} {}".format(*self.cfg.drill_ambush_first, *self.cfg.drill_ambush_wait)
                   if self._ambush else "")
         if self._drill:
@@ -1108,6 +1121,14 @@ class DiabloDoomEnv(gym.Env):
             if (int(rng_seed) * 2246822519 % 1000) / 1000.0 < self.cfg.drill_hurt_share:
                 lo, hi = self.cfg.drill_hurt_dist
                 d, _ = self.engine.command(f"SPOT HURT {int(rng_seed)} {lo} {hi} 20")
+            if self._wp_random:
+                vis = self.visited()
+                if vis:
+                    rng = np.random.default_rng(int(rng_seed) * 7 + 11)
+                    bits = rng.random(4 * len(vis)) < self.cfg.drill_wp_random_visit
+                    hx = "".join("0123456789abcdef"[int(bits[4 * i:4 * i + 4] @ (1, 2, 4, 8))] for i in range(len(vis)))
+                    for off in range(0, len(hx), 200):
+                        d, _ = self.engine.command(f"VISIT {off} {hx[off:off + 200]}")
         elif self._type == "id":
             # No items; every sector visited, so a teleport never pays a room.
             d, _ = self.engine.command("ITEMS 0")
@@ -1701,6 +1722,7 @@ class DiabloDoomEnv(gym.Env):
         info["hurt_edges"] = list(self._hurt_edges)
         info["drill_wp"] = self._drill_wp
         info["ambush"] = self._ambush
+        info["wp_random"] = self._wp_random
         info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)

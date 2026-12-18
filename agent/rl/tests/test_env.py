@@ -2548,6 +2548,33 @@ def test_hurt_dist():
 
 
 @pytest.mark.game
+def test_drill_wp_random():
+    """drill_wp_random_share (2026-12-17): a waypoint drill rollout so marked starts
+    with random sectors visited, so its route leads elsewhere than the usual one from
+    the map start: more sectors visited, and the first waypoints differ by seed where
+    the unmarked rollouts' are all the same."""
+    firsts, sectors = {}, {}
+    for share in (0.0, 1.0):
+        e = make_env(max_tics=100000, waypoints=True, drill_hurt_share=0.0, drill_wp_random_share=share,
+                     engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
+        try:
+            for seed in range(4):
+                _, info = e.reset(options={"seed": seed, "type": "waypoint"})
+                assert info.get("wp_random", e._wp_random) == (share == 1.0)
+                sectors[share, seed] = e.state["sectors"]
+                for _ in range(3):
+                    e.step(ACTIONS.index("PRESS W"))
+                    if e.state.get("waypoint"):
+                        break
+                firsts[share, seed] = tuple(e.state["waypoint"][:2])
+        finally:
+            e.close()
+    assert len({firsts[0.0, s] for s in range(4)}) == 1, firsts
+    assert len({firsts[1.0, s] for s in range(4)}) > 1, firsts
+    assert all(sectors[1.0, s] > sectors[0.0, s] for s in range(4)), sectors
+
+
+@pytest.mark.game
 def test_drill_ambush():
     """drill_ambush_share (2026-12-16): an ambush rollout of the aim drill has one more
     monster, behind the player where there is room, the one drill monster that attacks;

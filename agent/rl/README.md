@@ -295,6 +295,10 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     2026-11-29 engine routes along the walking path to the next room, doors
     included, as eval's (in view before, which never led through a closed door)
     -- and no practice items since 2026-12-14 (frequent, half uniques, before).
+    Half its rollouts (`drill_wp_random_share`, 2026-12-17) start with 90% of
+    the sectors marked visited (`drill_wp_random_visit`), so their routes lead
+    to random rooms: from the start alone the policy learned the paths, not
+    the waypoint. `rollouts.jsonl` marks these rollouts `wp_random`.
   - `id`, the id drill (2026-11-30): every map, monsters
     hidden, no waypoints or items, every sector visited; a 1-second scene after
     another (`id_scene_tics`), the player teleported in front of one
