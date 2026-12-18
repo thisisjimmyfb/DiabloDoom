@@ -55,6 +55,10 @@ else
 fi
 GAME="${GAME:-$REPO/build/src/chocolate-doom}"
 GAME_LOG="${GAME_LOG:-/tmp/doom_hourly.log}"
+# Written by pull_and_rebuild when the run will NOT be on pushed code (pull
+# failed, dirty tree, rebuild failed); launch_driver stamps it into the run
+# log so the report labels a stale-code run instead of continuing silently.
+STALE_MARKER="/tmp/doom_stale_code.txt"
 # Screenshots: /tmp on Muse VMs (ephemeral), $HOME/doomshots on local machines.
 if [[ "${JARVIS_FQDN:-}" == *"metaaivm.com"* ]]; then
     SHOTDIR="${SHOTDIR:-/tmp/doomshots}"
@@ -201,12 +205,14 @@ stage_state_get() { # key -> value or empty
 
 pull_and_rebuild() {
     cd "$REPO"
-    local before after last_built
+    local before after last_built stale="" dirty
     last_built=$(cat "$REPO/build/.built_head" 2>/dev/null || echo "none")
     before=$(git rev-parse HEAD)
     echo "[$(date)] Pulling from GitHub..." >> "$LOG"
     if git pull --rebase 2>> "$LOG"; then
         after=$(git rev-parse HEAD)
+        dirty=$(git status --porcelain --untracked-files=no)
+        [ -n "$dirty" ] && stale="dirty tree at $after: $(echo "$dirty" | tr '\n' ';')"
         # Rebuild if the pull moved HEAD, OR if local commits (pushed from this
         # VM) left the binary behind — pull never moves HEAD for those.
         if [ "$before" != "$after" ] || [ "$after" != "$last_built" ]; then
@@ -228,6 +234,7 @@ pull_and_rebuild() {
             else
                 echo "[$(date)] Rebuild FAILED, restoring backup" >> "$LOG"
                 cp ~/workspace/chocolate-doom.farm-backup "$GAME" 2>/dev/null || true
+                stale="rebuild failed at $after, restored backup binary"
             fi
             cd "$REPO"
         else
@@ -235,6 +242,14 @@ pull_and_rebuild() {
         fi
     else
         echo "[$(date)] git pull failed, continuing with existing binary" >> "$LOG"
+        stale="git pull failed, running existing code at $(git rev-parse HEAD)"
+        dirty=$(git status --porcelain --untracked-files=no)
+        [ -n "$dirty" ] && stale="$stale; dirty tree: $(echo "$dirty" | tr '\n' ';')"
+    fi
+    if [ -n "$stale" ]; then
+        echo "[$(date)] $stale" > "$STALE_MARKER"
+    else
+        rm -f "$STALE_MARKER"
     fi
 }
 
@@ -538,6 +553,9 @@ launch_driver() {
     # shellcheck disable=SC2206
     [ -n "$POLICY_ARGS" ] && args+=($POLICY_ARGS)
     rm -f "$CMDFILE"
+    if [ -f "$STALE_MARKER" ]; then
+        echo "[pull] STALE CODE: $(cat "$STALE_MARKER")" >> "$GAME_LOG"
+    fi
     echo "[$(date)] Launching the policy driver: ${args[*]}" >> "$LOG"
     if [ "${1:-}" = detached ]; then
         # drive_loop's: its own session, so it outlives this call (the VLM's turn).
