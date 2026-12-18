@@ -411,7 +411,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   `--eval-episodes` rollouts on each eval map from a fixed start, scored with
   the training rewards but no portal or key goal and `--eval-max-tics`
   (4200), so sectors compare across versions.
-- **Overlap:** `--overlap` runs each update on the GPU while the games play
+- **Overlap:** `--overlap` (on by default since 2026-12-17; `--no-overlap` turns it off) runs each update on the GPU while the games play
   the next batch with the weights from before the update, so batches are one
   version old (`lag` 1 in `metrics.jsonl`). The update is then decoupled PPO
   (2026-12-13; the clipped ratio alone before, which clipped twice as much):

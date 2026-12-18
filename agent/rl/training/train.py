@@ -73,9 +73,11 @@ def parse_args():
     p.add_argument("--eval-every", type=int, default=0,
                    help="also a held-out eval every N updates; 0 (default): only at the start and end of "
                         "the run (--eval-maps '' turns evals off; nothing in training reads them)")
-    p.add_argument("--overlap", action="store_true",
+    # p.add_argument("--overlap", action="store_true", ...)   (off by default until 2026-12-17)
+    p.add_argument("--overlap", action=argparse.BooleanOptionalAction, default=True,
                    help="update on the GPU while the games play the next batch with the weights from "
-                        "before the update (batches one version old; the clipped ratio allows for it)")
+                        "before the update (batches one version old; the clipped ratio allows for it); "
+                        "default on (2026-12-17), --no-overlap plays and updates in turn")
     p.add_argument("--capture-envs", type=int, default=0,
                    help="training envs per IWAD (the first of each) that record continuous replay "
                         "segments into <run-dir>/replays/env<i>_<IWAD>/ (default 0: none; "
