@@ -72,7 +72,7 @@ import numpy as np
 
 from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
 from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
-from env.env import EXPLORE, USE, USE_PRESS  # noqa: E402
+from env.env import EXPLORE, GUN_NAMES, USE, USE_PRESS, action_fires  # noqa: E402
 from env.obs import MAP_WP_INDEX, MAP_WP_SIZE, FrameStack, Preprocessor, stack_offsets  # noqa: E402
 
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
@@ -139,16 +139,19 @@ def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor
 
 
 def act(policy: Policy, obs, priv, h: torch.Tensor, device: torch.device,
-        temperature: float = 1.0) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        temperature: float = 1.0, logits_out: list | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """One decision for a batch: (keys [N, N_KEYS] 0/1, their log-prob [N],
     ACTIONS indices [N], the GRU's next state [N, CORE]), on the device, from
-    its state h (2026-12-13). priv only feeds the value head, which acting doesn't use."""
+    its state h (2026-12-13). priv only feeds the value head, which acting doesn't use.
+    logits_out (2026-12-17, the fire log): the keys' logits appended to it."""
     with torch.no_grad():
         # logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
         #                       h.to(device))   (fp32, before 2026-12-15)
         logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
                               h.to(device), bf16=ACT_BF16 and device.type == "cuda")
         keys = pick_keys(logits, temperature)
+        if logits_out is not None:
+            logits_out.append(logits)
         return keys, key_logp(logits, keys), keys_to_actions(keys), h
 
 
@@ -229,15 +232,65 @@ class OnnxPolicy:
 def decide(policy, obs: np.ndarray, d: dict, device, temperature: float, rng: np.random.Generator,
            memory: "Observer") -> int:
     """One live decision's ACTIONS index, from a Policy (act) or an OnnxPolicy
-    (numpy); memory.h is the GRU's state (2026-12-13), carried to the next."""
+    (numpy); memory.h is the GRU's state (2026-12-13), carried to the next;
+    memory.p_fire the fire key's probability at this temperature (2026-12-17, the fire log)."""
     if memory.h is None:
         memory.h = policy.initial_state(1, device)
     if isinstance(policy, OnnxPolicy):
         logits, memory.h = policy.logits(obs[None], memory.h)
+        memory.p_fire = fire_prob(float(logits[0, _K["CTRL"]]), temperature)
         return int(keys_to_actions_np(pick_keys_np(logits, temperature, rng))[0])
+    # _, _, a_t, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
+    #                           memory.h, device, temperature)   (before the fire log, 2026-12-17)
+    out = []
     _, _, a_t, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
-                              memory.h, device, temperature)
+                              memory.h, device, temperature, logits_out=out)
+    memory.p_fire = fire_prob(float(out[0][0, _K["CTRL"]]), temperature)
     return int(a_t[0])
+
+
+def fire_context(d: dict) -> str:
+    """The state a fire press acted on, for the fire log: the gun, what is on screen, the
+    nearest monster in line of sight (any direction), the last attack on the player, hp."""
+    def rel(v):
+        return "?" if v is None else f"{'L' if v >= 0 else 'R'}{abs(v):.0f}"
+    view = d.get("view_foe_dist", -1)
+    foe = d.get("foe_dist", -1)
+    age = d.get("attack_age", -1)
+    return (f"{GUN_NAMES.get(d.get('weapon'), d.get('weapon'))}"
+            + (" reloading" if d.get("reload") else "")
+            + f" | on screen: {'yes' if d.get('monstervis') else 'no'}"
+            + (f", aimed {view} {rel(d.get('view_foe_rel'))}" if view is not None and view >= 0 else "")
+            + (f" | nearest in sight {foe} {rel(d.get('foe_rel'))} {'awake' if d.get('foe_awake') else 'asleep'}"
+               if foe is not None and foe >= 0 else " | none in sight")
+            + (f" | attacked {age / 35:.1f} s ago" if age is not None and 0 <= age < 35 * 30 else "")
+            + f" | hp {d.get('hp')} at ({d.get('x')},{d.get('y')})")
+
+
+def fire_log(log, burst, fires: bool, d: dict, tics: int, p_fire) -> list | None:
+    """--log-fire (2026-12-17, the user's: plasma spraying with nothing in view in the
+    Muse VM run): a [fire] line when a run of fire presses starts, with the state the
+    first acted on (fire_context) and the fire probability, and one when it ends: its
+    presses, how many had a monster on screen, the highest probability. Returns the burst."""
+    if fires:
+        if burst is None:
+            log(f"[fire] {tics / 35:7.1f} s  p {p_fire if p_fire is not None else float('nan'):.2f}  {fire_context(d)}")
+            burst = [tics, 0, 0, 0.0]
+        burst[1] += 1
+        burst[2] += bool(d.get("monstervis"))
+        burst[3] = max(burst[3], p_fire or 0.0)
+        return burst
+    if burst is not None:
+        log(f"[fire] {tics / 35:7.1f} s  end: {burst[1]} presses over {(tics - burst[0]) / 35:.1f} s, "
+            f"{burst[2]} with a monster on screen, p up to {burst[3]:.2f}")
+    return None
+
+
+def fire_prob(logit: float, temperature: float) -> float:
+    """The fire key's chance of being on at a temperature, as pick_keys samples it."""
+    if temperature <= 0:
+        return float(logit > 0)
+    return float(1.0 / (1.0 + np.exp(-logit / temperature)))
 
 
 def open_policy(path: Path, device):
@@ -293,6 +346,7 @@ class Observer:
         # self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)   (every frame's gray, until 2026-12-11)
         self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets, policy.obs_gray if policy.obs_depth else None)
         self.h = None
+        self.p_fire = None                  # the last decision's fire probability (decide, 2026-12-17)
 
     def _screen(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()
@@ -664,6 +718,7 @@ class DriveConfig:
     consult_loot_rarity: bool = False  # 2026-12-09: each such pickup asks with Consult.loot_chance(tier)
     consult_full: bool = False        # 2026-12-11: a pickup failing on a full backpack asks
     verbose: bool = False             # a line a decision
+    log_fire: bool = True             # [fire] lines at each run of fire presses (fire_log, 2026-12-17)
 
 
 @dataclass
@@ -737,6 +792,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     dropped = 0
     start_sectors = d.get("sectors", 0)
     seeing = False
+    burst = None                      # the fire log's current burst: [first tics, presses, on screen, max p] (2026-12-17)
     # (automatic waypoints -- engine routes, WAYPOINT RANDOM -- were set here until
     # 2026-12-03: training's now, training/autowaypoint.py, through cfg.before_action)
     act_rng = np.random.default_rng([cfg.seed or 0, 1])   # a .onnx policy's key sampling (torch's RNG for a .pt)
@@ -861,6 +917,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     break
                 continue
             dropped = 0
+            if cfg.log_fire:
+                burst = fire_log(log, burst, action_fires(ACTIONS[a]), d, res.tics, obs_maker.p_fire)
             if cfg.delay:
                 time.sleep(cfg.delay)
             line = ACTIONS[a]
@@ -1054,6 +1112,9 @@ def parse_args(argv=None):
     p.add_argument("--max-decisions", type=int, default=0)
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--verbose", action="store_true", help="a line a decision")
+    p.add_argument("--log-fire", action=argparse.BooleanOptionalAction, default=True,
+                   help="a [fire] line when a run of fire presses starts (the gun, a monster on screen or not, the "
+                        "nearest in sight, the last attack, the fire probability) and one when it ends (default: on)")
     return p.parse_args(argv)
 
 
@@ -1100,7 +1161,8 @@ def main(argv=None) -> int:
                        seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
                        consult_loot=args.consult_loot, consult_loot_rarity=args.consult_loot_rarity,
-                       consult_full=args.consult_full, verbose=args.verbose)
+                       consult_full=args.consult_full, verbose=args.verbose,
+                       log_fire=args.log_fire)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))
     log(f"[drive] stopped after {res.n} decisions ({res.tics / 35:.0f} s): {res.why}; deaths {res.deaths}, "
