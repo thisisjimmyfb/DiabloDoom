@@ -17,7 +17,7 @@ their own best.
   at decorations). A key's best decays by `decay` an update, so one lucky
   window doesn't set a bar that can never be met again. A best counts as at
   least the key's `FLOOR` (2026-12-01), so a value near zero reads as
-  collapsed, not as noise against a best near zero (id's and fence's right
+  collapsed, not as noise against a best near zero (id's right
   share against perfect, 2026-12-10: random firing scores 0.5). Health is
   current / best, capped at 1, per environment against that environment's own
   best (its decay only while it is played, so a map back in the rotation meets
@@ -42,7 +42,7 @@ from env.env import GUN_NAMES
 
 PROJ_GUNS = ("rocket", "plasma", "bfg")
 # The least a key's best counts as: aim and melee hits a rollout, proj shots a
-# rollout (per gun), waypoint reach share; id's and fence's right share against
+# rollout (per gun), waypoint reach share; id's right share against
 # perfect (2026-12-10: relative, it read healthy at 0.5, no discrimination at all).
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}   (until 2026-12-04)
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
@@ -56,8 +56,6 @@ FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
 #             ("mesh", "fire", False))    (mesh scenes, 2026-12-09; to the fence drill later that day)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
             ("decor", "use", False), ("decor", "fire", False))    # USE on a plain wall is free since 2026-12-04
-# The fence drill's (2026-12-09): fire at the monster behind a fence, not at an empty one.
-FENCE_RIGHT = (("fencemonster", "fire", True), ("fence", "fire", False))
 
 
 def env_key(r: dict) -> str:
@@ -91,8 +89,7 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
             wp = r.get("waypoints") or [0, 0]
             c["set"] = c.get("set", 0) + wp[0]
             c["reached"] = c.get("reached", 0) + wp[1]
-        # elif t == "id":   (before the fence drill, 2026-12-09)
-        elif t in ("id", "fence"):
+        elif t == "id":
             for kind, v in (r.get("scenes") or {}).items():
                 c[f"{kind}_n"] = c.get(f"{kind}_n", 0) + v[0]
                 c[f"{kind}_use"] = c.get(f"{kind}_use", 0) + v[1]
@@ -113,11 +110,9 @@ def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
         return out
     if t == "waypoint":
         return {"reach": (c.get("reached", 0) / c["set"], n)} if c.get("set") else {}
-    # if t == "id":   (before the fence drill, 2026-12-09)
-    if t in ("id", "fence"):
+    if t == "id":
         parts = []
-        # for kind, act, want in ID_RIGHT:
-        for kind, act, want in (ID_RIGHT if t == "id" else FENCE_RIGHT):
+        for kind, act, want in ID_RIGHT:
             k = c.get(f"{kind}_n", 0)
             if k:
                 share = c.get(f"{kind}_{act}", 0) / k

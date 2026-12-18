@@ -80,6 +80,7 @@ static byte *rl_shm = NULL;
 static uint16_t rl_depth[SCREENWIDTH * SCREENHEIGHT];
 boolean rl_depth_on = false;
 boolean rl_depth_psprite = false;
+boolean rl_depth_skip = false;
 static uint32_t rl_frame_seq = 0;
 
 void RL_Init(void)
@@ -270,6 +271,9 @@ static mobj_t *RL_AimProbe(player_t *p, boolean far)
 }
 
 static mobj_t *RL_NearestFoe(mobj_t *mo, int *dist_out);
+static mobj_t *RL_ViewFoe(mobj_t *mo, int *dist_out);
+static boolean RL_CrossesFence(mobj_t *a, mobj_t *b);
+static int RL_FenceDist(mobj_t *mo);
 
 void RL_PublishFrame(void)
 {
@@ -321,7 +325,7 @@ void RL_DepthCol(int x, int yl, int yh, int scale)
     uint16_t d, *p;
     int w = 1 << detailshift, y, i;
 
-    if (!rl_depth_on || yl > yh || yl < 0 || yh >= viewheight)
+    if (!rl_depth_on || rl_depth_skip || yl > yh || yl < 0 || yh >= viewheight)
         return;
     // A column's scale is projection / distance (R_ScaleFromGlobalAngle).
     d = rl_depth_psprite ? 0 : scale <= 0 ? 0xfffe : RL_DepthUnits(FixedDiv(projection, scale));
@@ -1516,8 +1520,6 @@ static int rl_route_max = 384;      // WAYPOINTS ROUTE's max, for a retarget
 static fixed_t rl_route_z;          // the player's z at the last check
 static int *rl_gfwd;                // RL_RouteFlow's distances from the player, -1 unreachable
 static int rl_gfwd_n;
-static fixed_t rl_gfwd_x, rl_gfwd_y;   // where RL_RouteFlow last ran from
-static void *rl_gfwd_for;
 // WAYPOINT TO (2026-12-08): the asked point, rebuilt toward when the route is
 // lost; the tail, an unreachable asked point set as a plain waypoint once the
 // route to the nearest reachable spot is done (a trial keeps pressing at it).
@@ -2111,9 +2113,6 @@ static void RL_RouteFlow(mobj_t *mo)
         rl_gfwd = malloc(n * sizeof(int));
         rl_gfwd_n = n;
     }
-    rl_gfwd_x = mo->x;
-    rl_gfwd_y = mo->y;
-    rl_gfwd_for = sectors;
     for (k = 0; k < n; k++)
         rl_gfwd[k] = -1;
     heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
@@ -2784,29 +2783,15 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 //             texture -- not to be used;
 //   HURT      the edge of a damaging floor (2026-12-04, the waypoint drill's):
 //             a two-sided line with a damaging floor on one side only, the spot
-//             on the safe side facing it -- to be walked around.
+//             on the safe side facing it -- to be walked around;
+//   FENCE     a see-through fence (RL_Fence; 2026-12-13, the fence-depth probe).
 // Lines: min..max out along the front normal (up to a quarter of the length,
 // at most 24, to the side). Each spot standable, off damaging floors, a straight walk to
 // the object (no step up or drop of more than 24). A spot event: kind, ok,
 // line or thing (type), where, the distance, the candidates. False when none
 // has a spot.
-// enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT };   (before MESH, 2026-12-09)
-enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_MESH };
-static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "mesh" };
-// The line of the last SPOT MESH (2026-12-09), -1 none: drill monsters spawn on its
-// far side until DRILL OFF or a LOAD.
-static int rl_drill_line = -1;
-#define RL_MESH_OPEN   0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
-// #define RL_MESH_BEHIND 384       // (before 2026-12-11)
-#define RL_MESH_BEHIND 160          // its drill monsters at most this far past the line (2026-12-11, the user's: closer, bigger on screen)
-#define RL_MESH_BEHIND_MAX 384      // else this far, where nothing fits nearer (Doom E1M6, Freedoom E1M2, E3M4): the spot's own check
-#define RL_MESH_SLOPE  0.4          // and their middle at most this slope off eye level
-#define RL_MESH_APART  10           // several (DRILL ON AIM ... N): at least this many degrees apart, seen from the player
-#define RL_CAGE_MIN    64           // a cage (RL_Cage) the player is put in: at least this wide and deep
-#define RL_CAGE_MAX    512          // and at most this (Doom E1M3's 896x768 walled yard is no cage)
-#define RL_MESH_DETOUR 2048         // and no walk from the player shorter than this (a 105-tic scene runs about 1750)
-
-static boolean RL_MeshBehindOk(mobj_t *pmo, int line);
+enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE };
+static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "fence" };
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -2825,8 +2810,10 @@ static boolean RL_SwitchTexture(const line_t *li)
     return false;
 }
 
+#define RL_FENCE_OPEN  0.15         // a fence texture's least see-through share (BRNBIGL/R 3-7%, BRNSMALC 18%)
+
 // The share of a texture's pixels drawn see-through as a middle texture
-// (2026-12-09, the fence drill's): a single-patch column is masked, its posts
+// (2026-12-09): a single-patch column is masked, its posts
 // opaque; a column of several patches is a composite, opaque. Cached per texture.
 extern int numtextures;
 extern int *texturewidthmask;
@@ -2870,84 +2857,30 @@ static double RL_TexOpen(int tex)
     return open[tex];
 }
 
+// A middle texture drawn without depth (2026-12-12, the user's): a fence's bars
+// stay in the gray, the depth shows what is behind them.
+boolean RL_DepthSeeThrough(int tex)
+{
+    // -rlfencedepth (2026-12-13, the fence-depth probe): fences draw depth as before 2026-12-12.
+    static int fence_depth = -1;
+    if (fence_depth < 0)
+        fence_depth = M_ParmExists("-rlfencedepth");
+    if (fence_depth)
+        return false;
+    return RL_TexOpen(tex) >= RL_FENCE_OPEN;
+}
+
 // A fence the eye sees through: two-sided, no special, an opening, and a
-// middle texture at least RL_MESH_OPEN see-through.
+// middle texture at least RL_FENCE_OPEN see-through.
 static boolean RL_Fence(line_t *li)
 {
     if (li->backsector == NULL || li->special != 0)
         return false;
-    if (RL_TexOpen(sides[li->sidenum[0]].midtexture) < RL_MESH_OPEN
-        && RL_TexOpen(sides[li->sidenum[1]].midtexture) < RL_MESH_OPEN)
+    if (RL_TexOpen(sides[li->sidenum[0]].midtexture) < RL_FENCE_OPEN
+        && RL_TexOpen(sides[li->sidenum[1]].midtexture) < RL_FENCE_OPEN)
         return false;
     P_LineOpening(li);
     return openrange > 0;
-}
-
-// The heights a fence line's bars are drawn at, seen from pmo's side (as
-// R_RenderMaskedSegRange: its middle texture from the higher floor up, or the
-// lower ceiling down, moved by the row offset; clipped to the opening). False
-// when that side has none.
-static boolean RL_Bars(const line_t *li, mobj_t *pmo, double *bot, double *top)
-{
-    const side_t *sd = &sides[li->sidenum[P_PointOnLineSide(pmo->x, pmo->y, (line_t *) li)]];
-    fixed_t lo = li->frontsector->floorheight > li->backsector->floorheight ? li->frontsector->floorheight
-                                                                             : li->backsector->floorheight;
-    fixed_t hi = li->frontsector->ceilingheight < li->backsector->ceilingheight ? li->frontsector->ceilingheight
-                                                                                 : li->backsector->ceilingheight;
-    if (sd->midtexture == 0)
-        return false;
-    *top = (double) ((li->flags & ML_DONTPEGBOTTOM) ? lo + textureheight[sd->midtexture] : hi) + sd->rowoffset;
-    *bot = *top - textureheight[sd->midtexture];
-    if (*top > hi)
-        *top = hi;
-    if (*bot < lo)
-        *bot = lo;
-    return true;
-}
-
-// A cage (2026-12-10, the user's): start's side of a fence -- the sectors the
-// player could walk to from it (over two-sided lines with no special, not
-// impassable, a step of at most 24 up and 56 headroom) never reaching other (the
-// fence's other side) or a line with a special (a door, lift, switch, teleporter:
-// a way out), at most 32 sectors, their bounding box RL_CAGE_MIN..RL_CAGE_MAX each way.
-static boolean RL_Cage(sector_t *start, sector_t *other)
-{
-    sector_t *q[32];
-    int n = 1, i, j;
-    fixed_t x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
-
-    q[0] = start;
-    for (i = 0; i < n; i++)
-        for (j = 0; j < q[i]->linecount; j++)
-        {
-            line_t *li = q[i]->lines[j];
-            sector_t *o;
-            int k;
-            if (li->v1->x < x0) x0 = li->v1->x;
-            if (li->v1->x > x1) x1 = li->v1->x;
-            if (li->v1->y < y0) y0 = li->v1->y;
-            if (li->v1->y > y1) y1 = li->v1->y;
-            if (li->special != 0)
-                return false;
-            if (li->backsector == NULL || (li->flags & ML_BLOCKING))
-                continue;
-            o = li->frontsector == q[i] ? li->backsector : li->frontsector;
-            if (o->floorheight - q[i]->floorheight > 24 * FRACUNIT
-                || (o->ceilingheight < q[i]->ceilingheight ? o->ceilingheight : q[i]->ceilingheight)
-                   - (o->floorheight > q[i]->floorheight ? o->floorheight : q[i]->floorheight) < 56 * FRACUNIT)
-                continue;
-            if (o == other)
-                return false;
-            for (k = 0; k < n && q[k] != o; k++)
-                ;
-            if (k < n)
-                continue;
-            if (n == 32)
-                return false;
-            q[n++] = o;
-        }
-    return x1 - x0 >= RL_CAGE_MIN * FRACUNIT && y1 - y0 >= RL_CAGE_MIN * FRACUNIT
-           && x1 - x0 <= RL_CAGE_MAX * FRACUNIT && y1 - y0 <= RL_CAGE_MAX * FRACUNIT;
 }
 
 static boolean RL_SpotLineOk(const line_t *li, int kind)
@@ -2978,20 +2911,8 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
       case RL_SPOT_HURT:
         return li->frontsector != NULL && li->backsector != NULL
                && RL_HurtFloor(li->frontsector) != RL_HurtFloor(li->backsector);
-      case RL_SPOT_MESH:
-        // A see-through fence (2026-12-09): two-sided, impassable, a middle
-        // texture (bars, grates), no special. The texture (the front's, else the
-        // back's, the side the spot faces) at least RL_MESH_OPEN see-through (the
-        // fence drill's, later that day: PDUMMY, MARBFACE, GSTONE1 are solid).
-        dx = (li->v2->x - li->v1->x) / (double) FRACUNIT;
-        dy = (li->v2->y - li->v1->y) / (double) FRACUNIT;
-        // return li->frontsector != NULL && li->backsector != NULL && (li->flags & ML_BLOCKING) && li->special == 0
-        //        && (sides[li->sidenum[0]].midtexture != 0 || sides[li->sidenum[1]].midtexture != 0)
-        //        && dx * dx + dy * dy >= 32.0 * 32.0;
-        return li->frontsector != NULL && li->backsector != NULL && (li->flags & ML_BLOCKING) && li->special == 0
-               && RL_TexOpen(sides[li->sidenum[0]].midtexture != 0 ? sides[li->sidenum[0]].midtexture
-                                                                   : sides[li->sidenum[1]].midtexture) >= RL_MESH_OPEN
-               && dx * dx + dy * dy >= 32.0 * 32.0;
+      case RL_SPOT_FENCE:
+        return RL_Fence((line_t *) li) && !RL_HurtFloor(li->frontsector);
     }
     return false;
 }
@@ -3052,7 +2973,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     int count = 0, i, dist = 0, n;
     boolean done = false;
 
-    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_MESH)
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_FENCE)
         return false;
     if (kind == RL_SPOT_DECOR)
     {
@@ -3115,7 +3036,6 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             double x2 = li->v2->x / (double) FRACUNIT, y2 = li->v2->y / (double) FRACUNIT;
             double len = sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)), mx, my, tx, ty, nx, ny;
             sector_t *side;
-            boolean cage = false;
             if (len < 16)
                 continue;
             mx = (x1 + x2) / 2;
@@ -3125,73 +3045,26 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             nx = ty;                        // the front side is the line's right
             ny = -tx;
             side = li->frontsector;
-            if ((kind == RL_SPOT_HURT && RL_HurtFloor(side))
-                || (kind == RL_SPOT_MESH && sides[li->sidenum[0]].midtexture == 0))
+            if (kind == RL_SPOT_HURT && RL_HurtFloor(side))
             {
-                nx = -nx;                   // the safe side; the mesh's textured one
+                nx = -nx;                   // the safe side
                 ny = -ny;
                 side = li->backsector;
-            }
-            // A mesh's cage side (2026-12-10, the user's: in front of a fence the
-            // policy ran off without shooting): the player inside, facing out, the
-            // monsters outside -- when the fence is drawn from in there (a middle
-            // texture is seen only from its own side).
-            if (kind == RL_SPOT_MESH)
-            {
-                int s;
-                for (s = 0; s < 2 && !cage; s++)
-                {
-                    sector_t *me = s ? li->backsector : li->frontsector, *ot = s ? li->frontsector : li->backsector;
-                    if (RL_TexOpen(sides[li->sidenum[s]].midtexture) >= RL_MESH_OPEN && RL_Cage(me, ot))
-                    {
-                        cage = true;
-                        nx = s ? -ty : ty;
-                        ny = s ? tx : -tx;
-                        side = me;
-                    }
-                }
             }
             if (R_PointInSubsector((fixed_t) ((mx + nx * 8) * FRACUNIT), (fixed_t) ((my + ny * 8) * FRACUNIT))->sector
                 != side)
                 continue;
             // At most 24 to the side (len / 4 at first): with the facing on the middle,
             // a spot 44 out stays within USE reach (64) of it (2026-11-30).
-            // if (!RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20, mx, my,
-            //                   min_dist, max_dist, jitter, &r, &dist))
-            //     continue;   (no cages before 2026-12-10)
-            if (!cage && !RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20,
-                                       mx, my, min_dist, max_dist, jitter, &r, &dist))
+            if (!RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20, mx, my,
+                              min_dist, max_dist, jitter, &r, &dist))
                 continue;
-            if (cage)
-            {
-                // Inside: from 24 (clear of the bars) out to max_dist, then
-                // halving the far end -- cages are small.
-                int hi;
-                boolean placed = false;
-                for (hi = max_dist; hi >= 48 && !placed; hi /= 2)
-                    placed = RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20,
-                                          my + ny * 20, mx, my, 24, hi, jitter, &r, &dist);
-                if (!placed)
-                    continue;
-            }
-            // Looking through the bars, not over or under them (2026-12-10:
-            // Freedoom E1M3's pit, the bars from the ledge above it up).
-            if (kind == RL_SPOT_MESH)
-            {
-                double bot, top, eye = (double) mo->z + VIEWHEIGHT;
-                if (!RL_Bars(li, mo, &bot, &top) || eye < bot || eye > top)
-                    continue;
-            }
-            if (kind == RL_SPOT_MESH && !RL_MeshBehindOk(mo, cand[i]))
-                continue;                   // moved, but no room behind: the next moves again
             if (kind == RL_SPOT_DOOROPEN)
                 EV_VerticalDoor(li, mo);    // opening, as the player's own USE would
-            if (kind == RL_SPOT_MESH)
-                rl_drill_line = cand[i];
             RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":%d,\"thing\":-1,"
-                    "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d,\"cage\":%d}",
+                    "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
                     rl_spot_names[kind], cand[i], mo->x >> FRACBITS, mo->y >> FRACBITS,
-                    (int) mx, (int) my, dist, count, cage);
+                    (int) mx, (int) my, dist, count);
             done = true;
         }
         free(cand);
@@ -3483,6 +3356,16 @@ void RL_EmitState(const char *why, int tics)
                 RL_PUT(",\"foe_rel\":%d", rel > 180 ? rel - 360 : rel);
             }
         }
+        // view_foe_dist / view_foe_fence / fence_dist (2026-12-13, the fence-depth
+        // probe): the nearest monster in sight within 40 degrees of the facing
+        // (-1 none) and whether the sight line to it crosses a see-through fence;
+        // the distance along the facing to the first fence before a wall (-1 none).
+        {
+            int vd;
+            mobj_t *vf = RL_ViewFoe(mo, &vd);
+            RL_PUT(",\"view_foe_dist\":%d,\"view_foe_fence\":%s,\"fence_dist\":%d", vd,
+                   vf != NULL && RL_CrossesFence(mo, vf) ? "true" : "false", RL_FenceDist(mo));
+        }
         // attack_age (2026-11-20, the env's combat test for its turn
         // penalty): tics since a monster last began an attack on the
         // player (RL_MonsterAttack), -1 when none has on this level.
@@ -3758,7 +3641,6 @@ void RL_LevelSetup(void)
     rl_drill_aim = 0;
     rl_drill_proj = false;
     rl_drill_still = false;
-    rl_drill_line = -1;
     rl_drill_n = 1;
     rl_items_cmd = -1;       // and ITEMS: back to the launch flag's
     rl_items_unique = -1;
@@ -4192,171 +4074,6 @@ void RL_SpawnTick(void)
 // new one as soon as it dies. A normal monster, not a practice one: it
 // fights, drops loot and counts as a kill.
 
-// The player's walking distance to (x, y) over the path grid (RL_RouteFlow,
-// rerun when the player has moved): of the cells around (x, y) it reaches,
-// the least distance plus the way to (x, y); -1 when it reaches none.
-static int RL_WalkDist(mobj_t *pmo, fixed_t x, fixed_t y)
-{
-    int gx = ((x >> FRACBITS) - rl_gx0) / RL_CELL, gy = ((y >> FRACBITS) - rl_gy0) / RL_CELL, best = -1, k;
-    double b;
-
-    if (RL_PathStart(pmo, &b), rl_gdist == NULL)       // the graph and rl_doorok current
-        return -1;
-    if (rl_gfwd == NULL || rl_gfwd_for != sectors || rl_gfwd_x != pmo->x || rl_gfwd_y != pmo->y)
-        RL_RouteFlow(pmo);
-    for (k = 0; k < 9; k++)
-    {
-        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c, v;
-        double ex, ey;
-        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
-            continue;
-        c = cy * rl_gw + cx;
-        if (rl_gfwd[c] < 0)
-            continue;
-        ex = (RL_CellX(c) - x) / (double) FRACUNIT;
-        ey = (RL_CellY(c) - y) / (double) FRACUNIT;
-        v = rl_gfwd[c] + (int) sqrt(ex * ex + ey * ey);
-        if (best < 0 || v < best)
-            best = v;
-    }
-    return best;
-}
-
-// The player sees the middle of mo's body, not only some of it (P_CheckSight's
-// rule): sight to a 2-unit band at mid-height (2026-12-10: behind Freedoom E1M1's
-// bars, only the heads of monsters down in the courtyard showed over the sill).
-static boolean RL_MidSight(mobj_t *pmo, mobj_t *mo)
-{
-    fixed_t z = mo->z, h = mo->height;
-    boolean ok;
-    mo->z += h / 2 - FRACUNIT;
-    mo->height = 2 * FRACUNIT;
-    ok = P_CheckSight(pmo, mo);
-    mo->z = z;
-    mo->height = h;
-    return ok;
-}
-
-// One drill monster at (x, y), dist units out: fits, in sight, room for it;
-// registered in its slot, awake. Slot -1 (RL_MeshBehindOk's test): removed again.
-// level (behind a mesh): its middle within RL_MESH_SLOPE of the player's eye
-// level, so on screen (the view spans about 0.5 up and down) and in autoaim's reach;
-// its middle in sight (RL_MidSight); and no walk to it shorter than RL_MESH_DETOUR (2026-12-10, the user's: around
-// the fence's end the player could reach the monster, not shoot through).
-// The eye-to-middle line from pmo to mo crosses rl_drill_line, d0 out of dist,
-// within the fence's bars (RL_Bars).
-// 2026-12-10: Freedoom E2M6's railing ringed a platform raised in play, its top
-// at the player's feet, the monster seen over it.
-static boolean RL_ThroughBars(mobj_t *pmo, mobj_t *mo, double d0, int dist)
-{
-    double bot, top, eye = (double) pmo->z + VIEWHEIGHT, mid = (double) mo->z + mo->height / 2, zc;
-
-    if (dist <= 0 || !RL_Bars(&lines[rl_drill_line], pmo, &bot, &top))
-        return false;
-    zc = eye + (mid - eye) * d0 / dist;
-    return zc >= bot && zc <= top;
-}
-
-// static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, fixed_t y, int dist, boolean level)   (before 2026-12-10)
-static boolean RL_DrillPlace(mobj_t *pmo, int slot, mobjtype_t type, fixed_t x, fixed_t y, int dist, boolean level,
-                             double d0)
-{
-    mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
-    int walk;
-
-    if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
-        || mo->subsector->sector->ceilingheight - mo->floorz < mo->height
-        || (level && fabs((mo->z + mo->height / 2 - pmo->z - VIEWHEIGHT) / (double) FRACUNIT) > RL_MESH_SLOPE * dist)
-        || (level && !RL_MidSight(pmo, mo))
-        || (level && !RL_ThroughBars(pmo, mo, d0, dist))
-        || (level && (walk = RL_WalkDist(pmo, x, y)) >= 0 && walk < RL_MESH_DETOUR))
-    {
-        P_RemoveMobj(mo);
-        return false;
-    }
-    if (slot < 0)
-    {
-        P_RemoveMobj(mo);
-        return true;
-    }
-    mo->angle = R_PointToAngle2(x, y, pmo->x, pmo->y);   // facing the player
-    mo->health *= rl_drill_hp;                            // DRILL ... HP <mult> (2026-11-28)
-    mo->target = pmo;
-    // Registered before its see state (2026-11-23): setting the state runs
-    // A_Chase at once, whose RL_NoAttack check missed it (after, before):
-    // the aim drill's monster could start an attack on its first tic.
-    rl_drill_mo[slot] = mo;
-    rl_drill_lost[slot] = 0;
-    P_SetMobjState(mo, mo->info->seestate);
-    if (rl_drill_n > 1)
-        printf("[RL] drill monster %d spawned, %d units\n", slot, dist);
-    T_RefreshTargets();
-    return true;
-}
-
-// Behind rl_drill_line (2026-12-09, SPOT MESH's mesh): on the ray from the
-// player through a point of the line's middle 70%, within view degrees of the
-// facing, so the line is always between; max(near, past the line by the
-// radius + 16)..min(far, behind past it) out, walked back toward the line;
-// RL_MESH_APART degrees from the other drill monsters.
-// static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view)   (before behind, 2026-12-11)
-static boolean RL_TryLineSpawn(mobj_t *pmo, int slot, int near, int far, int view, int behind)
-{
-    static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
-    line_t *li = &lines[rl_drill_line];
-    double px = pmo->x / (double) FRACUNIT, py = pmo->y / (double) FRACUNIT;
-    double x1 = li->v1->x / (double) FRACUNIT, y1 = li->v1->y / (double) FRACUNIT;
-    double x2 = li->v2->x / (double) FRACUNIT, y2 = li->v2->y / (double) FRACUNIT;
-    double face = pmo->angle * (2 * M_PI / 4294967296.0);
-    int attempt, k;
-
-    for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
-    {
-        double t = 0.15 + 0.7 * (RL_SpawnRand() % 1001) / 1000.0;
-        double dx = x1 + (x2 - x1) * t - px, dy = y1 + (y2 - y1) * t - py, d0 = sqrt(dx * dx + dy * dy), lo, hi, d, a;
-        mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
-
-        if (d0 < 1)
-            continue;
-        a = fabs(remainder(atan2(dy, dx) - face, 2 * M_PI)) * 180 / M_PI;
-        for (k = 0; slot >= 0 && k < rl_drill_n; k++)       // apart from the others (2026-12-10): none hidden behind another
-            if (k != slot && rl_drill_mo[k] != NULL && RL_IsLive(rl_drill_mo[k])
-                && fabs(remainder(atan2(dy, dx) - atan2(rl_drill_mo[k]->y / (double) FRACUNIT - py,
-                                                        rl_drill_mo[k]->x / (double) FRACUNIT - px), 2 * M_PI)) * 180 / M_PI
-                   < RL_MESH_APART)
-                break;
-        if (slot >= 0 && k < rl_drill_n)
-            continue;
-        lo = d0 + (mobjinfo[type].radius >> FRACBITS) + 16;
-        if (lo < near)
-            lo = near;
-        // hi = d0 + RL_MESH_BEHIND < far ? d0 + RL_MESH_BEHIND : far;   (before behind, 2026-12-11)
-        hi = d0 + behind < far ? d0 + behind : far;
-        if (a > view || lo > hi)
-            continue;
-        d = lo + RL_SpawnRand() % (unsigned) (hi - (int) lo + 1);
-        for (k = 0; k < 4; k++, d = lo + (d - lo) / 2)
-            if (RL_DrillPlace(pmo, slot, type, (fixed_t) ((px + dx / d0 * d) * FRACUNIT),
-                              (fixed_t) ((py + dy / d0 * d) * FRACUNIT), (int) d, true, d0))
-                return true;
-    }
-    return false;
-}
-
-// A mesh spot (SPOT MESH, later 2026-12-09) with room for the aim drill's
-// monster behind its line, from where the player now stands -- with or without
-// one this scene, so a fence with none behind is never a sign of an empty scene.
-static boolean RL_MeshBehindOk(mobj_t *pmo, int line)
-{
-    int keep = rl_drill_line;
-    boolean ok;
-    rl_drill_line = line;
-    // ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW);   (before behind, 2026-12-11)
-    ok = RL_TryLineSpawn(pmo, -1, 0, RL_DRILL_FAR, RL_AIM_VIEW, RL_MESH_BEHIND_MAX);
-    rl_drill_line = keep;
-    return ok;
-}
-
 static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
 {
     static const mobjtype_t types[] = { MT_POSSESSED, MT_SHOTGUY, MT_TROOP, MT_SERGEANT };
@@ -4365,10 +4082,6 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
     int far = rl_drill_proj ? RL_PROJ_FAR : RL_DRILL_FAR;
     int view = rl_drill_proj ? RL_PROJ_VIEW : rl_drill_aim ? RL_AIM_VIEW : RL_DRILL_VIEW;
 
-    if (rl_drill_line >= 0)      // SPOT MESH's (2026-12-09): behind its line (any distance past it: cages are small), or none
-        // return RL_TryLineSpawn(pmo, slot, 0, far, view);   (before 2026-12-11)
-        return RL_TryLineSpawn(pmo, slot, 0, far, view, RL_MESH_BEHIND)
-               || RL_TryLineSpawn(pmo, slot, 0, far, view, RL_MESH_BEHIND_MAX);
     for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
     {
         int dist = near + (int) (RL_SpawnRand() % (far - near + 1));
@@ -4376,7 +4089,7 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
         angle_t an = pmo->angle + (angle_t) ((int64_t) deg * (ANG90 / 90));
         mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
 
-        if (rl_drill_still && rl_drill_line < 0)   // behind a mesh: frozen, at the aim drill's distances
+        if (rl_drill_still)
         {
             // Melee reach is to the monster's box, so its radius goes on top:
             // the near edge lands RL_STILL_NEAR..RL_STILL_FAR units away, the centre that plus the radius.
@@ -4386,9 +4099,31 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
         }
 
         for (; dist >= near; dist = dist * 3 / 4)
-            if (RL_DrillPlace(pmo, slot, type, pmo->x + dist * finecosine[an >> ANGLETOFINESHIFT],
-                              pmo->y + dist * finesine[an >> ANGLETOFINESHIFT], dist, false, 0))
-                return true;
+        {
+            fixed_t x = pmo->x + dist * finecosine[an >> ANGLETOFINESHIFT];
+            fixed_t y = pmo->y + dist * finesine[an >> ANGLETOFINESHIFT];
+            mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
+
+            if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
+                || mo->subsector->sector->ceilingheight - mo->floorz < mo->height)
+            {
+                P_RemoveMobj(mo);
+                continue;
+            }
+            mo->angle = R_PointToAngle2(x, y, pmo->x, pmo->y);   // facing the player
+            mo->health *= rl_drill_hp;                            // DRILL ... HP <mult> (2026-11-28)
+            mo->target = pmo;
+            // Registered before its see state (2026-11-23): setting the state runs
+            // A_Chase at once, whose RL_NoAttack check missed it (after, before):
+            // the aim drill's monster could start an attack on its first tic.
+            rl_drill_mo[slot] = mo;
+            rl_drill_lost[slot] = 0;
+            P_SetMobjState(mo, mo->info->seestate);
+            if (rl_drill_n > 1)
+                printf("[RL] drill monster %d spawned, %d units\n", slot, dist);
+            T_RefreshTargets();
+            return true;
+        }
     }
     return false;
 }
@@ -4422,7 +4157,6 @@ void RL_Drill(boolean on)
         // Its live monsters removed too (2026-11-30, the id drill's
         // scenes: one left standing would attack once no longer the drill's).
         int i;
-        rl_drill_line = -1;
         for (i = 0; i < RL_DRILL_MAX; i++)
             if (rl_drill_mo[i] != NULL && RL_IsLive(rl_drill_mo[i]))
                 P_RemoveMobj(rl_drill_mo[i]);
@@ -4467,13 +4201,6 @@ boolean RL_NoAttack(mobj_t *actor)
 {
     // return rl_drill && rl_drill_aim && actor != NULL && actor == rl_drill_mo;   (one monster, before 2026-11-23)
     return rl_drill && rl_drill_aim && RL_IsDrillMo(actor);
-}
-
-// DRILL ON AIM ... N <count> (-rlenv, 2026-12-10, the fence drill's): count
-// monsters kept at once (1 to RL_DRILL_MAX), not 1.
-void RL_DrillCountSet(int n)
-{
-    rl_drill_n = n < 1 ? 1 : n > RL_DRILL_MAX ? RL_DRILL_MAX : n;
 }
 
 // DRILL ON AIM <pct> STILL (-rlenv, 2026-11-27, the melee drill): its monsters
@@ -4662,6 +4389,88 @@ static mobj_t *RL_NearestFoe(mobj_t *mo, int *dist_out)
     }
     *dist_out = best;
     return foe;
+}
+
+// The nearest living monster in sight within 2048 units and 40 degrees of the
+// facing (the fence-depth probe's view_foe_dist), or NULL.
+static mobj_t *RL_ViewFoe(mobj_t *mo, int *dist_out)
+{
+    thinker_t *th;
+    int best = -1;
+    mobj_t *foe = NULL;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *m;
+        int dist, rel;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        m = (mobj_t *) th;
+        if (m->player != NULL || m->health <= 0
+            || (m->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
+            || !((m->flags & MF_COUNTKILL) || m->type == MT_SKULL))
+            continue;
+        dist = P_AproxDistance(m->x - mo->x, m->y - mo->y) >> FRACBITS;
+        if (dist > 2048 || (best >= 0 && dist >= best))
+            continue;
+        rel = RL_AngleDeg(R_PointToAngle2(mo->x, mo->y, m->x, m->y) - mo->angle);
+        if (rel > 180)
+            rel -= 360;
+        if (rel < -40 || rel > 40 || !P_CheckSight(mo, m))
+            continue;
+        best = dist;
+        foe = m;
+    }
+    *dist_out = best;
+    return foe;
+}
+
+static boolean rl_trace_fence;
+
+static boolean RL_FenceCross(intercept_t *in)
+{
+    if (in->isaline && RL_Fence(in->d.line))
+    {
+        rl_trace_fence = true;
+        return false;
+    }
+    return true;
+}
+
+static boolean RL_CrossesFence(mobj_t *a, mobj_t *b)
+{
+    rl_trace_fence = false;
+    P_PathTraverse(a->x, a->y, b->x, b->y, PT_ADDLINES, RL_FenceCross);
+    return rl_trace_fence;
+}
+
+#define RL_FENCE_RANGE 2048
+static int rl_fence_dist;
+
+static boolean RL_FenceAhead(intercept_t *in)
+{
+    line_t *li;
+    if (!in->isaline)
+        return true;
+    li = in->d.line;
+    if (RL_Fence(li))
+    {
+        rl_fence_dist = FixedMul(in->frac, RL_FENCE_RANGE * FRACUNIT) >> FRACBITS;
+        return false;
+    }
+    if (li->backsector == NULL)
+        return false;
+    P_LineOpening(li);
+    return openrange > 0;
+}
+
+static int RL_FenceDist(mobj_t *mo)
+{
+    int a = mo->angle >> ANGLETOFINESHIFT;
+    rl_fence_dist = -1;
+    P_PathTraverse(mo->x, mo->y,
+                   mo->x + RL_FENCE_RANGE * finecosine[a], mo->y + RL_FENCE_RANGE * finesine[a],
+                   PT_ADDLINES, RL_FenceAhead);
+    return rl_fence_dist;
 }
 
 // Shots by pellet (2026-11-28, the env's aim by pellet): while the player's

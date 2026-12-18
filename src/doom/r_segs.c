@@ -112,6 +112,7 @@ R_RenderMaskedSegRange
     frontsector = curline->frontsector;
     backsector = curline->backsector;
     texnum = texturetranslation[curline->sidedef->midtexture];
+    rl_depth_skip = rl_depth_on && RL_DepthSeeThrough(texnum);
 	
     lightnum = (frontsector->lightlevel >> LIGHTSEGSHIFT)+extralight;
 
@@ -180,6 +181,7 @@ R_RenderMaskedSegRange
 	}
 	spryscale += rw_scalestep;
     }
+    rl_depth_skip = false;
 	
 }
 

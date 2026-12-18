@@ -110,13 +110,12 @@ def test_floor():
 
 
 def test_right_against_perfect():
-    """The fence drill's right share is judged against perfect, not its own
-    best: firing in half of every kind of scene (no telling them apart) reads
-    as half healthy however long it lasts."""
-    mix = AutoMix({"aim": 1, "fence": 1}, 2, window=2, every=1, decay=1.0, min_rollouts=1)
+    """The id drill's right share is judged against perfect, not its own
+    best: a USE at half the doors reads as half healthy however long it lasts."""
+    mix = AutoMix({"aim": 1, "id": 1}, 2, window=2, every=1, decay=1.0, min_rollouts=1)
     for _ in range(10):
-        mix.observe(recs("aim") + recs("fence", scenes={"fencemonster": [4, 0, 2], "fence": [4, 0, 2]}))
-    assert mix.health["fence"] == pytest.approx(0.5)
+        mix.observe(recs("aim") + recs("id", scenes={"door": [4, 2, 0]}))
+    assert mix.health["id"] == pytest.approx(0.5)
 
 
 def test_more_need_never_fewer_groups():

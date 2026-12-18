@@ -2311,104 +2311,23 @@ def test_shot_aim_by_pellet():
 
 
 @pytest.mark.game
-def test_fence_drill():
-    """The fence drill (2026-12-09): scenes in front of a see-through fence (SPOT
-    MESH), fence_monster of them with a frozen monster beyond the fence's line,
-    and a shot through the fence at it hits."""
+def test_fence_look():
+    """look_dist (2026-12-10) sees through a see-through fence where wall_dist
+    stops at it: Freedoom E3M8's start, turned to face the vines ringing a planter
+    with a wall close behind."""
     from pathlib import Path
     wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
     if not wad.exists():
         pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
-    cfg = EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=100000, fence_monster=1.0)
-    e = DiabloDoomEnv(cfg)
-    spots, shots = [], []
-    command = e.engine.command
-
-    def logged(line):
-        d, ev = command(line)
-        spots.extend(x for x in ev if x.get("event") == "spot")
-        shots.extend(x for x in ev if x.get("event") == "shot")
-        return d, ev
-    e.engine.command = logged
-    fire = ACTIONS.index("PRESS CTRL")
-    left, right = ACTIONS.index("PRESS L"), ACTIONS.index("PRESS R")
-    try:
-        e.reset(options={"seed": 5, "type": "fence"})   # a hitscan gun (GIVEGUN 38)
-        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
-        assert spots and spots[-1]["kind"] == "mesh" and spots[-1]["ok"], spots
-        s = spots[-1]
-        line_dist = float(np.hypot(s["tx"] - s["x"], s["ty"] - s["y"]))
-        assert cfg.fence_dist[0] <= s["dist"] <= cfg.fence_dist[1], s
-        seen = []
-        for _ in range(4):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
-            st = info["state"]
-            seen.append((st.get("foe_dist"), st.get("x"), st.get("y")))
-        assert seen[0][0] is not None and seen[0][0] > line_dist, (seen, line_dist)
-        assert len({f for f, _, _ in seen}) == 1, ("frozen", seen)
-        shots.clear()
-        a = None
-        for _ in range(120):
-            rel = info["state"].get("foe_rel") or 0
-            # taps, a release after each press: a held turn speeds up (14 degrees a step) past
-            # the target, and a press fires a tic late, after the next step's turn
-            a = ACTIONS.index("PRESS") if a in (fire, left, right) else fire if abs(rel) < 3 else left if rel > 0 else right
-            _, _, _, _, info = e.step(a)
-        assert sum(int(x.get("hits", 0)) for x in shots) > 0, ("a shot through the fence hits", shots)
-        assert "fencemonster" in info["scenes"], info["scenes"]
-    finally:
-        e.close()
-
-
-
-@pytest.mark.game
-def test_fence_cage():
-    """A fence with a cage on one side (2026-12-10): SPOT MESH puts the player
-    inside, the drill's monster spawns outside, and running at it never takes
-    the player past the bars; there wall_dist stops at them, look_dist (2026-12-10)
-    sees through."""
-    from pathlib import Path
-    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
-    e = Engine(EngineConfig(warp="3 4", iwad=str(wad)))   # cells behind bars
+    e = Engine(EngineConfig(warp="3 8", iwad=str(wad)))
     try:
         e.start()
         e.command("MONSTERS HIDE")
-        spot = None
-        for seed in range(1, 11):
-            _, ev = e.command(f"DRILL OFF;SPOT MESH {seed} 64 256 0")
-            spot = next(x for x in ev if x.get("event") == "spot")
-            if spot["ok"] and spot["cage"]:
-                break
-        assert spot["ok"] and spot["cage"], spot
-        d, _ = e.command("DRILL ON AIM 1 HP 1 STILL")
-        for _ in range(3):
-            d, _ = e.command("PRESS")
-        assert d.get("foe_dist") is not None, d
-        nx, ny = spot["x"] - spot["tx"], spot["y"] - spot["ty"]   # the cage side, from the bars
-        for _ in range(70):
-            rel = d.get("foe_rel") or 0
-            d, _ = e.command("PRESS W L" if rel > 5 else "PRESS W R" if rel < -5 else "PRESS W")
-            assert (d["x"] - spot["tx"]) * nx + (d["y"] - spot["ty"]) * ny > 0, ("past the bars", d["x"], d["y"], spot)
-        # at the bars facing the monster: wall_dist stops at them, look_dist sees past
-        assert 0 <= d["wall_dist"] < 48 and (d["look_dist"] == -1 or d["look_dist"] > d["wall_dist"]), d
-    finally:
-        e.close()
-
-
-def test_fence_maps_have_spots():
-    """model.FENCE_MAPS: on a listed map SPOT MESH finds a fence spot."""
-    from pathlib import Path
-    import model
-    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
-    if not wad.exists():
-        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
-    e = Engine(EngineConfig(warp=model.FENCE_MAPS["FREEDOOM1"][0], iwad=str(wad)))
-    try:
-        e.start()
-        _, ev = e.command("SPOT MESH 1 64 256 30")
-        spot = next(x for x in ev if x.get("event") == "spot")
-        assert spot["ok"] and spot["kind"] == "mesh", spot
+        seen = []
+        for _ in range(90):
+            d, _ = e.command("PRESS L")
+            seen.append((d["wall_dist"], d["look_dist"]))
+        assert any(0 <= w < l for w, l in seen), ("a fence with a wall behind in reach", seen)
+        assert all(l == -1 or l >= w for w, l in seen), seen
     finally:
         e.close()
