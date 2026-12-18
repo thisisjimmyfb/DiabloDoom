@@ -567,6 +567,9 @@ find_driver() {
 # The oldest consult request not yet answered (its number), or nothing (one is pending at a time).
 pending_request() {
     local f n
+    # CONSULT=0 (2026-12-17): the driver never asks, and with no Consult it never marks an
+    # earlier driver's open request stale, so one left in $CONSULT_DIR would be handed out.
+    [ "$CONSULT" = 1 ] || return 0
     for f in $(ls "$CONSULT_DIR"/request-*.json 2>/dev/null | sort -t- -k2 -n); do
         n="${f##*/request-}"; n="${n%.json}"
         if [ ! -f "$CONSULT_DIR/request-$n.answered" ]; then
