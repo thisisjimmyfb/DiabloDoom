@@ -73,7 +73,7 @@ import numpy as np
 from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
 from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
 from env.env import EXPLORE, USE, USE_PRESS  # noqa: E402
-from env.obs import MAP_WP_INDEX, FrameStack, Preprocessor, stack_offsets  # noqa: E402
+from env.obs import MAP_WP_INDEX, MAP_WP_SIZE, FrameStack, Preprocessor, stack_offsets  # noqa: E402
 
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
 try:
@@ -286,7 +286,8 @@ class Observer:
         self.pre = Preprocessor(engine.width, engine.height, w, h, depth=policy.obs_depth)
         # self.map_pre = Preprocessor(engine.width, engine.height, w, h) if self.map else None   (before shm v4)
         # self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h) if self.map else None   (before the 1-pixel waypoint, 2026-12-15)
-        self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h, mark=MAP_WP_INDEX) if self.map else None
+        # self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h, mark=MAP_WP_INDEX) if self.map else None   (one pixel, until 2026-12-17)
+        self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h, mark=MAP_WP_INDEX, mark_size=MAP_WP_SIZE) if self.map else None
         # self.stack = FrameStack(4, h, w)   (4 always, until 2026-12-04)
         # self.stack = FrameStack(policy.obs_frames, h, w)   (the last N decisions, until 2026-12-06)
         # self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)   (every frame's gray, until 2026-12-11)

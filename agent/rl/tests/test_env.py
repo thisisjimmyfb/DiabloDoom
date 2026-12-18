@@ -22,7 +22,7 @@ VECTOR_STEPS = 1000       # throughput: steps per instance
 MOVES = list(range(len(ACTIONS)))
 
 
-from env.obs import MAP_WP_INDEX, Preprocessor, stack_channels  # noqa: E402
+from env.obs import MAP_WP_INDEX, MAP_WP_SIZE, Preprocessor, stack_channels  # noqa: E402
 
 
 def make_env(**kw) -> DiabloDoomEnv:
@@ -2601,11 +2601,28 @@ def test_map_waypoint_mark():
     assert plain[pix == 7].min() == 255 and plain[40, 64] < 255, "without mark, the palette decides"
 
 
+def test_map_waypoint_mark_size():
+    """mark_size (2026-12-17, MAP_WP_SIZE): the mark grown to a block that wide, clipped
+    at the map's edge; nothing else becomes 255."""
+    rng = np.random.default_rng(0)
+    pal = rng.integers(0, 256, (256, 3)).astype(np.uint8)
+    pix = rng.integers(0, 256, (80, 128)).astype(np.uint8)
+    pix[pix == MAP_WP_INDEX] = 7
+    k = MAP_WP_SIZE
+    for y, x, n in ((40, 64, k * k), (0, 127, (k // 2 + 1) ** 2)):
+        p = pix.copy(); p[y, x] = MAP_WP_INDEX
+        out = Preprocessor(128, 80, 128, 80, mark=MAP_WP_INDEX, mark_size=k)(p, pal)
+        assert (out == 255).sum() == n and out[y, x] == 255
+        assert (out[max(0, y - k // 2):y + k // 2 + 1, max(0, x - k // 2):x + k // 2 + 1] == 255).all()
+    assert (Preprocessor(128, 80, 128, 80, mark=MAP_WP_INDEX, mark_size=k)(pix, pal) == 255).sum() == 0
+
+
 @pytest.mark.game
 def test_map_waypoint_pixel():
     """The engine draws the waypoint on the policy's map as one pixel of
-    MAP_WP_INDEX (2026-12-15): the map channel's only 255, where the waypoint
-    lies relative to the player (egocentric, facing up, the map's units a pixel)."""
+    MAP_WP_INDEX (2026-12-15), the env grows it to a MAP_WP_SIZE block (2026-12-17):
+    the map channel's only 255s, centred where the waypoint lies relative to the
+    player (egocentric, facing up, the map's units a pixel)."""
     e = make_env(map=True, max_tics=100000, waypoints=True, drill_hurt_share=0.0,
                  engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
     try:
@@ -2623,10 +2640,13 @@ def test_map_waypoint_pixel():
             fwd, right = dx * np.cos(a) + dy * np.sin(a), dx * np.sin(a) - dy * np.cos(a)
             upp = 2560 / e.engine.map_w                       # the map's units a pixel (RL_MAP_UPP)
             col, row = e.engine.map_w / 2 + right / upp, e.engine.map_h / 2 - fwd / upp
-            if not (1 <= col < e.engine.map_w - 1 and 1 <= row < e.engine.map_h - 1):
+            r = MAP_WP_SIZE // 2 + 1
+            if not (r <= col < e.engine.map_w - r and r <= row < e.engine.map_h - r):
                 continue
-            assert len(hits) == 1, hits
-            assert abs(hits[0][0] - row) <= 1.5 and abs(hits[0][1] - col) <= 1.5, (hits, row, col)
+            # assert len(hits) == 1, hits   (one pixel, until 2026-12-17)
+            assert len(hits) == MAP_WP_SIZE ** 2, hits     # the env's block (MAP_WP_SIZE)
+            cy, cx = hits.mean(axis=0)
+            assert abs(cy - row) <= 1.5 and abs(cx - col) <= 1.5, (cy, cx, row, col)
             seen += 1
         assert seen > 20, "a waypoint on the map most steps"
     finally:

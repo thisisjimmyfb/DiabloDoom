@@ -24,7 +24,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .engine import Engine, EngineConfig, EngineError
-from .obs import MAP_WP_INDEX, FrameStack, Preprocessor, stack_channels
+from .obs import MAP_WP_INDEX, MAP_WP_SIZE, FrameStack, Preprocessor, stack_channels
 
 # SPEC.md §5.2. Index = action id. A decision every game tic
 # (2026-11-15): each action is the keys held for the next tic, the way a
@@ -1032,8 +1032,10 @@ class DiabloDoomEnv(gym.Env):
                     raise EngineError("EnvConfig.map: this engine has no automap plane (shm before v3): rebuild it")
                 # self._map_pre = Preprocessor(self.engine.width, self.engine.height, self.cfg.width, self.cfg.height)   (before shm v4)
                 # self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height)   (before the 1-pixel waypoint, 2026-12-15)
+                # self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height,
+                #                              mark=MAP_WP_INDEX)   (one pixel, until 2026-12-17)
                 self._map_pre = Preprocessor(self.engine.map_w, self.engine.map_h, self.cfg.width, self.cfg.height,
-                                             mark=MAP_WP_INDEX)
+                                             mark=MAP_WP_INDEX, mark_size=MAP_WP_SIZE)
 
         slot = opts.get("slot")
         if slot is None and self.cfg.start_slots:
