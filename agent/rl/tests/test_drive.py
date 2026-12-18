@@ -16,7 +16,7 @@ import torch
 
 from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, _past_intermission, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
 from env.engine import DEFAULT_IWAD
-from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV, Policy
+from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_GRAY, DEFAULT_OBS_OFFSETS, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -24,7 +24,8 @@ HERE = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def checkpoint(tmp_path) -> Path:
     path = tmp_path / "doom-runner.pt"
-    torch.save({"policy": Policy().state_dict(), "iteration": 0, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True, "obs_frames": DEFAULT_OBS_FRAMES}, path)
+    torch.save({"policy": Policy().state_dict(), "iteration": 0, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True, "obs_frames": DEFAULT_OBS_FRAMES,
+               "obs_offsets": list(DEFAULT_OBS_OFFSETS), "obs_gray": list(DEFAULT_OBS_GRAY)}, path)
     return path
 
 
@@ -33,11 +34,11 @@ def test_act_batch():
     batch; at temperature 0 the same keys every time."""
     policy = Policy().eval()
     w, h = policy.obs_size
-    obs = np.random.default_rng(0).integers(0, 256, (3, 2 * policy.obs_frames, h, w), dtype=np.uint8)
+    obs = np.random.default_rng(0).integers(0, 256, (3, policy.obs_channels, h, w), dtype=np.uint8)
     priv = np.zeros((3, N_PRIV), dtype=np.float32)
-    keys, lp, a = act(policy, obs, priv, torch.device("cpu"), 0)
+    keys, lp, a, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
     assert keys.shape == (3, policy.policy_head.out_features) and lp.shape == (3,) and a.shape == (3,)
-    again, _, _ = act(policy, obs, priv, torch.device("cpu"), 0)
+    again, _, _, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
     assert torch.equal(keys, again)
     assert torch.equal(pick_keys(torch.tensor([[1.0, -1.0]]), 0), torch.tensor([[1.0, 0.0]]))
 

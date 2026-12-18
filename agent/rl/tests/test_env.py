@@ -22,6 +22,9 @@ VECTOR_STEPS = 1000       # throughput: steps per instance
 MOVES = list(range(len(ACTIONS)))
 
 
+from env.obs import stack_channels  # noqa: E402
+
+
 def make_env(**kw) -> DiabloDoomEnv:
     return DiabloDoomEnv(EnvConfig(**kw))
 
@@ -2262,7 +2265,8 @@ def test_map_channel():
     e = make_env(map=True, engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
     try:
         obs, _ = e.reset(seed=0)
-        n = e.cfg.frame_stack * (2 if e.cfg.depth else 1)
+        # n = e.cfg.frame_stack * (2 if e.cfg.depth else 1)   (every frame's gray, until 2026-12-11)
+        n = len(stack_channels(e._stack.offsets, e.cfg.depth, e._stack.gray))
         assert obs.shape == (n + 1, e.cfg.height, e.cfg.width) == e.observation_space.shape
         # drawn at the policy's size (shm v4, 2026-12-14): the channel is the engine's map as is
         assert (e.engine.map_w, e.engine.map_h) == (e.cfg.width, e.cfg.height)

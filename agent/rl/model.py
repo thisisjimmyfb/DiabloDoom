@@ -37,9 +37,9 @@ N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, 
 # workers don't import torch; re-exported here under the same names.
 # ---------------------------------------------------------------------------
 
-from env.obs import stack_offsets  # noqa: E402
+from env.obs import stack_channels, stack_offsets  # noqa: E402
 from envmake import (AVATAR_PWAD, CKPT_NAME, DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE,  # noqa: E402,F401
-                     DEFAULT_OBS_OFFSETS,
+                     DEFAULT_OBS_OFFSETS, DEFAULT_OBS_GRAY,
                      ONNX_NAME, avatar_args, make_env)
 
 
@@ -65,7 +65,8 @@ def run_env(args, slots: list[int], iwad: str | None, warp: str, capture_dir: st
                              obs_depth=getattr(args, "obs_depth", DEFAULT_OBS_DEPTH),
                              obs_map=getattr(args, "obs_map", False),
                              obs_frames=getattr(args, "obs_frames", DEFAULT_OBS_FRAMES),
-                             obs_offsets=getattr(args, "obs_offsets", None), **rules)
+                             obs_offsets=getattr(args, "obs_offsets", None),
+                             obs_gray=getattr(args, "obs_gray", None), **rules)
 
 
 def get_privileged_info(info: dict) -> list[float]:
@@ -95,6 +96,55 @@ def conv_out(n: int) -> int:
     3/1): conv_out(n) = ((n - 8) // 4 + 1 - 4) // 2 + 1 - 2
     (conv_out(W) = 12 at W = 128, conv_out(H) = 6 at H = 80)."""
     return ((n - 8) // 4 + 1 - 4) // 2 + 1 - 2
+
+
+# The trunk (2026-12-13, the user's; Nature's three convs before): IMPALA's CNN
+# (Espeholt et al. 2018), three stages of a 3x3 conv, a 3x3 max-pool at stride 2
+# and two residual blocks, at IMPALA_CHANNELS: every pixel seen at full
+# resolution before anything shrinks, a small monster's strongest response kept
+# by the pools; then the 512 features into a GRU (CORE), the memory the frame
+# stack was.
+IMPALA_CHANNELS = (16, 32, 32)
+CORE = 512           # the GRU's state
+SEQ_LEN = 128        # the decisions a training sequence spans (backpropagation through time)
+FIRST_CONV = "trunk.0.conv.weight"   # the trunk's first conv, which sees the stack's channels
+SEQ_BF16 = True      # forward_seq (the update) runs the convs in bf16; acting and the .onnx stay fp32
+# ACT_BF16 (2026-12-15, the user's): acting on a GPU (drive.act: rollouts, eval, play) runs the convs in
+# bf16 too, as the update does; the .onnx export stays fp32.
+ACT_BF16 = True
+
+
+def impala_out(n: int) -> int:
+    """A frame side n after the trunk's three pools (3x3, stride 2, padding 1):
+    each halves it, rounding up (16 at W = 128, 10 at H = 80)."""
+    for _ in IMPALA_CHANNELS:
+        n = (n + 1) // 2
+    return n
+
+
+class ResBlock(nn.Module):
+    """x + conv(relu(conv(relu(x)))), 3x3 convs at x's channels."""
+
+    def __init__(self, c: int):
+        super().__init__()
+        self.conv0 = layer_init(nn.Conv2d(c, c, 3, padding=1))
+        self.conv1 = layer_init(nn.Conv2d(c, c, 3, padding=1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x + self.conv1(torch.relu(self.conv0(torch.relu(x))))
+
+
+class ImpalaStage(nn.Module):
+    """A 3x3 conv, a 3x3 max-pool at stride 2, two residual blocks."""
+
+    def __init__(self, cin: int, cout: int):
+        super().__init__()
+        self.conv = layer_init(nn.Conv2d(cin, cout, 3, padding=1))
+        self.pool = nn.MaxPool2d(3, stride=2, padding=1)
+        self.res0, self.res1 = ResBlock(cout), ResBlock(cout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.res1(self.res0(self.pool(self.conv(x))))
 
 
 def parse_obs_size(s: str) -> tuple[int, int]:
@@ -137,19 +187,85 @@ def checkpoint_obs_offsets(ckpt: dict) -> tuple[int, ...]:
     return stack_offsets(checkpoint_obs_frames(ckpt))
 
 
-def convert_stack_weights(weights: dict, old: tuple[int, ...], new: tuple[int, ...], depth: bool) -> dict:
-    """A policy trained on the offsets old, for the offsets new (2026-12-06): the
-    trunk's first conv takes the current frame's weights for the current frame and
-    every older frame's, summed, for the nearest older one (4 for 0/1/2), the rest
-    starting at zero -- on a still scene it acts as before."""
-    k = 2 if depth else 1
-    w = weights["trunk.0.weight"]
-    out = torch.zeros(w.shape[0], len(new) * k, *w.shape[2:], dtype=w.dtype)
-    near = min(o for o in new if o > 0) if any(o > 0 for o in new) else 0
-    for i, o in enumerate(old):
-        j = new.index(0) if o == 0 else new.index(near)
-        out[:, j * k:(j + 1) * k] += w[:, i * k:(i + 1) * k]
-    return {**weights, "trunk.0.weight": out}
+def checkpoint_obs_gray(ckpt: dict) -> tuple[int, ...]:
+    """The stacked frames that keep their gray channel (2026-12-11); one from
+    before (no obs_gray) kept every frame's."""
+    if ckpt.get("obs_gray") is not None:
+        return tuple(int(o) for o in ckpt["obs_gray"])
+    return checkpoint_obs_offsets(ckpt)
+
+
+# def convert_stack_weights(weights: dict, old: tuple[int, ...], new: tuple[int, ...], depth: bool) -> dict:
+#     (2026-12-06 .. 12-11: whole frames; every older frame's weights summed onto new's nearest older one,
+#      so a frame in both, as 64 and 16 from (64, 16, 4, 0) to (64, 16, 4, 1, 0), lost its own)
+def convert_stack_weights(weights: dict, old: tuple[int, ...], new: tuple[int, ...], depth: bool,
+                          old_gray: tuple[int, ...] | None = None, new_gray: tuple[int, ...] | None = None) -> dict:
+    """A policy trained on the stack old (frames decisions back, old_gray of them
+    with gray), for the stack new (2026-12-06; per channel 2026-12-11): the
+    trunk's first conv keeps each channel's weights where new has the same
+    frame's same channel; a channel new lacks is summed onto new's of the same
+    kind (gray / depth) nearest it -- the current frame's for the current
+    frame's, an older one for an older one where new has one -- and the rest
+    start at zero: on a still scene it acts as before."""
+    w = weights[FIRST_CONV]
+    src, dst = stack_channels(old, depth, old_gray), stack_channels(new, depth, new_gray)
+    out = torch.zeros(w.shape[0], len(dst), *w.shape[2:], dtype=w.dtype)
+    for i, (o, kind) in enumerate(src):
+        if (o, kind) in dst:
+            j = dst.index((o, kind))
+        else:
+            same = [p for p, k in dst if k == kind and (p > 0) == (o > 0)] or [p for p, k in dst if k == kind]
+            j = dst.index((min(same, key=lambda p: (abs(p - o), -p)), kind))
+        out[:, j] += w[:, i]
+    return {**weights, FIRST_CONV: out}
+
+
+def checkpoint_impala(ckpt: dict) -> bool:
+    """Whether a checkpoint's policy is this network, the IMPALA CNN and the GRU
+    (2026-12-13); one from before has Nature's convs (or the fine ones,
+    2026-12-12) and no GRU, which don't load."""
+    return FIRST_CONV in ckpt["policy"] and "core.weight_hh_l0" in ckpt["policy"]
+
+
+# LayerNorm over the 512 features before their ReLU (2026-12-13, the user's): a fresh
+# run's features grew ~8x in 100 updates (|h| 10 -> 84), and the policy head used their
+# common part as a bias far faster than its own, fire's logit -11 on every frame.
+DEFAULT_FEAT_NORM = True
+
+
+def checkpoint_feat_norm(ckpt: dict) -> bool:
+    """Whether a checkpoint's policy normalizes its features (2026-12-13); its weights tell."""
+    return any(k.startswith(NORM_PREFIX) for k in ckpt["policy"])
+
+
+# The map encoder's fine first layer (2026-12-15, the user's): 3x3 convs at stride 2
+# (16, 32, 32 channels), where 8x8 at stride 4 (8, 16, 16) stepped 4 pixels at a time
+# and a waypoint hop is 5 pixels from the player. New runs and resumed ones build it
+# (the old encoder's weights don't fit: it starts fresh, its output at zero).
+DEFAULT_MAP_FINE = True
+
+
+# The map branch's own LayerNorm (2026-12-15, the user's): the map encoder's 512 outputs
+# normalized before they are added to the trunk's, so the map enters at a scale of its own
+# choosing (the gains, MAP_NORM_LR_MULT x the lr) and not by the trunk's size (~140 against
+# the map's ~6-14 then). A run resumed without it measures the gains once, on the first
+# batch it acts on (Policy.map_norm_calib): the map's output spread then, so the policy
+# acts about as before; a new run starts them at 1.
+DEFAULT_MAP_NORM = True
+# MAP_NORM_LR_MULT = 10.0   (2026-12-15 12:51 to the next restart: KL 0.031 -> 0.046, clipfrac 0.31, aim kills 0.63 -> 0.40)
+# MAP_NORM_LR_MULT = 3.0   (2026-12-15 16:18 to the next restart: the gains moved 0.71 -> 0.76 in 1,300 iterations, settled)
+MAP_NORM_LR_MULT = 1.0     # 2026-12-15, the user's: one lr for the whole model; a resumed run takes it (load_optimizer_state)
+
+
+def checkpoint_map_norm(ckpt: dict) -> bool:
+    """Whether a checkpoint's map branch has its own LayerNorm (2026-12-15); its weights tell."""
+    return any(k.startswith(MAP_NORM_PREFIX) for k in ckpt["policy"])
+
+
+def checkpoint_map_fine(ckpt: dict) -> bool:
+    """Whether a checkpoint's map encoder is the fine one (2026-12-15); its weights tell."""
+    w = ckpt["policy"].get(MAP_PREFIX + "0.weight")
+    return w is not None and tuple(w.shape[-2:]) == (3, 3)
 
 
 def checkpoint_obs_map(ckpt: dict) -> bool:
@@ -222,8 +338,11 @@ def head_prior() -> torch.Tensor:
 
 
 class Policy(nn.Module):
-    """Nature CNN -> 512 features -> action logits; value head on
-    detached features plus privileged inputs (critic, training only).
+    """IMPALA CNN -> 512 features -> GRU (CORE) -> action logits; value head on
+    the GRU's detached output plus privileged inputs (critic, training only).
+    The GRU's state h carries what the policy remembers from one decision to
+    the next: zeros at a rollout's start (initial_state), forward() one step,
+    forward_seq() a training sequence from its first step's state.
 
     Map (2026-12-03, obs_map): the observation's last channel is the
     egocentric automap (Engine.automap), read by its own small CNN (map_enc)
@@ -233,41 +352,77 @@ class Policy(nn.Module):
 
     def __init__(self, n_actions: int = N_KEYS, frames: int = DEFAULT_OBS_FRAMES,
                  obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH,
-                 map: bool = False, offsets: tuple[int, ...] | None = None):
+                 map: bool = False, offsets: tuple[int, ...] | None = None, gray: tuple[int, ...] | None = None,
+                 feat_norm: bool = DEFAULT_FEAT_NORM, map_fine: bool = DEFAULT_MAP_FINE,
+                 map_norm: bool = DEFAULT_MAP_NORM):
         super().__init__()
         if offsets is None:     # the default stack, else the last frames decisions (2026-12-06)
             offsets = DEFAULT_OBS_OFFSETS if frames == len(DEFAULT_OBS_OFFSETS) else stack_offsets(frames)
+            if gray is None and offsets == DEFAULT_OBS_OFFSETS:
+                gray = DEFAULT_OBS_GRAY          # its gray too (2026-12-11)
         frames = len(offsets)
         self.obs_offsets = tuple(offsets)
         self.obs_size = tuple(obs_size)          # (W, H) of each frame
         self.obs_depth = depth
         self.obs_map = map
         self.obs_frames = frames                 # the stack (2026-12-04: 3 for new runs, 4 before)
-        channels = frames * (2 if depth else 1)  # [gray, depth] a frame (2026-11-22)
+        self.obs_gray = tuple(gray) if gray is not None and depth else self.obs_offsets   # 2026-12-11
+        # channels = frames * (2 if depth else 1)  # [gray, depth] a frame (2026-11-22)   (until 2026-12-11)
+        channels = len(stack_channels(self.obs_offsets, depth, self.obs_gray))   # depth a frame, gray for obs_gray's
+        self.obs_channels = channels + (1 if map else 0)
         w, h = self.obs_size
-        conv_w, conv_h = conv_out(w), conv_out(h)
+        conv_w, conv_h = conv_out(w), conv_out(h)    # the map encoder's
         if conv_w < 1 or conv_h < 1:
             raise ValueError(f"observation size {w}x{h} is too small for the CNN (at least 36x36)")
+        imp_w, imp_h = impala_out(w), impala_out(h)
+        # self.trunk = nn.Sequential(
+        #     layer_init(nn.Conv2d(channels, 32, 8, stride=4)), nn.ReLU(),
+        #     layer_init(nn.Conv2d(32, 64, 4, stride=2)), nn.ReLU(),
+        #     layer_init(nn.Conv2d(64, 64, 3, stride=1)), nn.ReLU(),
+        #     nn.Flatten(),
+        #     layer_init(nn.Linear(64 * conv_w * conv_h, 512)), nn.ReLU(),
+        # )   (until 2026-12-13)
+        c = (channels, *IMPALA_CHANNELS)
         self.trunk = nn.Sequential(
-            layer_init(nn.Conv2d(channels, 32, 8, stride=4)), nn.ReLU(),
-            layer_init(nn.Conv2d(32, 64, 4, stride=2)), nn.ReLU(),
-            layer_init(nn.Conv2d(64, 64, 3, stride=1)), nn.ReLU(),
+            *[ImpalaStage(c[i], c[i + 1]) for i in range(len(IMPALA_CHANNELS))], nn.ReLU(),
             nn.Flatten(),
-            layer_init(nn.Linear(64 * conv_w * conv_h, 512)), nn.ReLU(),   # in = 64 * conv_out(W) * conv_out(H) (64 * 12 * 6 = 4608)
+            layer_init(nn.Linear(c[-1] * imp_w * imp_h, 512)), nn.ReLU(),   # in = 32 * impala_out(W) * impala_out(H) (32 * 16 * 10 = 5120)
         )
+        self.core = nn.GRU(512, CORE, batch_first=True)
+        for name, q in self.core.named_parameters():
+            if name.startswith("weight"):
+                for g in q.data.chunk(3):          # each gate's block (reset, update, new)
+                    nn.init.orthogonal_(g)
+            else:
+                nn.init.zeros_(q)
         # Per key (2026-11-28): N_KEYS logits, one on/off each (key_dist);
         # len(ACTIONS) logits of one softmax before, the CTRL actions' biases
         # set so that they took FIRE_PRIOR in all.
-        self.policy_head = layer_init(nn.Linear(512, n_actions), std=0.01)
+        self.policy_head = layer_init(nn.Linear(CORE, n_actions), std=0.01)
         if n_actions == N_KEYS:
             with torch.no_grad():
                 self.policy_head.bias.copy_(head_prior())
-        self.value_head = layer_init(nn.Linear(512 + N_PRIV, 1), std=1.0)
+        self.value_head = layer_init(nn.Linear(CORE + N_PRIV, 1), std=1.0)
+        self.feat_norm = nn.LayerNorm(512) if feat_norm else None   # 2026-12-13 (DEFAULT_FEAT_NORM)
         # Auxiliary gun head (2026-11-28, training only): names the ready gun
         # from the features, supervised by the state line's weapon, so the
         # trunk encodes which gun is up (the policy still acts on frames alone).
-        self.gun_head = layer_init(nn.Linear(512, N_GUNS), std=0.01)
-        if map:
+        self.gun_head = layer_init(nn.Linear(CORE, N_GUNS), std=0.01)
+        self.map_fine = map_fine
+        if map and map_fine:
+            fw, fh = w, h
+            for _ in range(3):
+                fw, fh = (fw + 1) // 2, (fh + 1) // 2        # 128 x 80 -> 16 x 10
+            self.map_enc = nn.Sequential(
+                layer_init(nn.Conv2d(1, 16, 3, stride=2, padding=1)), nn.ReLU(),
+                layer_init(nn.Conv2d(16, 32, 3, stride=2, padding=1)), nn.ReLU(),
+                layer_init(nn.Conv2d(32, 32, 3, stride=2, padding=1)), nn.ReLU(),
+                nn.Flatten(),
+                # zero: no effect at the start; with the map norm small, not zero (a norm of
+                # zeros passes gradients x 1/sqrt(eps), ~300) -- the norm sets the scale
+                layer_init(nn.Linear(32 * fw * fh, 512), std=0.0 if not map_norm else 0.01),
+            )
+        elif map:   # the coarse one (2026-12-03 to 12-15; checkpoints from then)
             self.map_enc = nn.Sequential(
                 layer_init(nn.Conv2d(1, 8, 8, stride=4)), nn.ReLU(),
                 layer_init(nn.Conv2d(8, 16, 4, stride=2)), nn.ReLU(),
@@ -275,13 +430,40 @@ class Policy(nn.Module):
                 nn.Flatten(),
                 layer_init(nn.Linear(16 * conv_w * conv_h, 512), std=0.0),   # zero: no effect at the start
             )
+        self.map_norm = nn.LayerNorm(512) if map and map_norm else None   # 2026-12-15 (DEFAULT_MAP_NORM)
+        self.map_norm_calib = False         # set the gains from the next batch's map output (a resumed run)
+        self.map_norm_calibrated = False    # done here, not yet handed to the learner (train.py)
 
-    def features(self, obs: torch.Tensor) -> torch.Tensor:
+    def features(self, obs: torch.Tensor, bf16: bool = False) -> torch.Tensor:
         x = obs.float() / 255.0
+        # if self.obs_map:   (before the feature norm, 2026-12-13)
+        #     x, m = x[:, :-1], x[:, -1:]
+        #     return self.trunk[-1](self.trunk[:-1](x) + self.map_enc(m))    # the trunk's last ReLU over both
+        # return self.trunk(x)
+        # if self.obs_map:   (before bf16, 2026-12-13)
+        #     x, m = x[:, :-1], x[:, -1:]
+        #     pre = self.trunk[:-1](x) + self.map_enc(m)
+        # else:
+        #     pre = self.trunk[:-1](x)
+        m = None
         if self.obs_map:
             x, m = x[:, :-1], x[:, -1:]
-            return self.trunk[-1](self.trunk[:-1](x) + self.map_enc(m))    # the trunk's last ReLU over both
-        return self.trunk(x)
+        with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=bf16):
+            x = self.trunk[:-2](x)                                       # the convs and their ReLU, flattened
+            if m is not None:
+                m = self.map_enc[:-1](m)
+        pre = self.trunk[-2](x.float())                                  # the linear layers in fp32
+        if m is not None:
+            # pre = pre + self.map_enc[-1](m.float())   (before the map's own norm, 2026-12-15)
+            y = self.map_enc[-1](m.float())
+            if self.map_norm is not None:
+                if self.map_norm_calib:
+                    self.calibrate_map_norm(y)
+                y = self.map_norm(y)
+            pre = pre + y
+        if self.feat_norm is not None:
+            pre = self.feat_norm(pre)
+        return self.trunk[-1](pre)                                       # the trunk's last ReLU
 
     def head_logits(self, h: torch.Tensor) -> torch.Tensor:
         logits = self.policy_head(h)
@@ -291,44 +473,108 @@ class Policy(nn.Module):
             logits = logits.masked_fill(mask, MASK_LOGIT)
         return logits
 
-    def actor_logits(self, obs: torch.Tensor) -> torch.Tensor:
-        """The keys' logits alone (2026-12-03): what acting needs, and all the
-        .onnx export holds (export_onnx.py)."""
-        return self.head_logits(self.features(obs))
+    @torch.no_grad()
+    def calibrate_map_norm(self, y: torch.Tensor) -> None:
+        """The map norm's gains from a batch of the encoder's outputs y [N, 512]:
+        their mean spread, so the normalized map comes out about as large as y
+        did; bias 0. Once (map_norm_calib), on a resumed run's first batch."""
+        s = float(y.float().std(dim=1, unbiased=False).mean())
+        if s > 1e-6:
+            self.map_norm.weight.fill_(s)
+        self.map_norm.bias.zero_()
+        self.map_norm_calib, self.map_norm_calibrated = False, True
+        print(f"[map norm] gains set to {s:.4f} from {len(y)} maps (the encoder's output spread)")
 
-    def forward(self, obs: torch.Tensor, priv: torch.Tensor, aux: bool = False):
-        h = self.features(obs)
+    def initial_state(self, n: int, device=None) -> torch.Tensor:
+        """The GRU's state at a rollout's start: zeros, [n, CORE]."""
+        return torch.zeros(n, CORE, device=device)
+
+    def core_step(self, f: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+        """One GRU step, written out (the same weights as self.core, which runs
+        the training sequences): what acting and the .onnx export use."""
+        gi = nn.functional.linear(f, self.core.weight_ih_l0, self.core.bias_ih_l0)
+        gh = nn.functional.linear(h, self.core.weight_hh_l0, self.core.bias_hh_l0)
+        ir, iz, i_n = gi.chunk(3, -1)
+        hr, hz, hn = gh.chunk(3, -1)
+        r, z = torch.sigmoid(ir + hr), torch.sigmoid(iz + hz)
+        n = torch.tanh(i_n + r * hn)
+        return (1 - z) * n + z * h
+
+    def actor_logits(self, obs: torch.Tensor, h: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """The keys' logits and the next state alone (2026-12-03; the state
+        2026-12-13; h None: a start's): what acting needs, and all the .onnx
+        export holds (export_onnx.py)."""
+        if h is None:
+            h = self.initial_state(len(obs), obs.device)
+        h = self.core_step(self.features(obs), h)
+        return self.head_logits(h), h
+
+    def forward(self, obs: torch.Tensor, priv: torch.Tensor, h: torch.Tensor | None = None, aux: bool = False,
+                bf16: bool = False):
+        """One decision for a batch: (logits, value, the next state[, gun logits]);
+        h None: a start's; bf16: the convs in bf16 (ACT_BF16, 2026-12-15)."""
+        if h is None:
+            h = self.initial_state(len(obs), obs.device)
+        # h = self.core_step(self.features(obs), h)   (fp32 always, before 2026-12-15)
+        h = self.core_step(self.features(obs, bf16=bf16), h)
         logits = self.head_logits(h)
         value = self.value_head(torch.cat([h.detach(), priv], dim=1)).squeeze(1)
         if aux:
-            return logits, value, self.gun_head(h)
+            return logits, value, h, self.gun_head(h)
+        return logits, value, h
+
+    def forward_seq(self, obs: torch.Tensor, priv: torch.Tensor, h0: torch.Tensor, aux: bool = False):
+        """Training sequences: obs [B, T, C, H, W], priv [B, T, N_PRIV] from the
+        states h0 [B, CORE] -> logits [B, T, keys], value [B, T][, gun logits]."""
+        b, t = obs.shape[:2]
+        f = self.features(obs.flatten(0, 1), bf16=SEQ_BF16).view(b, t, -1)
+        out, _ = self.core(f, h0.unsqueeze(0).contiguous())
+        logits = self.head_logits(out)
+        value = self.value_head(torch.cat([out.detach(), priv], dim=-1)).squeeze(-1)
+        if aux:
+            return logits, value, self.gun_head(out)
         return logits, value
 
 
 AUX_PREFIX = "gun_head."
 MAP_PREFIX = "map_enc."
+MAP_NORM_PREFIX = "map_norm."
+NORM_PREFIX = "feat_norm."
 
 
 def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
     """Load weights. From a checkpoint before 2026-11-28, what doesn't fit
     starts fresh: the gun head (missing) and the policy head (a softmax
     over len(ACTIONS), now N_KEYS logits); into a policy with the map, from
-    one without it (2026-12-03), the map encoder. Returns the fresh parameters."""
+    one without it (2026-12-03), the map encoder; into one with the feature
+    norm, from one without it (2026-12-13, --init), the norm; into the fine map
+    encoder, from the coarse one (2026-12-15), the encoder. Returns the fresh parameters."""
     own = policy.state_dict()
+    # fresh = [k for k, v in weights.items()
+    #          if k.startswith("policy_head.") and k in own and v.shape != own[k].shape]   (before the fine map encoder, 2026-12-15)
     fresh = [k for k, v in weights.items()
-             if k.startswith("policy_head.") and k in own and v.shape != own[k].shape]
+             if k.startswith(("policy_head.", MAP_PREFIX)) and k in own and v.shape != own[k].shape]
+    if any(k.startswith(MAP_PREFIX) for k in fresh):    # another map encoder: all of it fresh, its last bias too
+        fresh += [k for k in weights if k.startswith(MAP_PREFIX) and k not in fresh]
     res = policy.load_state_dict({k: v for k, v in weights.items() if k not in fresh}, strict=False)
-    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, "policy_head."))]
+    # bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, "policy_head."))]   (before 2026-12-13)
+    # bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, NORM_PREFIX, "policy_head."))]   (before the map norm, 2026-12-15)
+    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, MAP_NORM_PREFIX, NORM_PREFIX, "policy_head."))]
     if bad or res.unexpected_keys:
         raise RuntimeError(f"policy weights don't match: missing {bad}, unexpected {res.unexpected_keys}")
     return list(res.missing_keys)
 
 
 def make_optimizer(policy: Policy, lr: float) -> torch.optim.Optimizer:
-    """Adam: the trunk and heads in one group, the gun head in a second."""
-    main = [q for n, q in policy.named_parameters() if not n.startswith(AUX_PREFIX)]
+    """Adam: the trunk and heads in one group, the gun head in a second, the map
+    norm (2026-12-15) in a third at MAP_NORM_LR_MULT x the lr (its "lr_mult")."""
+    # main = [q for n, q in policy.named_parameters() if not n.startswith(AUX_PREFIX)]   (before the map norm, 2026-12-15)
+    main = [q for n, q in policy.named_parameters() if not n.startswith((AUX_PREFIX, MAP_NORM_PREFIX))]
     opt = torch.optim.Adam(main, lr=lr, eps=1e-5)
     opt.add_param_group({"params": [q for n, q in policy.named_parameters() if n.startswith(AUX_PREFIX)]})
+    norm = [q for n, q in policy.named_parameters() if n.startswith(MAP_NORM_PREFIX)]
+    if norm:
+        opt.add_param_group({"params": norm, "lr": lr * MAP_NORM_LR_MULT, "lr_mult": MAP_NORM_LR_MULT})
     return opt
 
 
@@ -336,7 +582,8 @@ def load_optimizer_state(opt: torch.optim.Optimizer, state: dict) -> None:
     """Load a saved Adam state; one saved as a single group (before the gun
     head's group, 2026-11-28) is split, the gun head's moments starting fresh."""
     groups = state["param_groups"]
-    if len(groups) == 1 and len(opt.param_groups) == 2:
+    # if len(groups) == 1 and len(opt.param_groups) == 2:   (before the map norm's group)
+    if len(groups) == 1 and len(opt.param_groups) >= 2:
         ids = list(groups[0]["params"])
         n_main, n_aux = len(opt.param_groups[0]["params"]), len(opt.param_groups[1]["params"])
         aux = ids[n_main:]
@@ -344,12 +591,29 @@ def load_optimizer_state(opt: torch.optim.Optimizer, state: dict) -> None:
         aux += list(range(nxt, nxt + n_aux - len(aux)))
         state = {"state": state["state"],
                  "param_groups": [{**groups[0], "params": ids[:n_main]}, {**groups[0], "params": aux}]}
+    # Groups the saved state lacks (the map norm's, 2026-12-15) start fresh, at the
+    # saved main lr times their lr_mult.
+    if len(state["param_groups"]) < len(opt.param_groups):
+        groups = [dict(g) for g in state["param_groups"]]
+        nxt = max((i for g in groups for i in g["params"]), default=-1) + 1
+        for g in opt.param_groups[len(groups):]:
+            n = len(g["params"])
+            groups.append({**{k: v for k, v in g.items() if k != "params"},
+                           "lr": groups[0]["lr"] * g.get("lr_mult", 1.0), "params": list(range(nxt, nxt + n))})
+            nxt += n
+        state = {"state": state["state"], "param_groups": groups}
     # Moments whose shape no longer fits (the policy head, 2026-11-28) start fresh.
     params = [q for g in opt.param_groups for q in g["params"]]
     ids = [i for g in state["param_groups"] for i in g["params"]]
     keep = {i: s for i, q in zip(ids, params) if (s := state["state"].get(i)) is not None
             and all(v.shape == q.shape for k, v in s.items() if k != "step" and torch.is_tensor(v))}
     opt.load_state_dict({"state": keep, "param_groups": state["param_groups"]})
+    # A group's lr_mult is the code's, not the saved one (MAP_NORM_LR_MULT 10 -> 3, 2026-12-15):
+    # its lr follows from the main group's; its Adam moments stay.
+    for g in opt.param_groups[1:]:
+        if "lr_mult" in g:
+            g["lr_mult"] = MAP_NORM_LR_MULT
+            g["lr"] = opt.param_groups[0]["lr"] * MAP_NORM_LR_MULT
 
 
 def parse_mix(text: str) -> dict[str, int]:
@@ -637,6 +901,14 @@ def move_groups(vec, frontier, budget, old_pairs: list, new_pairs: list) -> list
     return moved
 
 
+def parse_obs_gray(text: str) -> tuple[int, ...]:
+    """--obs-gray "0" -> (0,): the stacked frames that keep their gray channel, the current (0) among them."""
+    out = tuple(sorted({int(t) for t in text.split(",") if t.strip()}, reverse=True))
+    if 0 not in out or min(out) < 0:
+        raise argparse.ArgumentTypeError(f"{text!r}: decisions back, some of --obs-offsets, 0 among them (e.g. 0)")
+    return out
+
+
 def parse_obs_offsets(text: str) -> tuple[int, ...]:
     """--obs-offsets "64,16,4,0" -> (64, 16, 4, 0): oldest first, the current (0) last."""
     out = tuple(int(t) for t in text.split(",") if t.strip())
@@ -651,6 +923,10 @@ def add_env_args(p) -> None:
                    help="each stacked frame's decisions back, oldest first (default: a resumed run's own, else "
                         f"{','.join(map(str, DEFAULT_OBS_OFFSETS))}). Given for a run trained on others, its first "
                         "conv is converted (model.convert_stack_weights). eval.py takes it from the checkpoint")
+    p.add_argument("--obs-gray", type=parse_obs_gray, default=None, metavar="A,...,0",
+                   help="the stacked frames that keep their gray channel beside their depth (default: a resumed "
+                        f"run's own, else {','.join(map(str, DEFAULT_OBS_GRAY))}). Given for a run trained on others, "
+                        "its first conv is converted (model.convert_stack_weights)")
     p.add_argument("--obs-size", type=parse_obs_size, default=None, metavar="WxH",
                    help="observation frame size, width x height, or just the width, the height then "
                         "keeping the screen's 320x200 aspect (default: a resumed run's own, else "

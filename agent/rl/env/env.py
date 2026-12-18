@@ -4,7 +4,8 @@ The policy sees the rendered view only: per frame grayscale and
 (2026-11-22, EnvConfig.depth) the engine's depth buffer, 2 x height x
 width, over frame_stack decisions (8 x 80 x 128: the current and 4, 16 and 64
 decisions back, frame_offsets, since 2026-12-06; the last 3 since 2026-12-04, the
-last 4 before; 4 x 80 x 128 grayscale before that), and
+last 4 before; 4 x 80 x 128 grayscale before that; since 2026-12-11 depth for
+each and gray for frame_gray's, the current only: 5 x 80 x 128), and
 (2026-12-03, EnvConfig.map) the egocentric automap as one more grayscale
 channel after them, the current one only (9 x 80 x 128). Engine state from the STATE line drives rewards,
 and episode ends, and is exposed in `info["state"]` for
@@ -23,7 +24,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .engine import Engine, EngineConfig, EngineError
-from .obs import FrameStack, Preprocessor
+from .obs import FrameStack, Preprocessor, stack_channels
 
 # SPEC.md §5.2. Index = action id. A decision every game tic
 # (2026-11-15): each action is the keys held for the next tic, the way a
@@ -607,6 +608,9 @@ class EnvConfig:
     # screen at 16, the fight a couple of seconds ago at 64. None: the last
     # frame_stack decisions, as before.
     frame_offsets: tuple[int, ...] | None = (64, 16, 4, 0)
+    # The frames that keep their gray channel (2026-12-11, envmake.DEFAULT_OBS_GRAY):
+    # None, every frame's (as before).
+    frame_gray: tuple[int, ...] | None = (0,)
     depth: bool = True                # a depth channel per frame (2026-11-22; grayscale only before)
     map: bool = False                 # the automap as a last channel (2026-12-03; an engine with shm v3)
     width: int = 128                   # observation size (--obs-size WxH)
@@ -799,12 +803,16 @@ class DiabloDoomEnv(gym.Env):
             cfg.engine.extra_args = [*cfg.engine.extra_args, "-rlfast", str(cfg.rewards.fast_speed)]
         DiabloDoomEnv._instances += 1
         self.engine = Engine(cfg.engine, tag=str(DiabloDoomEnv._instances))
-        self.observation_space = spaces.Box(0, 255, (cfg.frame_stack * (2 if cfg.depth else 1) + (1 if cfg.map else 0),
-                                                     cfg.height, cfg.width), np.uint8)
+        # self.observation_space = spaces.Box(0, 255, (cfg.frame_stack * (2 if cfg.depth else 1) + (1 if cfg.map else 0),
+        #                                              cfg.height, cfg.width), np.uint8)   (until 2026-12-11)
         self.action_space = spaces.Discrete(len(ACTIONS))
         self._pre: Preprocessor | None = None
         self._map_pre: Preprocessor | None = None
-        self._stack = FrameStack(cfg.frame_stack, cfg.height, cfg.width, cfg.frame_offsets)
+        # self._stack = FrameStack(cfg.frame_stack, cfg.height, cfg.width, cfg.frame_offsets)   (until 2026-12-11)
+        self._stack = FrameStack(cfg.frame_stack, cfg.height, cfg.width, cfg.frame_offsets,
+                                 cfg.frame_gray if cfg.depth else None)
+        self.observation_space = spaces.Box(0, 255, (len(stack_channels(self._stack.offsets, cfg.depth, self._stack.gray))
+                                                     + (1 if cfg.map else 0), cfg.height, cfg.width), np.uint8)
         self._map_start: bytes | None = None    # the warp start, saved in bootstrap_slot
         # Per-env reset request for vector envs:
         #   envs.set_attr("next_reset", [{"slot": 3, "seed": 17, "group": 0}, ...])

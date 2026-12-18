@@ -300,6 +300,7 @@ def main():
     args.obs_map = policy.obs_map
     args.obs_frames = policy.obs_frames
     args.obs_offsets = policy.obs_offsets
+    args.obs_gray = policy.obs_gray
     if args.iwad:
         watch(args, ckpt, policy, device)
     else:

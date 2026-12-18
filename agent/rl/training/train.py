@@ -43,7 +43,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
 from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs,
-                   load_policy_weights, parse_mix,
+                   load_policy_weights, parse_mix, CORE, SEQ_LEN, SEQ_BF16,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
                    iwad_label, run_env, resolve_iwads, rng_state,
@@ -274,7 +274,8 @@ def main():
     print(f"[train] run {run_id}: {n_envs} envs ({groups} groups x {G}), stage {args.stage}, "
           f"maps {maps}, eval {eval_maps}, {n_params / 1e6:.2f}M params, "
           f"obs {args.obs_size[0]}x{args.obs_size[1]} {'gray + depth' if args.obs_depth else 'gray'}"
-          f" x{args.obs_frames} {list(args.obs_offsets)} back{' + map' if args.obs_map else ''}, "
+          f" x{args.obs_frames} {list(args.obs_offsets)} back (gray {list(args.obs_gray)}){' + map' if args.obs_map else ''}, "
+          f"IMPALA CNN{' + feature norm' if args.feat_norm else ''} + GRU {CORE} (sequences of {SEQ_LEN}{', convs in bf16' if SEQ_BF16 else ''}), "
           f"device {device}, map seed {args.map_seed}")
     print(f"[train] iwads {[iwad_label(w) for w in iwads]}; groups: "
           f"{[env_label(w, m, iwads) for w, m in group_pairs] if n_reg_groups else 'drills only'}")
@@ -393,6 +394,11 @@ def main():
         budget.apply(vec)
         with nvtx("rollout"):
             recs = run_rollouts(vec, actor, device, options)
+        if actor is not policy and actor.map_norm_calibrated:
+            # The map norm's gains, set from this batch (a resumed run's first, 2026-12-15):
+            # the learner takes the actor's, so the update starts from the policy that played.
+            policy.map_norm.load_state_dict(actor.map_norm.state_dict())
+            policy.map_norm_calib, actor.map_norm_calibrated = False, False
         for i, r in enumerate(recs):
             r["iwad"] = iwad_label(env_pairs[i][0])
             r["frontier"] = bool(options[i].get("frontier"))
@@ -550,7 +556,7 @@ def main():
                 "iteration": it, "total_steps": total_steps, "total_tics": total_tics,
                 "rng": rng, "run_id": run_id, "ref": args.ref, "args": vars(args),
                 "obs_size": list(args.obs_size), "obs_depth": args.obs_depth, "obs_map": args.obs_map,
-                "obs_frames": args.obs_frames, "obs_offsets": list(args.obs_offsets),
+                "obs_frames": args.obs_frames, "obs_offsets": list(args.obs_offsets), "obs_gray": list(args.obs_gray),
                 "automix": automix.state_dict() if automix is not None else None,
             })
             saved_it = it

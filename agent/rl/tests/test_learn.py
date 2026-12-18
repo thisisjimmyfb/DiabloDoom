@@ -90,7 +90,7 @@ def test_policy_update(rng, make_rollout):
     advs, collapsed = group_advantages(gs)
     batch = build_batch(back, advs, 0.999)
     w, h = DEFAULT_OBS_SIZE
-    assert collapsed == 1 and batch["obs"].shape == (sum(r["len"] for r in back[:2 * G]), 2 * DEFAULT_OBS_FRAMES, h, w)
+    assert collapsed == 1 and batch["obs"].shape == (sum(r["len"] for r in back[:2 * G]), Policy().obs_channels, h, w)
     assert build_batch(back[2 * G:], advs[2 * G:], 0.999) is None, "nothing to train on"
     args = types.SimpleNamespace(epochs=1, minibatch=64, clip=0.2, ent_coef=0.01, vf_coef=0.5,
                                  beta=0.0, max_grad_norm=0.5)
@@ -116,6 +116,20 @@ HEALTH_ARGS = dict(epochs=1, minibatch=64, clip=0.2, ent_coef=0.01, vf_coef=0.5,
                    stop_grad_ratio=100.0, norm_adv=True)
 
 
+def test_batch_sequences(make_rollout):
+    """build_batch cuts each rollout into SEQ_LEN-step sequences: every step in
+    exactly one, in order, the last one padded, each with the rollout's state
+    at its start."""
+    from model import SEQ_LEN
+    recs = [make_rollout(n) for n in (SEQ_LEN + 7, 3, 2 * SEQ_LEN)]
+    batch = build_batch(recs, [np.ones(r["len"], np.float32) for r in recs], 0.999)
+    rows = batch["seq_idx"][batch["seq_mask"]]
+    assert rows.tolist() == list(range(sum(r["len"] for r in recs)))
+    assert batch["seq_mask"].sum(1).tolist() == [SEQ_LEN, 7, 3, SEQ_LEN, SEQ_LEN]
+    want = np.concatenate([np.asarray(r["h0"]) for r in recs])
+    assert np.array_equal(batch["h0"], want)
+
+
 def test_relu_collapse(rng, make_rollout):
     """A policy whose trunk's last layer never fires (every unit dead, as
     in the 2026-11-16 run: the policy ignored the screen) reports
@@ -129,7 +143,8 @@ def test_relu_collapse(rng, make_rollout):
 
     dead = Policy()
     with torch.no_grad():
-        dead.trunk[7].bias.fill_(-1e3)                 # every pre-activation negative
+        # dead.trunk[-2].bias.fill_(-1e3)              # every pre-activation negative (the 512 Linear)   (before the feature norm)
+        (dead.feat_norm if dead.feat_norm is not None else dead.trunk[-2]).bias.fill_(-1e3)   # every pre-activation negative
     upd = policy_update(dead, torch.optim.Adam(dead.parameters(), lr=1e-4), None, batch, args, torch.device("cpu"))
     assert upd["dead_units"] == 1.0
     assert "ReLU collapse" in training_health(upd, args)
@@ -174,12 +189,14 @@ def test_grad_ratio():
                            recent) is None, "0 turns it off"
 
 
-def test_norm_adv(rng, make_rollout):
+def test_norm_adv(rng, make_rollout, monkeypatch):
     """--norm-adv: the update doesn't depend on the advantages' overall
     size (a batch of long rollouts, with advantages 1000x larger, moves the
-    policy exactly as far); without it, it does. adv_std reports the
+    policy exactly as far, in fp32); without it, it does. adv_std reports the
     spread before scaling."""
     import copy
+    import model
+    monkeypatch.setattr(model, "SEQ_BF16", False)
     batch = _health_batch(rng, make_rollout)
     big = {**batch, "adv": batch["adv"] * 1000}
 
@@ -194,10 +211,48 @@ def test_norm_adv(rng, make_rollout):
     small_w, small_u = after(batch, True)
     big_w, big_u = after(big, True)
     assert big_u["adv_std"] == pytest.approx(1000 * small_u["adv_std"], rel=1e-4)
-    assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(small_w, big_w)), "scaled: same update"
+    assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(small_w, big_w)), "scaled: same update"   # float noise, the deep trunk (1e-6 before 2026-12-13)
     small_w, _ = after(batch, False)
     big_w, _ = after(big, False)
     assert any(not torch.allclose(a, b, atol=1e-6) for a, b in zip(small_w, big_w)), "unscaled: size matters"
+
+
+def test_decoupled_ppo(rng, make_rollout):
+    """Decoupled PPO (--overlap): on a batch the current weights played (no
+    lag) it is plain PPO; on an older batch the clip is centred on the current
+    weights (nothing clipped before they move, where plain PPO clips), the
+    playing-to-proximal weight scales the policy loss, capped at IW_MAX, and
+    lag_kl reports how far apart the two are."""
+    from learn import IW_MAX, proximal_logp
+    batch = _health_batch(rng, make_rollout)
+    torch.manual_seed(0)
+    fresh = Policy()
+    seqs = tuple(torch.as_tensor(batch[k]) for k in ("seq_idx", "seq_mask", "h0"))
+    args0 = types.SimpleNamespace(**HEALTH_ARGS)
+    prox = proximal_logp(fresh, seqs, torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"]),
+                         torch.as_tensor(batch["keys"]), args0, torch.device("cpu")).numpy()
+
+    def after(logp, overlap, lr=1e-3):
+        torch.manual_seed(0)
+        policy = Policy()
+        torch.manual_seed(1)
+        args = types.SimpleNamespace(**{**HEALTH_ARGS, "overlap": overlap})
+        upd = policy_update(policy, torch.optim.Adam(policy.parameters(), lr=lr), None,
+                            {**batch, "logp": logp}, args, torch.device("cpu"))
+        return [q.detach() for q in policy.parameters()], upd
+
+    plain_w, plain = after(prox, False)
+    dec_w, dec = after(prox, True)
+    assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(plain_w, dec_w)), "no lag: plain PPO"
+    assert dec["lag_kl"] == pytest.approx(0.0, abs=1e-7) and "lag_kl" not in plain
+    stale = prox - 0.3                       # played by weights that gave these actions less probability
+    _, plain = after(stale, False, lr=0.0)
+    _, dec = after(stale, True, lr=0.0)
+    assert plain["clipfrac"] == 1.0 and dec["clipfrac"] == 0.0
+    assert dec["lag_kl"] > 0
+    _, base = after(prox, True, lr=0.0)
+    _, capped = after(prox - 5.0, True, lr=0.0)
+    assert capped["pg_loss"] == pytest.approx(IW_MAX * base["pg_loss"], rel=1e-5)
 
 
 def test_micro_batch(rng, make_rollout):
@@ -300,7 +355,8 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
     save_checkpoint(tmp_path / CKPT_NAME, {"policy": sd, "optimizer": opt.state_dict(), "iteration": 3,
                                            "total_steps": 0, "total_tics": 0, "rng": rng_state(), "run_id": "x",
                                            "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True,
-                                           "obs_frames": DEFAULT_OBS_FRAMES})
+                                           "obs_frames": DEFAULT_OBS_FRAMES, "obs_offsets": list(old.obs_offsets),
+                                           "obs_gray": list(old.obs_gray)})
     a = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None)
     policy, optimizer, *_ = setup_learner(a, tmp_path, torch.device("cpu"))
     assert all(torch.equal(policy.state_dict()[k], v) for k, v in sd.items() if not k.startswith("policy_head."))
@@ -329,7 +385,7 @@ def test_resume_converts_offsets(tmp_path):
     """A run trained on the last 3 decisions resumed with --obs-offsets gets
     the spaced stack: its first conv converted (a still scene acts the same),
     the rest of its weights as saved, the first conv's Adam moments fresh."""
-    from model import CKPT_NAME, make_optimizer, rng_state, save_checkpoint
+    from model import CKPT_NAME, FIRST_CONV, make_optimizer, rng_state, save_checkpoint
     from learn import setup_learner
     old = Policy(frames=3)
     opt = make_optimizer(old, 1e-3)
@@ -345,12 +401,37 @@ def test_resume_converts_offsets(tmp_path):
     a = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None, obs_offsets=(64, 16, 4, 0))
     policy, optimizer, *_ = setup_learner(a, tmp_path, torch.device("cpu"))
     assert policy.obs_offsets == (64, 16, 4, 0) and a.obs_frames == 4
-    assert all(torch.equal(policy.state_dict()[k], v) for k, v in old.state_dict().items() if k != "trunk.0.weight")
+    assert all(torch.equal(policy.state_dict()[k], v) for k, v in old.state_dict().items() if k != FIRST_CONV)
     w, h = DEFAULT_OBS_SIZE
     frame = torch.randint(0, 256, (1, 2, h, w), dtype=torch.uint8)
     priv = torch.zeros(1, 2)
     assert torch.allclose(old(torch.cat([frame] * 3, 1), priv)[0], policy(torch.cat([frame] * 4, 1), priv)[0], atol=1e-5)
-    assert policy.trunk[0].weight not in optimizer.state, "the reshaped conv's moments start fresh"
+    assert policy.trunk[0].conv.weight not in optimizer.state, "the reshaped conv's moments start fresh"
+    g = types.SimpleNamespace(lr=1e-3, seed=1, ref=None, init=None, obs_size=None, obs_offsets=(64, 16, 4, 1, 0),
+                              obs_gray=(0,))
+    policy = setup_learner(g, tmp_path, torch.device("cpu"))[0]
+    assert policy.obs_gray == (0,) and policy.trunk[0].conv.weight.shape[1] == 6, "--obs-gray: depth each, gray the current"
+
+
+def test_old_network(tmp_path):
+    """A checkpoint from before the IMPALA CNN and GRU (checkpoint_impala)
+    stops a resume, an --init and a --ref."""
+    from model import CKPT_NAME, make_optimizer, rng_state, save_checkpoint
+    from learn import setup_learner
+    ns = lambda **kw: types.SimpleNamespace(**{"lr": 1e-3, "seed": 1, "ref": None, "init": None, "obs_size": None, **kw})
+    new = Policy()
+    old = {k: v for k, v in new.state_dict().items() if not k.startswith("core.")}
+    ckpt = {"policy": old, "optimizer": make_optimizer(new, 1e-3).state_dict(), "iteration": 3, "total_steps": 0,
+            "total_tics": 0, "rng": rng_state(), "run_id": "x", "ref": None, "obs_size": list(DEFAULT_OBS_SIZE),
+            "obs_depth": True, "obs_offsets": list(new.obs_offsets), "obs_gray": list(new.obs_gray)}
+    run = tmp_path / "run"
+    run.mkdir()
+    save_checkpoint(run / CKPT_NAME, ckpt)
+    with pytest.raises(SystemExit):
+        setup_learner(ns(), run, torch.device("cpu"))
+    for kw in ({"ref": str(run / CKPT_NAME)}, {"init": str(run / CKPT_NAME)}):
+        with pytest.raises(SystemExit):
+            setup_learner(ns(**kw), tmp_path / next(iter(kw)), torch.device("cpu"))
 
 
 def test_resume_lr(tmp_path):
@@ -361,7 +442,8 @@ def test_resume_lr(tmp_path):
     from learn import add_learn_args, setup_learner
     p = argparse.ArgumentParser()
     add_learn_args(p)
-    lrs = lambda opt: {g["lr"] for g in opt.param_groups}
+    # lrs = lambda opt: {g["lr"] for g in opt.param_groups}   (one lr for all, before the map norm's group, 2026-12-15)
+    lrs = lambda opt: {g["lr"] / g.get("lr_mult", 1.0) for g in opt.param_groups}   # each group at its multiple of the one lr
     default = p.parse_args([]).lr
     new = _ns(p, [])
     assert lrs(setup_learner(new, tmp_path / "new", torch.device("cpu"))[1]) == {default} and new.lr == default
@@ -369,7 +451,9 @@ def test_resume_lr(tmp_path):
     old = Policy()
     save_checkpoint(tmp_path / CKPT_NAME, {"policy": old.state_dict(), "optimizer": make_optimizer(old, saved).state_dict(),
                                            "iteration": 3, "total_steps": 0, "total_tics": 0, "rng": rng_state(),
-                                           "run_id": "x", "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True})
+                                           "run_id": "x", "ref": None, "obs_size": list(DEFAULT_OBS_SIZE), "obs_depth": True,
+                                           "obs_frames": old.obs_frames, "obs_offsets": list(old.obs_offsets),
+                                           "obs_gray": list(old.obs_gray)})
     kept = _ns(p, [])
     assert lrs(setup_learner(kept, tmp_path, torch.device("cpu"))[1]) == {saved} and kept.lr == saved
     given = _ns(p, ["--lr", str(saved / 2)])

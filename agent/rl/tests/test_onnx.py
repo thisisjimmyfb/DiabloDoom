@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import itertools
 
+import types
+
 import numpy as np
 import pytest
 import torch
@@ -41,7 +43,7 @@ def _policy() -> Policy:
 
 def _obs(policy: Policy, n: int) -> np.ndarray:
     w, h = policy.obs_size
-    return np.random.default_rng(1).integers(0, 256, (n, policy.obs_frames * 2 + 1, h, w), dtype=np.uint8)
+    return np.random.default_rng(1).integers(0, 256, (n, policy.obs_channels, h, w), dtype=np.uint8)
 
 
 def test_export_matches_torch(tmp_path):
@@ -59,12 +61,17 @@ def test_export_matches_torch(tmp_path):
            (policy.obs_size, policy.obs_depth, policy.obs_map, policy.obs_offsets, 12)
     for n in (1, 3):
         obs = _obs(policy, n)
+        state = np.random.default_rng(2).normal(0, 0.5, (n, onnx_p.core)).astype(np.float32)
         with torch.no_grad():
-            want = policy.actor_logits(torch.as_tensor(obs)).numpy()
-        assert onnx_p.logits(obs) == pytest.approx(want, abs=1e-4)
+            want, want_h = (t.numpy() for t in policy.actor_logits(torch.as_tensor(obs), torch.as_tensor(state)))
+        got, got_h = onnx_p.logits(obs, state)
+        assert got == pytest.approx(want, abs=1e-4) and got_h == pytest.approx(want_h, abs=1e-4)
     obs = _obs(policy, 1)[0]
     rng = np.random.default_rng(0)
-    assert decide(onnx_p, obs, {}, None, 0, rng) == decide(policy, obs, {}, torch.device("cpu"), 0, rng)
+    a, b = types.SimpleNamespace(h=None), types.SimpleNamespace(h=None)
+    for _ in range(3):        # the GRU's state carried from one decision to the next, the same
+        assert decide(onnx_p, obs, {}, None, 0, rng, a) == decide(policy, obs, {}, torch.device("cpu"), 0, rng, b)
+    assert a.h == pytest.approx(b.h.numpy(), abs=1e-4)
 
 
 def test_export_checkpoint(tmp_path):
@@ -79,7 +86,7 @@ def test_export_checkpoint(tmp_path):
     ckpt = tmp_path / "doom-runner.pt"
     save_checkpoint(ckpt, {"policy": policy.state_dict(), "iteration": 5, "obs_size": list(policy.obs_size),
                            "obs_depth": True, "obs_map": True, "obs_frames": policy.obs_frames,
-                           "obs_offsets": list(policy.obs_offsets)})
+                           "obs_offsets": list(policy.obs_offsets), "obs_gray": list(policy.obs_gray)})
     out = export_checkpoint(ckpt)
     assert out == tmp_path / ONNX_NAME
     got = open_policy(out, None)

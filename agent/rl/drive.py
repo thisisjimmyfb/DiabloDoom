@@ -78,7 +78,8 @@ from env.obs import FrameStack, Preprocessor, stack_offsets  # noqa: E402
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
 try:
     import torch
-    from model import (Policy, checkpoint_obs_depth, checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
+    from model import (ACT_BF16, Policy, checkpoint_impala, checkpoint_feat_norm, checkpoint_map_fine, checkpoint_map_norm, checkpoint_obs_depth, checkpoint_obs_gray, checkpoint_obs_map, checkpoint_obs_offsets,
+                       checkpoint_obs_size,
                        get_privileged_info, key_logp, keys_to_actions, load_policy_weights, load_weights)
 except ModuleNotFoundError as e:
     if e.name != "torch":
@@ -137,15 +138,18 @@ def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor
     return keys_to_actions(pick_keys(logits, temperature))
 
 
-def act(policy: Policy, obs, priv, device: torch.device,
-        temperature: float = 1.0) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def act(policy: Policy, obs, priv, h: torch.Tensor, device: torch.device,
+        temperature: float = 1.0) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """One decision for a batch: (keys [N, N_KEYS] 0/1, their log-prob [N],
-    ACTIONS indices [N]), on the device. priv only feeds the value head,
-    which acting doesn't use."""
+    ACTIONS indices [N], the GRU's next state [N, CORE]), on the device, from
+    its state h (2026-12-13). priv only feeds the value head, which acting doesn't use."""
     with torch.no_grad():
-        logits, _ = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device))
+        # logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
+        #                       h.to(device))   (fp32, before 2026-12-15)
+        logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
+                              h.to(device), bf16=ACT_BF16 and device.type == "cuda")
         keys = pick_keys(logits, temperature)
-        return keys, key_logp(logits, keys), keys_to_actions(keys)
+        return keys, key_logp(logits, keys), keys_to_actions(keys), h
 
 
 _K = {k: i for i, k in enumerate(KEYS)}
@@ -204,18 +208,35 @@ class OnnxPolicy:
         self.obs_frames = int(meta.get("frames", 4))     # the stack (2026-12-04; 4 in older files)
         self.obs_offsets = (tuple(json.loads(meta["offsets"])) if "offsets" in meta   # 2026-12-06
                             else stack_offsets(self.obs_frames))
+        self.obs_gray = (tuple(json.loads(meta["gray"])) if "gray" in meta   # 2026-12-11; every frame's before
+                         else self.obs_offsets)
         self.iteration = int(meta["iteration"]) if "iteration" in meta else None
+        if "core" not in meta:
+            raise SystemExit(f"{path}: from before the IMPALA CNN and GRU (2026-12-13): export it again from a new run")
+        self.core = int(meta["core"])
 
-    def logits(self, obs: np.ndarray) -> np.ndarray:
-        return self.sess.run(["logits"], {"obs": np.ascontiguousarray(obs, dtype=np.uint8)})[0]
+    def initial_state(self, n: int, device=None) -> np.ndarray:
+        """The GRU's state at a start (2026-12-13), as Policy.initial_state."""
+        return np.zeros((n, self.core), dtype=np.float32)
+
+    def logits(self, obs: np.ndarray, h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The keys' logits and the GRU's next state."""
+        logits, h = self.sess.run(["logits", "h_out"], {"obs": np.ascontiguousarray(obs, dtype=np.uint8),
+                                                         "h": np.ascontiguousarray(h, dtype=np.float32)})
+        return logits, h
 
 
-def decide(policy, obs: np.ndarray, d: dict, device, temperature: float, rng: np.random.Generator) -> int:
-    """One live decision's ACTIONS index, from a Policy (act) or an OnnxPolicy (numpy)."""
+def decide(policy, obs: np.ndarray, d: dict, device, temperature: float, rng: np.random.Generator,
+           memory: "Observer") -> int:
+    """One live decision's ACTIONS index, from a Policy (act) or an OnnxPolicy
+    (numpy); memory.h is the GRU's state (2026-12-13), carried to the next."""
+    if memory.h is None:
+        memory.h = policy.initial_state(1, device)
     if isinstance(policy, OnnxPolicy):
-        return int(keys_to_actions_np(pick_keys_np(policy.logits(obs[None]), temperature, rng))[0])
-    _, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
-                    device, temperature)
+        logits, memory.h = policy.logits(obs[None], memory.h)
+        return int(keys_to_actions_np(pick_keys_np(logits, temperature, rng))[0])
+    _, _, a_t, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
+                              memory.h, device, temperature)
     return int(a_t[0])
 
 
@@ -240,8 +261,13 @@ def load_policy(path: Path, device: torch.device) -> Policy:
         raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
                          f"{len(KEYS)} ({', '.join(KEYS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
+    if not checkpoint_impala(ckpt):
+        raise SystemExit(f"{path}: from before the IMPALA CNN and GRU (2026-12-13): it doesn't load")
     policy = Policy(obs_size=checkpoint_obs_size(ckpt), depth=checkpoint_obs_depth(ckpt),
-                    map=checkpoint_obs_map(ckpt), offsets=checkpoint_obs_offsets(ckpt)).to(device)
+                    map=checkpoint_obs_map(ckpt), offsets=checkpoint_obs_offsets(ckpt),
+                    gray=checkpoint_obs_gray(ckpt), feat_norm=checkpoint_feat_norm(ckpt),
+                    map_fine=checkpoint_map_fine(ckpt),
+                    map_norm=checkpoint_map_norm(ckpt)).to(device)   # its own map encoder and norm (2026-12-15)
     load_policy_weights(policy, weights)
     policy.eval()
     return policy
@@ -250,7 +276,9 @@ def load_policy(path: Path, device: torch.device) -> Policy:
 class Observer:
     """A live game's frames as the policy's stack (reset after a
     jump: a start, a respawn, a LOAD), and the automap after it when the
-    policy has the map (2026-12-03, as DiabloDoomEnv adds it)."""
+    policy has the map (2026-12-03, as DiabloDoomEnv adds it). h: the
+    policy's GRU state (2026-12-13, decide), forgotten at each reset as a
+    training rollout starts from zeros."""
 
     def __init__(self, engine: Engine, policy):
         w, h = policy.obs_size
@@ -260,7 +288,9 @@ class Observer:
         self.map_pre = Preprocessor(engine.map_w, engine.map_h, w, h) if self.map else None
         # self.stack = FrameStack(4, h, w)   (4 always, until 2026-12-04)
         # self.stack = FrameStack(policy.obs_frames, h, w)   (the last N decisions, until 2026-12-06)
-        self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)
+        # self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets)   (every frame's gray, until 2026-12-11)
+        self.stack = FrameStack(policy.obs_frames, h, w, policy.obs_offsets, policy.obs_gray if policy.obs_depth else None)
+        self.h = None
 
     def _screen(self) -> np.ndarray:
         pix, pal, _ = self.engine.frame()
@@ -276,6 +306,7 @@ class Observer:
         return np.concatenate([obs, self.map_pre(m, self._pal)[None]])
 
     def reset(self) -> np.ndarray:
+        self.h = None
         return self._with_map(self.stack.reset(self._screen()))
 
     def push(self) -> np.ndarray:
@@ -817,7 +848,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             # keys, _, a_t = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
             #                    device, cfg.temperature)   (a Policy alone until 2026-12-03)
             t0 = time.perf_counter()
-            a = decide(policy, obs, d, device, cfg.temperature, act_rng)
+            a = decide(policy, obs, d, device, cfg.temperature, act_rng, obs_maker)
             res.timing["infer"] += time.perf_counter() - t0
             res.infers += 1
             if d.get("mode") != EXPLORE:

@@ -16,12 +16,14 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
+from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_GRAY, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
+                   checkpoint_obs_gray, checkpoint_impala, FIRST_CONV, checkpoint_feat_norm, DEFAULT_FEAT_NORM,
+                   checkpoint_map_fine, DEFAULT_MAP_FINE, checkpoint_map_norm, DEFAULT_MAP_NORM, MAP_NORM_PREFIX,
                    checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
                    convert_stack_weights, DEFAULT_OBS_OFFSETS,
                    MAX_ENT, key_dist, key_entropy, key_logp, load_latest_checkpoint, load_optimizer_state,
                    load_policy_weights, unpack_keys,
-                   load_weights, make_optimizer, restore_rng)
+                   load_weights, make_optimizer, restore_rng, CORE, SEQ_LEN)
 from env.env import GUN_NAMES  # noqa: E402  (model.py put env on sys.path)
 from env.obs import stack_offsets  # noqa: E402
 
@@ -146,11 +148,14 @@ def term_grad_cosines(policy: Policy, batch: dict, args, device: torch.device) -
     """The cosine similarity of each pair of reward terms' policy
     gradients (batch["term_adv"], term_advantages), at the current
     weights (the update's gradient at its start, where the clipped ratio
-    is 1), on --conflict-samples random samples of the batch; "a|b" ->
-    cosine. A term zero on every sample is left out."""
-    n = len(batch["act"])
-    k = min(n, args.conflict_samples)
-    idx = torch.randperm(n)[:k]
+    is 1), on about --conflict-samples steps of the batch, in random whole
+    training sequences (2026-12-13; random steps before); "a|b" -> cosine. A
+    term zero on every sample is left out."""
+    seq_idx, seq_mask = torch.as_tensor(batch["seq_idx"]), torch.as_tensor(batch["seq_mask"])
+    h0 = torch.as_tensor(batch["h0"])
+    pick = torch.randperm(len(seq_idx))[:max(1, args.conflict_samples // SEQ_LEN)]
+    idx = seq_idx[pick][seq_mask[pick]]
+    k = len(idx)
     names = [t for t, a in batch["term_adv"].items() if np.abs(a[idx.numpy()]).max() > 0]
     if len(names) < 2:
         return {}
@@ -158,10 +163,12 @@ def term_grad_cosines(policy: Policy, batch: dict, args, device: torch.device) -
     grads = {t: torch.zeros(sum(p.numel() for p in params), device=device) for t in names}
     obs, priv = torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"])
     keys = torch.as_tensor(batch["keys"])
-    micro = getattr(args, "micro_batch", 0) or k
-    for m0 in range(0, k, micro):
-        sub = idx[m0:m0 + micro]
-        logits, _ = policy(obs[sub].to(device), priv[sub].to(device))
+    per_micro = max(1, (getattr(args, "micro_batch", 0) or k) // SEQ_LEN)
+    for m0 in range(0, len(pick), per_micro):
+        c = pick[m0:m0 + per_micro]
+        rows, mask = seq_idx[c], seq_mask[c]
+        sub = rows[mask]
+        logits = policy.forward_seq(obs[rows].to(device), priv[rows].to(device), h0[c].to(device))[0][mask.to(device)]
         lp = key_logp(logits, keys[sub].to(device))
         for j, t in enumerate(names):
             a = torch.as_tensor(batch["term_adv"][t][sub.numpy()], device=device)
@@ -215,7 +222,20 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
         r["obs"] = None
     if not keep:
         return None
+    # The training sequences (2026-12-13): each rollout cut every SEQ_LEN steps,
+    # its last one padded (seq_mask False); seq_idx the steps' rows, h0 the
+    # GRU's state at each one's start, as the rollout had it.
+    seq_idx, seq_mask, at = [], [], 0
+    for r, _ in keep:
+        t = len(r["act"])
+        for s0 in range(0, t, SEQ_LEN):
+            rows = np.arange(at + s0, at + min(s0 + SEQ_LEN, t))
+            seq_idx.append(np.pad(rows, (0, SEQ_LEN - len(rows))))
+            seq_mask.append(np.arange(SEQ_LEN) < len(rows))
+        at += t
     return {"obs": obs,
+            "seq_idx": np.stack(seq_idx).astype(np.int64), "seq_mask": np.stack(seq_mask),
+            "h0": np.concatenate([np.asarray(r["h0"], dtype=np.float32).reshape(-1, CORE) for r, _ in keep]),
             "priv": np.concatenate([np.asarray(r["priv"], dtype=np.float32) for r, _ in keep]),
             "gun": np.concatenate([np.asarray(r.get("gun_t") or [-1] * len(r["act"]), dtype=np.int64)
                                    for r, _ in keep]),
@@ -228,6 +248,26 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
             # chained rewards only: one-off ones are credited on their own step
             "ret": np.concatenate([value_targets(np.array(r["rew"]) - _rollout_return_oneoff(r), r["tics"], gamma_tic)
                                    for r, _ in keep])}
+
+
+IW_MAX = 2.0   # decoupled PPO: the cap on the playing-to-proximal importance weight
+
+
+def proximal_logp(policy: Policy, seqs, obs, priv, act, args, device) -> torch.Tensor:
+    """Decoupled PPO (2026-12-13, --overlap): the batch's log-probs under the
+    weights at the update's start, the proximal policy its clip is centred on,
+    through forward_seq as the epochs run it (the same precision)."""
+    seq_idx, seq_mask, h0 = seqs
+    out = torch.empty(len(act), device=device)
+    per_micro = max(1, (getattr(args, "micro_batch", 0) or args.minibatch) // SEQ_LEN)
+    with torch.no_grad():
+        for m0 in range(0, len(seq_idx), per_micro):
+            rows, mask = seq_idx[m0:m0 + per_micro], seq_mask[m0:m0 + per_micro]
+            sub = rows[mask]
+            logits = policy.forward_seq(obs[rows].to(device, non_blocking=True), priv[rows].to(device, non_blocking=True),
+                                        h0[m0:m0 + per_micro].to(device, non_blocking=True))[0][mask.to(device)]
+            out[sub.to(device)] = key_logp(logits, act[sub.to(device)])
+    return out
 
 
 def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy | None,
@@ -264,8 +304,16 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
         alive = fired if alive is None else alive | fired
     hook = policy.trunk[-1].register_forward_hook(watch)     # the features' ReLU (the map's added before it)
     try:
-        nonfinite = _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act,
-                                   old_lp, adv, ret, stats, gun)
+        seqs = (torch.as_tensor(batch["seq_idx"]), torch.as_tensor(batch["seq_mask"]), torch.as_tensor(batch["h0"]))
+        # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
+        #                            old_lp, adv, ret, stats, gun)   (before decoupled PPO, 2026-12-13)
+        prox_lp = None
+        if getattr(args, "overlap", False):
+            prox_lp = proximal_logp(policy, seqs, obs, priv, act, args, device)
+            lr = prox_lp - old_lp
+            stats["lag_kl"] = [((lr.exp() - 1) - lr).mean().item()]
+        nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
+                                   old_lp, adv, ret, stats, gun, prox_lp)
     finally:
         hook.remove()
     out = {k: float(np.mean(v)) for k, v in stats.items() if v}
@@ -299,40 +347,62 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
     return -args.ent_coef * ent_s.mean()
 
 
-def _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act, old_lp, adv, ret,
-                   stats, gun=None) -> int:
+def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, old_lp, adv, ret,
+                   stats, gun=None, prox_lp=None) -> int:
     """The epochs of policy_update(); returns the optimizer steps skipped for
     a non-finite loss or gradient norm (so a blow-up never reaches the
-    weights)."""
+    weights). seqs: the batch's training sequences (seq_idx, seq_mask, h0;
+    build_batch), what the minibatches are drawn as (2026-12-13; steps before):
+    --minibatch and --micro-batch count steps, SEQ_LEN a sequence.
+    prox_lp (decoupled PPO, --overlap): the clip is centred on the proximal
+    policy instead of the one that played, and the playing-to-proximal
+    importance weight (capped at IW_MAX) corrects for the batch being older."""
     nonfinite = 0
+    if prox_lp is not None:
+        iw = (prox_lp - old_lp).exp().clamp(max=IW_MAX)
+        old_lp = prox_lp
+    else:
+        iw = None
     aux_coef = getattr(args, "aux_gun_coef", 0.0)
+    seq_idx, seq_mask, h0 = seqs
+    n_seq = len(seq_idx)
+    per_mb = max(1, args.minibatch // SEQ_LEN)
+    per_micro = max(1, (getattr(args, "micro_batch", 0) or args.minibatch) // SEQ_LEN)
     for _ in range(args.epochs):
-        perm = torch.randperm(n)
-        for start in range(0, n, args.minibatch):
-            idx = perm[start:start + args.minibatch]
+        perm = torch.randperm(n_seq)
+        for start in range(0, n_seq, per_mb):
+            cidx = perm[start:start + per_mb]
+            n_mb = int(seq_mask[cidx].sum())
             # One optimizer step per minibatch, its gradient accumulated
             # over --micro-batch pieces (GPU memory): each piece's means
             # are weighted by its share, so the sum is the minibatch's.
             optimizer.zero_grad(set_to_none=True)
-            micro = getattr(args, "micro_batch", 0) or len(idx)
             sums = dict.fromkeys(("pg", "v", "ent", "kl", "clip", "ref_kl", "loss"), 0.0)
             gun_sums, gun_n = [0.0, 0.0], 0
-            for m0 in range(0, len(idx), micro):
-                sub_idx = idx[m0:m0 + micro]
-                w = len(sub_idx) / len(idx)
-                mb_obs = obs[sub_idx].to(device, non_blocking=True)
-                mb_priv = priv[sub_idx].to(device, non_blocking=True)
+            for m0 in range(0, len(cidx), per_micro):
+                sub_c = cidx[m0:m0 + per_micro]
+                rows, mask = seq_idx[sub_c], seq_mask[sub_c]
+                sub_idx = rows[mask]                       # the real steps, in the sequences' order
+                w = len(sub_idx) / n_mb
+                mb_obs = obs[rows].to(device, non_blocking=True)      # [sequences, SEQ_LEN, C, H, W]
+                mb_priv = priv[rows].to(device, non_blocking=True)
+                mb_h0 = h0[sub_c].to(device, non_blocking=True)
+                md = mask.to(device)
                 gl = None
                 if aux_coef > 0 and gun is not None:
-                    logits, value, gl = policy(mb_obs, mb_priv, aux=True)
+                    logits, value, gl = policy.forward_seq(mb_obs, mb_priv, mb_h0, aux=True)
+                    gl = gl[md]
                 else:
-                    logits, value = policy(mb_obs, mb_priv)
+                    logits, value = policy.forward_seq(mb_obs, mb_priv, mb_h0)
+                logits, value = logits[md], value[md]
                 lp = key_logp(logits, act[sub_idx])
                 ratio = (lp - old_lp[sub_idx]).exp()
                 a = adv[sub_idx]
                 # Token-level mean over the minibatch: the 1/sum|o_i| of
                 # SPEC.md §7.1, estimated per minibatch.
-                pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
+                # pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()   (before decoupled PPO, 2026-12-13)
+                pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a)
+                pg = (pg if iw is None else iw[sub_idx] * pg).mean()
                 ent_s = key_entropy(logits)
                 ent = ent_s.mean()
                 v_loss = 0.5 * (value - ret[sub_idx]).pow(2).mean()
@@ -350,8 +420,8 @@ def _policy_epochs(policy, optimizer, ref, args, device, n, obs, priv, act, old_
                         gun_sums[1] += (gl[known].argmax(1) == g[known]).float().sum().item()
                         gun_n += k
                 if ref is not None and args.beta > 0:
-                    with torch.no_grad():
-                        ref_logits, _ = ref(mb_obs, mb_priv)
+                    with torch.no_grad():   # from zeros: its own state isn't recorded (2026-12-13)
+                        ref_logits = ref.forward_seq(mb_obs, mb_priv, ref.initial_state(len(sub_c), device))[0][md]
                     # kl = sum p (log p - log p_ref) over the softmax, before 2026-11-28
                     kl = torch.distributions.kl_divergence(key_dist(logits), key_dist(ref_logits)).sum(1).mean()
                     loss = loss + args.beta * kl
@@ -571,8 +641,10 @@ def add_learn_args(p) -> None:
     """Optimizer and checkpoint arguments shared with train.py."""
     p.add_argument("--iterations", type=int, default=1000)
     # p.add_argument("--lr", type=float, default=2.5e-4)
-    p.add_argument("--lr", type=float, default=1.5e-4, action=_Given,   # 2026-12-06: KL had climbed to 0.020, clipfrac 0.20 (2.5e-4 before)
-                   help="Adam step size (default 1.5e-4; a resumed run keeps its checkpoint's unless given)")
+    # p.add_argument("--lr", type=float, default=1.5e-4, action=_Given,   # 2026-12-06: KL had climbed to 0.020, clipfrac 0.20 (2.5e-4 before)
+    #                help="Adam step size (default 1.5e-4; a resumed run keeps its checkpoint's unless given)")
+    p.add_argument("--lr", type=float, default=7e-5, action=_Given,   # 2026-12-15: the lr stage1 has run at; KL 0.030, clipfrac 0.25 even there (1.5e-4 before)
+                   help="Adam step size (default 7e-5; a resumed run keeps its checkpoint's unless given)")
     # p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--epochs", type=int, default=3)   # 2026-11-27: at 4 the clip fraction reached 0.4 and accuracy oscillated (4 before)
     p.add_argument("--minibatch", type=int, default=4096,   # 8192 before 2026-11-20
@@ -676,24 +748,51 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
         if args.obs_map != DEFAULT_OBS_MAP:
             print(f"[ckpt] {run_dir} was trained {'with' if args.obs_map else 'without'} the map: it keeps that "
                   f"(new runs: {'with' if DEFAULT_OBS_MAP else 'without'}; start a new --run-dir for those)")
+        if not checkpoint_impala(ckpt):    # 2026-12-13: Nature's convs and no GRU before
+            raise SystemExit(f"{run_dir} is from before the IMPALA CNN and GRU (2026-12-13), which doesn't load: "
+                             "start a new --run-dir")
         # The stack too (2026-12-04), and its offsets (2026-12-06): --obs-offsets converts.
         own_offsets = checkpoint_obs_offsets(ckpt)
         asked_offsets = getattr(args, "obs_offsets", None)
         args.obs_offsets = tuple(asked_offsets) if asked_offsets is not None else own_offsets
         args.obs_frames = len(args.obs_offsets)
-        if args.obs_offsets != own_offsets:
-            print(f"[ckpt] {run_dir} was trained on frames {own_offsets} back: converting its first conv to {args.obs_offsets}")
-            ckpt["policy"] = convert_stack_weights(ckpt["policy"], own_offsets, args.obs_offsets, args.obs_depth)
-        elif args.obs_offsets != DEFAULT_OBS_OFFSETS:
-            print(f"[ckpt] {run_dir} was trained on frames {args.obs_offsets} back: it keeps that "
-                  f"(new runs: {DEFAULT_OBS_OFFSETS}; --obs-offsets converts)")
+        # The frames with gray too (2026-12-11): --obs-gray converts; else its own, of the frames still stacked.
+        own_gray = checkpoint_obs_gray(ckpt)
+        asked_gray = getattr(args, "obs_gray", None)
+        args.obs_gray = (tuple(asked_gray) if asked_gray is not None
+                         else args.obs_offsets if set(own_gray) >= set(own_offsets)    # every frame's, as before
+                         else tuple(o for o in own_gray if o in args.obs_offsets) or (0,))
+        if not set(args.obs_gray) <= set(args.obs_offsets):
+            raise SystemExit(f"--obs-gray {args.obs_gray}: not all of them in the stack {args.obs_offsets}")
+        # if args.obs_offsets != own_offsets:   (offsets alone, until 2026-12-11)
+        if args.obs_offsets != own_offsets or args.obs_gray != own_gray:
+            print(f"[ckpt] {run_dir} was trained on frames {own_offsets} back (gray {own_gray}): converting its "
+                  f"first conv to {args.obs_offsets} (gray {args.obs_gray})")
+            # ckpt["policy"] = convert_stack_weights(ckpt["policy"], own_offsets, args.obs_offsets, args.obs_depth)
+            ckpt["policy"] = convert_stack_weights(ckpt["policy"], own_offsets, args.obs_offsets, args.obs_depth,
+                                                   own_gray, args.obs_gray)
+        elif args.obs_offsets != DEFAULT_OBS_OFFSETS or args.obs_gray != DEFAULT_OBS_GRAY:
+            print(f"[ckpt] {run_dir} was trained on frames {args.obs_offsets} back (gray {args.obs_gray}): it keeps "
+                  f"that (new runs: {DEFAULT_OBS_OFFSETS}, gray {DEFAULT_OBS_GRAY}; --obs-offsets / --obs-gray convert)")
+        args.feat_norm = checkpoint_feat_norm(ckpt)   # its own (2026-12-13; none before)
+        if args.obs_map and DEFAULT_MAP_FINE and not checkpoint_map_fine(ckpt):
+            print(f"[ckpt] {run_dir} has the coarse map encoder: the fine one (2026-12-15) starts fresh, "
+                  f"its output at zero")
     else:
         args.obs_size = tuple(asked) if asked is not None else DEFAULT_OBS_SIZE
         args.obs_depth = DEFAULT_OBS_DEPTH
         args.obs_map = DEFAULT_OBS_MAP
         args.obs_offsets = tuple(getattr(args, "obs_offsets", None) or DEFAULT_OBS_OFFSETS)
         args.obs_frames = len(args.obs_offsets)
-    policy = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets).to(device)
+        args.obs_gray = tuple(getattr(args, "obs_gray", None) or DEFAULT_OBS_GRAY)
+        if not set(args.obs_gray) <= set(args.obs_offsets):
+            raise SystemExit(f"--obs-gray {args.obs_gray}: not all of them in the stack {args.obs_offsets}")
+        args.feat_norm = DEFAULT_FEAT_NORM
+    # policy = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets,
+    #                 gray=args.obs_gray).to(device)   (before the feature norm, 2026-12-13)
+    policy = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets,
+                    gray=args.obs_gray, feat_norm=args.feat_norm, map_fine=DEFAULT_MAP_FINE,
+                    map_norm=DEFAULT_MAP_NORM).to(device)
     # optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)   (one group, before 2026-11-28)
     optimizer = make_optimizer(policy, args.lr)
     random.seed(args.seed)
@@ -704,10 +803,14 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
     if ckpt is not None:
         if fresh := load_policy_weights(policy, ckpt["policy"]):
             print(f"[ckpt] not in the checkpoint or reshaped, starting fresh: {', '.join(fresh)}")
+        if policy.map_norm is not None and any(k.startswith(MAP_NORM_PREFIX) for k in fresh):
+            policy.map_norm_calib = True    # its gains from the first batch acted on (2026-12-15)
+            print("[ckpt] the map norm (2026-12-15) is new: its gains are set from the first batch's maps")
         load_optimizer_state(optimizer, ckpt["optimizer"])
         if getattr(args, "lr_given", False):   # else the lr saved with the Adam state
             for g in optimizer.param_groups:
-                g["lr"] = args.lr
+                # g["lr"] = args.lr   (one lr for every group, before the map norm's, 2026-12-15)
+                g["lr"] = args.lr * g.get("lr_mult", 1.0)
         restore_rng(ckpt["rng"], sampler)
         start_it = ckpt["iteration"] + 1
         total_steps, total_tics = ckpt["total_steps"], ckpt["total_tics"]
@@ -716,18 +819,38 @@ def setup_learner(args, run_dir: Path, device: torch.device, sampler: np.random.
             print(f"[ckpt] warning: reference policy changed ({ckpt.get('ref')} -> {args.ref})")
     elif args.init:
         require_obs_size(args.init, args.obs_size, "--init", args.obs_depth)
-        if fresh := load_policy_weights(policy, load_weights(args.init)):
+        init_ck = torch.load(args.init, map_location="cpu", weights_only=False)
+        init_w = init_ck["policy"]
+        if not checkpoint_impala(init_ck):    # 2026-12-13
+            raise SystemExit(f"--init {args.init}: from before the IMPALA CNN and GRU (2026-12-13), which doesn't load")
+        # if fresh := load_policy_weights(policy, load_weights(args.init)):   (before 2026-12-12)
+        if fresh := load_policy_weights(policy, init_w):
             print(f"[init] not in {args.init} or reshaped, starting fresh: {', '.join(fresh)}")
+        if policy.map_norm is not None and any(k.startswith(MAP_NORM_PREFIX) for k in fresh):
+            policy.map_norm_calib = True    # as a resumed run's (2026-12-15)
         print(f"[init] weights from {args.init}")
     args.lr = optimizer.param_groups[0]["lr"]   # the one in use, for config.json
     ref = None
     if args.ref:
         require_obs_size(args.ref, args.obs_size, "--ref", args.obs_depth)
-        ref = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets).to(device)
-        ref_w = load_weights(args.ref)
-        if ref_w["trunk.0.weight"].shape[1] != ref.trunk[0].weight.shape[1]:    # the last N decisions' stack
-            n_ref = ref_w["trunk.0.weight"].shape[1] // (2 if args.obs_depth else 1)
-            ref_w = convert_stack_weights(ref_w, stack_offsets(n_ref), args.obs_offsets, args.obs_depth)
+        ref_ck = torch.load(args.ref, map_location="cpu", weights_only=False)
+        if not checkpoint_impala(ref_ck):
+            raise SystemExit(f"--ref {args.ref}: from before the IMPALA CNN and GRU (2026-12-13), which doesn't load")
+        # ref = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets,
+        #              gray=args.obs_gray).to(device)   (before the feature norm, 2026-12-13)
+        ref = Policy(obs_size=args.obs_size, depth=args.obs_depth, map=args.obs_map, offsets=args.obs_offsets,
+                     gray=args.obs_gray, feat_norm=checkpoint_feat_norm(ref_ck),
+                     map_fine=checkpoint_map_fine(ref_ck),
+                     map_norm=checkpoint_map_norm(ref_ck)).to(device)   # its own norms and map encoder
+        ref_w = ref_ck["policy"]
+        if "obs_offsets" in ref_ck or "obs_gray" in ref_ck:    # its own stack (2026-12-11)
+            ref_off, ref_gray = checkpoint_obs_offsets(ref_ck), checkpoint_obs_gray(ref_ck)
+            if (ref_off, ref_gray) != (args.obs_offsets, args.obs_gray):
+                ref_w = convert_stack_weights(ref_w, ref_off, args.obs_offsets, args.obs_depth, ref_gray, args.obs_gray)
+        elif ref_w[FIRST_CONV].shape[1] != ref.trunk[0].conv.weight.shape[1]:    # the last N decisions' stack
+            n_ref = ref_w[FIRST_CONV].shape[1] // (2 if args.obs_depth else 1)
+            ref_w = convert_stack_weights(ref_w, stack_offsets(n_ref), args.obs_offsets, args.obs_depth,
+                                          None, args.obs_gray)
         load_policy_weights(ref, ref_w)
         ref.eval()
         for prm in ref.parameters():

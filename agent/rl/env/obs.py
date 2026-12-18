@@ -136,15 +136,30 @@ def stack_offsets(n: int) -> tuple[int, ...]:
     return tuple(range(n - 1, -1, -1))
 
 
+def stack_channels(offsets: tuple[int, ...], depth: bool, gray: tuple[int, ...] | None = None) -> list[tuple[int, str]]:
+    """The stack's channels in order, (decisions back, "gray" / "depth"): per
+    frame, oldest first, its gray when gray holds its offset (None: every
+    frame's), then its depth."""
+    gray = tuple(offsets) if gray is None or not depth else tuple(gray)
+    return [(o, k) for o in offsets for k in ("gray", "depth") if (k == "depth" and depth) or (k == "gray" and o in gray)]
+
+
 class FrameStack:
     """offsets (2026-12-06): how many decisions back each stacked frame is,
     oldest first, the current (0) last -- (64, 16, 4, 0) spans ~1.8 s; the
-    last n decisions (stack_offsets) when None, as before."""
+    last n decisions (stack_offsets) when None, as before. gray (2026-12-11,
+    the user's: the depth history carries the motion, the gray history
+    adds little): the offsets whose frame keeps its gray channel beside its
+    depth, the current one among them; None: every frame's."""
 
-    def __init__(self, n: int, height: int = 84, width: int | None = None, offsets: tuple[int, ...] | None = None):
+    def __init__(self, n: int, height: int = 84, width: int | None = None, offsets: tuple[int, ...] | None = None,
+                 gray: tuple[int, ...] | None = None):
         self.offsets = tuple(offsets) if offsets is not None else stack_offsets(n)
         if len(self.offsets) != n:
             raise ValueError(f"{n} frames but offsets {self.offsets}")
+        self.gray = tuple(gray) if gray is not None else self.offsets
+        if 0 not in self.gray or not set(self.gray) <= set(self.offsets):
+            raise ValueError(f"gray {self.gray}: some of offsets {self.offsets}, the current (0) among them")
         self.n = n
         self.height, self.width = height, width or height
         self._frames: deque[np.ndarray] = deque(maxlen=max(self.offsets) + 1)
@@ -162,5 +177,6 @@ class FrameStack:
     def get(self) -> np.ndarray:
         frames = [self._frames[-1 - o] for o in self.offsets]
         if frames[0].ndim == 3:                                       # C x H x W each (depth: 2)
-            return np.concatenate(frames, axis=0)
+            # return np.concatenate(frames, axis=0)   (every frame's gray, until 2026-12-11)
+            return np.concatenate([f if o in self.gray else f[1:] for o, f in zip(self.offsets, frames)], axis=0)
         return np.stack(frames, axis=0)

@@ -409,18 +409,20 @@ def test_obs_size(tmp_path):
             parse_obs_size(bad)
     for size in ((84, 84), (160, 100), (320, 200)):
         p = Policy(obs_size=size)
-        logits, value = p(torch.zeros(2, 2 * p.obs_frames, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
+        logits, value, _ = p(torch.zeros(2, p.obs_channels, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
         assert logits.shape == (2, len(KEYS)) and value.shape == (2,)
     assert Policy().obs_size == DEFAULT_OBS_SIZE
     # Depth (2026-11-22): [gray, depth] a frame; a checkpoint without
     # obs_depth saw grayscale only. The stack (2026-12-04): a checkpoint
     # without obs_frames had 4.
     from model import checkpoint_obs_depth, checkpoint_obs_frames
-    gray = Policy(depth=False, frames=4)              # as a run from before both: 4 grayscale frames
+    gray = Policy(depth=False, frames=4)   # as a run from before both: 4 grayscale frames
     assert gray(torch.zeros(1, gray.obs_frames, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
     assert not checkpoint_obs_depth({}) and checkpoint_obs_depth({"obs_depth": True})
     assert checkpoint_obs_frames({}) == 4 and checkpoint_obs_frames({"obs_frames": 3}) == 3
-    four = Policy(frames=4)
+    # four = Policy(frames=4)   (4 not the default stack, until 2026-12-12)
+    from env.obs import stack_offsets
+    four = Policy(offsets=stack_offsets(4))   # as one from before: the last 4 decisions, every frame's gray
     assert four(torch.zeros(1, 8, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
 
     def args(size=None):
@@ -434,7 +436,8 @@ def test_obs_size(tmp_path):
                                       "iteration": 0, "total_steps": 0, "total_tics": 0,
                                       "rng": rng_state(), "run_id": "x", "ref": None,
                                       "obs_size": [160, 100], "obs_depth": True, "obs_map": a.obs_map,
-                                      "obs_frames": a.obs_frames})
+                                      "obs_frames": a.obs_frames, "obs_offsets": list(a.obs_offsets),
+                                      "obs_gray": list(a.obs_gray)})
     a = args()
     policy, *_ = setup_learner(a, run, torch.device("cpu"))
     assert a.obs_size == (160, 100) and policy.obs_size == (160, 100), "a resumed run keeps its size"
@@ -469,12 +472,12 @@ def test_policy_map():
     obs_map has no map."""
     from model import N_PRIV, checkpoint_obs_map, load_policy_weights
     torch.manual_seed(0)
-    plain, mapped = Policy(), Policy(map=True)
+    plain, mapped = Policy(), Policy(map=True, map_norm=False)   # the encoder alone (its norm: test_map_norm)
     assert not plain.obs_map and mapped.obs_map
     fresh = load_policy_weights(mapped, plain.state_dict())
     assert fresh and all(k.startswith("map_enc.") for k in fresh)
     w, h = plain.obs_size
-    obs = torch.randint(0, 256, (3, 2 * plain.obs_frames, h, w), dtype=torch.uint8)
+    obs = torch.randint(0, 256, (3, plain.obs_channels, h, w), dtype=torch.uint8)
     m = torch.randint(0, 256, (3, 1, h, w), dtype=torch.uint8)
     priv = torch.rand(3, N_PRIV)
     a, b = plain(obs, priv), mapped(torch.cat([obs, m], 1), priv)
@@ -528,8 +531,8 @@ def test_masked_keys(monkeypatch):
         for k in MASKED_KEYS:
             policy.policy_head.bias[KEYS.index(k)] = 50.0      # the head wants it
     w, h = policy.obs_size
-    obs = torch.zeros((4, policy.obs_frames * (2 if policy.obs_depth else 1), h, w), dtype=torch.uint8)
-    logits, _ = policy(obs, torch.zeros((4, N_PRIV)))
+    obs = torch.zeros((4, policy.obs_channels, h, w), dtype=torch.uint8)
+    logits = policy(obs, torch.zeros((4, N_PRIV)))[0]
     idx = [KEYS.index(k) for k in MASKED_KEYS]
     assert torch.all(logits[:, idx] == MASK_LOGIT)
     assert not pick_keys(logits.repeat(256, 1))[:, idx].any()
@@ -606,3 +609,234 @@ def test_convert_stack_weights():
     a = old(torch.cat([frame] * 3 + [mp], 1) if old.obs_map else torch.cat([frame] * 3, 1), priv)[0]
     b = new(torch.cat([frame] * 4 + [mp], 1) if new.obs_map else torch.cat([frame] * 4, 1), priv)[0]
     assert torch.allclose(a, b, atol=1e-5)
+
+
+def test_impala_gru(monkeypatch):
+    """The IMPALA trunk at IMPALA_CHANNELS gives the 512 features over a
+    impala_out x impala_out grid; the GRU's one step (acting) is its sequence
+    (training, in fp32 here) a step at a time, from the same states; a checkpoint without the
+    IMPALA trunk and the GRU is told apart."""
+    import model
+    monkeypatch.setattr(model, "SEQ_BF16", False)
+    from model import (CORE, DEFAULT_OBS_SIZE, FIRST_CONV, IMPALA_CHANNELS, N_PRIV, checkpoint_impala,
+                       impala_out)
+    w, h = DEFAULT_OBS_SIZE
+    torch.manual_seed(0)
+    p = Policy()
+    obs = torch.randint(0, 256, (2, 5, p.obs_channels, h, w), dtype=torch.uint8)
+    priv = torch.rand(2, 5, N_PRIV)
+    assert p.features(obs[:, 0]).shape == (2, 512)
+    assert [s.conv.out_channels for s in p.trunk[:len(IMPALA_CHANNELS)]] == list(IMPALA_CHANNELS)
+    assert p.trunk[-2].in_features == IMPALA_CHANNELS[-1] * impala_out(w) * impala_out(h)
+    h0 = torch.randn(2, CORE) * 0.5
+    logits, value, gun = p.forward_seq(obs, priv, h0, aux=True)
+    assert logits.shape[:2] == value.shape == gun.shape[:2] == (2, 5)
+    state = h0
+    for t in range(5):
+        lt, vt, state = p(obs[:, t], priv[:, t], state)
+        assert torch.allclose(lt, logits[:, t], atol=1e-5) and torch.allclose(vt, value[:, t], atol=1e-4)
+    assert not torch.allclose(p(obs[:, 0], priv[:, 0], h0)[0], p(obs[:, 0], priv[:, 0])[0]), "the state matters"
+    sd = p.state_dict()
+    assert checkpoint_impala({"policy": sd})
+    assert not checkpoint_impala({"policy": {k: v for k, v in sd.items() if not k.startswith("core.")}})
+    assert not checkpoint_impala({"policy": {("trunk.0.weight" if k == FIRST_CONV else k): v for k, v in sd.items()}})
+
+
+def test_seq_bf16():
+    """forward_seq in bf16 (the update): the convs run in bf16, the features
+    leave them in fp32, and the logits stay close to fp32's, with gradients
+    reaching the first conv; acting (forward) stays fp32."""
+    from model import CORE, N_PRIV, FIRST_CONV
+    torch.manual_seed(0)
+    p = Policy()
+    w, h = p.obs_size
+    obs = torch.randint(0, 256, (2, 4, p.obs_channels, h, w), dtype=torch.uint8)
+    priv, h0 = torch.rand(2, 4, N_PRIV), torch.zeros(2, CORE)
+    f32 = p.features(obs.flatten(0, 1))
+    f16 = p.features(obs.flatten(0, 1), bf16=True)
+    assert f16.dtype == torch.float32 and not torch.equal(f16, f32), "the convs ran in bf16"
+    assert torch.allclose(f16, f32, atol=0.05)
+    logits, value = p.forward_seq(obs, priv, h0)
+    assert logits.dtype == value.dtype == torch.float32
+    (logits.sum() + value.sum()).backward()
+    g = dict(p.named_parameters())[FIRST_CONV].grad
+    assert g is not None and g.dtype == torch.float32 and g.abs().sum() > 0
+    assert p(obs[:, 0], priv[:, 0])[0].dtype == torch.float32
+
+
+def test_act_bf16():
+    """Acting in bf16 (ACT_BF16, 2026-12-15): forward(bf16=True) runs the convs in
+    bf16, its logits fp32 and close to fp32's; drive.act asks for it on a GPU only."""
+    import inspect
+    import drive
+    from model import ACT_BF16, CORE, N_PRIV
+    torch.manual_seed(0)
+    p = Policy(map=True)
+    w, h = p.obs_size
+    obs = torch.randint(0, 256, (3, p.obs_channels, h, w), dtype=torch.uint8)
+    priv, h0 = torch.rand(3, N_PRIV), torch.zeros(3, CORE)
+    with torch.no_grad():
+        a, _, ha = p(obs, priv, h0)
+        b, _, hb = p(obs, priv, h0, bf16=True)
+    assert b.dtype == hb.dtype == torch.float32 and not torch.equal(a, b), "the convs ran in bf16"
+    assert torch.allclose(a, b, atol=0.05) and torch.allclose(ha, hb, atol=0.05)
+    src = inspect.getsource(drive.act)
+    assert ACT_BF16 and 'device.type == "cuda"' in src
+
+
+def test_map_fine():
+    """The fine map encoder (2026-12-15): 3x3 convs at stride 2. A checkpoint with
+    the coarse one loads into it with the whole encoder fresh (its output zero, so
+    the policy acts as the old one with its map's contribution taken out) and its
+    Adam moments fresh; checkpoint_map_fine tells them apart, so play and export
+    build a checkpoint's own."""
+    from model import (CORE, MAP_PREFIX, N_PRIV, checkpoint_map_fine, load_optimizer_state, load_policy_weights,
+                       make_optimizer)
+    torch.manual_seed(0)
+    old = Policy(map=True, map_fine=False, map_norm=False)
+    with torch.no_grad():
+        for q in old.map_enc.parameters():
+            q.normal_(0, 0.1)                       # a trained coarse encoder: its output not zero
+    ck = {"policy": old.state_dict(), "optimizer": make_optimizer(old, 1e-4).state_dict()}
+    assert not checkpoint_map_fine(ck)
+    new = Policy(map=True, map_fine=True, map_norm=False)    # the encoder alone (the norm: test_map_norm)
+    assert tuple(new.map_enc[0].kernel_size) == (3, 3) and new.map_enc[0].stride == (2, 2)
+    fresh = load_policy_weights(new, ck["policy"])
+    assert sorted(fresh) == sorted(k for k in ck["policy"] if k.startswith(MAP_PREFIX))
+    assert checkpoint_map_fine({"policy": new.state_dict()})
+    w, h = new.obs_size
+    obs = torch.randint(0, 256, (2, new.obs_channels, h, w), dtype=torch.uint8)
+    priv, h0 = torch.rand(2, N_PRIV), torch.rand(2, CORE)
+    with torch.no_grad():
+        got = new(obs, priv, h0)[0]
+        old.map_enc[-1].weight.zero_()
+        old.map_enc[-1].bias.zero_()
+        want = old(obs, priv, h0)[0]
+    assert torch.allclose(got, want, atol=1e-5), "the fine encoder starts with no effect"
+    opt = make_optimizer(new, 1e-4)
+    load_optimizer_state(opt, ck["optimizer"])
+    same = Policy(map=True, map_fine=checkpoint_map_fine(ck), map_norm=False)
+    assert load_policy_weights(same, ck["policy"]) == [], "its own encoder, all of it loaded"
+
+
+def test_map_norm():
+    """The map branch's own LayerNorm (2026-12-15). A checkpoint without it resumes
+    with it fresh: the gains are set once from the first batch's map output
+    (map_norm_calib), so the policy acts close to the old one, then never again;
+    Adam gets the norm's group at MAP_NORM_LR_MULT x the saved lr, also when the
+    checkpoint saved another multiplier. A checkpoint
+    tells whether it has one (play and export build its own). A new run's norm
+    gets finite gradients (its encoder's last layer not all zero)."""
+    from model import (CORE, MAP_NORM_LR_MULT, MAP_NORM_PREFIX, N_PRIV, checkpoint_map_norm, load_optimizer_state,
+                       load_policy_weights, make_optimizer)
+    torch.manual_seed(0)
+    old = Policy(map=True, map_norm=False)
+    with torch.no_grad():
+        old.map_enc[-1].weight.normal_(0, 0.02)          # a trained encoder: its output not zero
+    ck = {"policy": old.state_dict(), "optimizer": make_optimizer(old, 3e-4).state_dict()}
+    assert not checkpoint_map_norm(ck) and old.map_norm is None
+    new = Policy(map=True, map_norm=True)
+    fresh = load_policy_weights(new, ck["policy"])
+    assert sorted(fresh) == sorted(k for k in new.state_dict() if k.startswith(MAP_NORM_PREFIX))
+    new.map_norm_calib = True
+    w, h = new.obs_size
+    obs = torch.randint(0, 256, (16, new.obs_channels, h, w), dtype=torch.uint8)
+    priv, h0 = torch.rand(16, N_PRIV), torch.zeros(16, CORE)
+    with torch.no_grad():
+        want = torch.sigmoid(old(obs, priv, h0)[0])
+        got = torch.sigmoid(new(obs, priv, h0)[0])
+        gain = new.map_norm.weight.clone()
+        y = new.map_enc(obs[:, -1:].float() / 255.0)
+    assert not new.map_norm_calib and new.map_norm_calibrated
+    assert torch.allclose(gain, torch.full_like(gain, float(y.std(dim=1, unbiased=False).mean())))
+    assert (got - want).abs().mean() < 0.05, "about as before"
+    with torch.no_grad():
+        new(obs[:4], priv[:4], h0[:4])
+    assert torch.equal(new.map_norm.weight, gain), "once"
+    opt = make_optimizer(new, 1e-4)
+    load_optimizer_state(opt, ck["optimizer"])
+    assert len(opt.param_groups) == 3 and opt.param_groups[0]["lr"] == 3e-4
+    assert opt.param_groups[2]["lr"] == pytest.approx(3e-4 * MAP_NORM_LR_MULT)
+    saved = opt.state_dict()
+    saved["param_groups"][2].update(lr_mult=MAP_NORM_LR_MULT * 5, lr=3e-4 * MAP_NORM_LR_MULT * 5)   # saved under another multiplier
+    again = make_optimizer(new, 1e-4)
+    load_optimizer_state(again, saved)
+    assert again.param_groups[2]["lr_mult"] == MAP_NORM_LR_MULT, "the code's multiplier, not the checkpoint's"
+    assert again.param_groups[2]["lr"] == pytest.approx(3e-4 * MAP_NORM_LR_MULT)
+    assert checkpoint_map_norm({"policy": new.state_dict()})
+    first = Policy(map=True, map_norm=True)
+    first(obs[:2], priv[:2], h0[:2])[0].sum().backward()
+    g = first.map_enc[-1].weight.grad
+    assert g is not None and torch.isfinite(g).all() and 0 < g.abs().max() < 100
+
+
+def test_feat_norm():
+    """The feature norm (2026-12-13): scaling the trunk's last layer leaves the
+    features as they were with it, and grows them without it; a checkpoint's
+    weights tell whether it has one; a policy with it loads weights from one
+    without it, the norm fresh."""
+    from model import DEFAULT_FEAT_NORM, checkpoint_feat_norm, load_policy_weights
+    w, h = Policy().obs_size
+    obs = torch.randint(0, 256, (4, Policy().obs_channels, h, w), dtype=torch.uint8)
+    for norm in (True, False):
+        torch.manual_seed(0)
+        p = Policy(feat_norm=norm)
+        with torch.no_grad():
+            before = p.features(obs)
+            p.trunk[-2].weight.mul_(5.0)
+            p.trunk[-2].bias.mul_(5.0)
+            after = p.features(obs)
+        if norm:
+            assert torch.allclose(before, after, atol=1e-4)
+        else:
+            assert after.norm() > 4 * before.norm()
+    assert checkpoint_feat_norm({"policy": Policy(feat_norm=True).state_dict()})
+    assert not checkpoint_feat_norm({"policy": Policy(feat_norm=False).state_dict()})
+    assert Policy().feat_norm is not None if DEFAULT_FEAT_NORM else Policy().feat_norm is None
+    fresh = load_policy_weights(Policy(feat_norm=True), Policy(feat_norm=False).state_dict())
+    assert fresh and all(k.startswith("feat_norm.") for k in fresh)
+
+
+def test_stack_gray():
+    """FrameStack's gray (2026-12-11): depth for every stacked frame, gray only
+    for gray's offsets, per frame [gray, depth] oldest first; the policy's
+    channels match (stack_channels)."""
+    from env.obs import FrameStack, stack_channels
+    st = FrameStack(3, 2, 2, (4, 1, 0), gray=(0,))
+    st.reset(np.zeros((2, 2, 2), np.uint8))
+    for v in range(5):
+        st.push(np.stack([np.full((2, 2), 10 + v, np.uint8), np.full((2, 2), 100 + v, np.uint8)]))
+    got = st.get()[:, 0, 0].tolist()
+    assert got == [100, 103, 14, 104], "depth 4 and 1 back, then the current gray and depth"
+    assert stack_channels((4, 1, 0), True, (0,)) == [(4, "depth"), (1, "depth"), (0, "gray"), (0, "depth")]
+    assert FrameStack(2, 2, 2, (1, 0)).gray == (1, 0), "None: every frame's"
+    with pytest.raises(ValueError):
+        FrameStack(2, 2, 2, (1, 0), gray=(1,))
+    assert Policy(offsets=(4, 1, 0), gray=(0,)).trunk[0].conv.weight.shape[1] == 4
+
+
+def test_convert_stack_weights_gray():
+    """Every frame's gray at (64, 16, 4, 0) to depth for (64, 16, 4, 1, 0) and
+    gray for the current only: the depth of 64, 16 and 4 keeps its weights,
+    1's starts at zero, the old gray history is summed onto the current gray
+    -- a still scene acts as before."""
+    from model import DEFAULT_OBS_SIZE, convert_stack_weights
+    from env.obs import stack_channels
+    old = Policy(offsets=(64, 16, 4, 0), gray=(64, 16, 4, 0))
+    new = Policy(offsets=(64, 16, 4, 1, 0), gray=(0,))
+    new.load_state_dict(convert_stack_weights(old.state_dict(), old.obs_offsets, new.obs_offsets, True,
+                                              old.obs_gray, new.obs_gray))
+    src = stack_channels(old.obs_offsets, True, old.obs_gray)
+    dst = stack_channels(new.obs_offsets, True, new.obs_gray)
+    wo, wn = old.trunk[0].conv.weight.detach(), new.trunk[0].conv.weight.detach()
+    for o in (64, 16, 4):
+        assert torch.equal(wn[:, dst.index((o, "depth"))], wo[:, src.index((o, "depth"))])
+    assert not wn[:, dst.index((1, "depth"))].any()
+    w, h = DEFAULT_OBS_SIZE
+    frame = torch.randint(0, 256, (1, 2, h, w), dtype=torch.uint8)
+    mp = torch.randint(0, 256, (1, 1, h, w), dtype=torch.uint8)
+    priv = torch.zeros(1, 2)
+    a = old(torch.cat([frame] * 4 + [mp], 1) if old.obs_map else torch.cat([frame] * 4, 1), priv)[0]
+    still = torch.cat([frame[:, 1:]] * 4 + [frame], 1)        # depth 64, 16, 4, 1, then the current gray and depth
+    b = new(torch.cat([still, mp], 1) if new.obs_map else still, priv)[0]
+    assert torch.allclose(a, b, atol=1e-4)

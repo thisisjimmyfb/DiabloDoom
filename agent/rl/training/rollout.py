@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from model import (WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info,
+from model import (SEQ_LEN, WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info,
                    pack_keys, run_env)
 from env import ACTIONS, goal_dist  # noqa: E402  (model.py put env on sys.path)
 from env.env import GUN_NAMES  # noqa: E402
@@ -36,7 +36,10 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
                  options: list[dict], temperature: float = 1.0) -> list[dict]:
     """Reset every env with its options and run each to its end with
     sampled actions (at temperature, eval only: training samples at 1,
-    which the logp it records assumes). Returns one record per env."""
+    which the logp it records assumes). Returns one record per env. The
+    policy's GRU state starts at zeros and goes on through the rollout
+    (2026-12-13); each record keeps it at every SEQ_LEN-th step ("h0"), where
+    a training sequence starts (learn.build_batch)."""
     n = len(options)
     t0 = time.perf_counter()
     with nvtx("reset"):
@@ -46,7 +49,8 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     cur_obs = obs.copy()
     cur_priv = np.array([get_privileged_info(i) for i in infos], dtype=np.float32)
     cur_gun = [get_gun_label(i) for i in infos]
-    recs = [{"obs": [], "priv": [], "gun_t": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
+    h = policy.initial_state(n, device)
+    recs = [{"obs": [], "priv": [], "gun_t": [], "h0": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -56,7 +60,12 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     while active:
         t0 = time.perf_counter()
         with nvtx("policy"):
-            keys, lp, a = act(policy, cur_obs[active], cur_priv[active], device, temperature)   # drive.py
+            starts = [i for i in active if len(recs[i]["obs"]) % SEQ_LEN == 0]
+            if starts:
+                for i, hi in zip(starts, h[starts].cpu().numpy()):
+                    recs[i]["h0"].append(hi)
+            keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature)   # drive.py
+            h[active] = h_next
             a_np, lp_np, k_np = a.cpu().numpy(), lp.cpu().numpy(), pack_keys(keys).cpu().numpy()   # waits for the GPU
         t1 = time.perf_counter()
         with nvtx("env_step"):

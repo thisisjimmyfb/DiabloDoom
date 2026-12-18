@@ -215,7 +215,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   (100) updates past the newest checkpoint, so rerunning the same command
   keeps going 100 at a time. `--iterations N` instead sets the run's
   total: it stops at update N, and does nothing if the run already has N.
-- **Policy:** a Nature CNN on the 6 x 80 x 128 stack ([gray, depth] for 3
+- **Policy:** an IMPALA CNN and a 512-unit GRU (2026-12-13; SPEC.md §6) on the current frame and the map; a Nature CNN before, on the 6 x 80 x 128 stack ([gray, depth] for 3
   frames, 2026-12-04; 4 before, which older checkpoints keep), plus the map; 9 key logits, each sampled on or off (2026-11-28; one softmax over
   the 56 actions before); a value head on detached features plus HP and exit
   distance; and an auxiliary gun head (2026-11-28) on the same features: 9
@@ -224,10 +224,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   gun is up. Training only: the policy still acts on the frames alone, and
   `gun` in the train line is the head's batch accuracy. A checkpoint from
   before the per-key or gun head loads with those heads fresh (their Adam
-  moments too), the trunk kept. Parameters: 91,820 + 513 * A + 32,768 *
-  conv_out(W) * conv_out(H) (2,455,733 at A = 9), where conv_out(n) =
-  ((n - 8) // 4 + 1 - 4) // 2 + 1 - 2 (`model.conv_out`; conv_out(128) = 12,
-  conv_out(80) = 6). The value head trains but never shapes the policy
+  moments too), the trunk kept. Parameters: about 4.9 million with the map (`model.Policy`; SPEC.md §6). The value head trains but never shapes the policy
   during GRPO.
 - **Observation size:** `--obs-size WxH` (default 128x80) sets the frame
   the policy sees, e.g. `160x100` or `320x200`; one number is the width,
@@ -382,7 +379,12 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   (4200), so sectors compare across versions.
 - **Overlap:** `--overlap` runs each update on the GPU while the games play
   the next batch with the weights from before the update, so batches are one
-  version old (`lag` 1 in `metrics.jsonl`; the clipped ratio allows for it).
+  version old (`lag` 1 in `metrics.jsonl`). The update is then decoupled PPO
+  (2026-12-13; the clipped ratio alone before, which clipped twice as much):
+  the clip is centred on the weights at the update's start (one extra no-grad
+  pass over the batch), and the playing-to-current importance weight, capped
+  at `learn.IW_MAX` (2), scales the policy loss; `lag_kl` is how far apart
+  the two policies are.
 - **Health checks:** every update is checked before it's saved, and an
   unhealthy one stops training with exit code 1: that update isn't saved,
   there's no end-of-run eval, and nothing more is uploaded. The metrics row

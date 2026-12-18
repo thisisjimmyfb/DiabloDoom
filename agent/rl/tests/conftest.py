@@ -10,7 +10,7 @@ import pytest
 
 from env import ACTIONS, KEYS, cleanup_stale
 from env.obs import FrameStack
-from model import DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_SIZE, N_PRIV
+from model import CORE, SEQ_LEN, DEFAULT_OBS_DEPTH, DEFAULT_OBS_FRAMES, DEFAULT_OBS_GRAY, DEFAULT_OBS_OFFSETS, DEFAULT_OBS_SIZE, N_PRIV
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -31,7 +31,8 @@ def make_rollout(rng):
     FrameStack: a mix of pushed frames and dropped actions (no new frame)."""
     def make(n_steps: int, iwad: str = "FREEDOOM1") -> dict:
         w, h = DEFAULT_OBS_SIZE                          # the size a bare Policy() takes
-        st = FrameStack(DEFAULT_OBS_FRAMES, h, w)
+        # st = FrameStack(DEFAULT_OBS_FRAMES, h, w)   (the last N decisions, every frame's gray, until 2026-12-11)
+        st = FrameStack(DEFAULT_OBS_FRAMES, h, w, DEFAULT_OBS_OFFSETS, DEFAULT_OBS_GRAY if DEFAULT_OBS_DEPTH else None)
         shape = (2, h, w) if DEFAULT_OBS_DEPTH else (h, w)       # [gray, depth] a frame (2026-11-22)
         obs = [st.reset(rng.integers(0, 256, shape, dtype=np.uint8))]
         for _ in range(n_steps - 1):
@@ -44,6 +45,8 @@ def make_rollout(rng):
                 "act": rng.integers(0, len(ACTIONS), n_steps).tolist(),
                 "keys": rng.integers(0, 2 ** len(KEYS), n_steps).tolist(),
                 "logp": (-rng.random(n_steps)).tolist(), "rew": rew,
+                # the GRU's state at each SEQ_LEN-th step (2026-12-13), as run_rollouts keeps it
+                "h0": [rng.normal(0, 0.3, CORE).astype(np.float32) for _ in range(0, n_steps, SEQ_LEN)],
                 "tics": rng.integers(1, 40, n_steps).tolist(), "len": n_steps, "ret": float(sum(rew)),
                 "rollout_tics": 500, "sectors_gained": int(rng.integers(0, 9)),
                 "exit": bool(rng.random() < 0.3), "death": False, "terminated": True, "iwad": iwad}
