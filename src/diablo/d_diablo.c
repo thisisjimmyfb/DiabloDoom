@@ -1083,8 +1083,9 @@ void D_RamAltmanOnKill(mobj_t *source, mobj_t *target)
 // D_UIOpen calls this once per successful open, so the game log
 // carries the exact equipped set -- per-slot item, durability,
 // affixes, and aggregated totals -- instead of the vision loop
-// having to read tooltips off screenshots. Read-only: prints to
-// the log only, changes no state.
+// having to read tooltips off screenshots. The backpack follows
+// by index (2026-12-18), the index EQUIP and SALVAGE take.
+// Read-only: prints to the log only, changes no state.
 /* Build the one affix line listing only the nonzero stats
    (plus DISABLED / worn-out), shared by the [GEAR] dump and
    the [INSPECT] single-item dump. */
@@ -1305,6 +1306,61 @@ void D_DumpEquippedGear(void)
            D_Stat(pl, DSTAT_REPLENISH) / 10, D_Stat(pl, DSTAT_REPLENISH) % 10, D_Stat(pl, DSTAT_CRIT_CHANCE),
            D_Stat(pl, DSTAT_CRIT_DMG), D_Stat(pl, DSTAT_AD_PCT),
            D_Stat(pl, DSTAT_AP_PCT), D_Stat(pl, DSTAT_HASTE));
+
+    /* The backpack as text, by the index EQUIP and SALVAGE take
+       (2026-12-18): the consult request carries these [GEAR] lines,
+       so the VLM no longer has to read item indexes off the
+       inventory screenshot's grid. */
+    printf("[GEAR] backpack %d items:\n", player->diablo_bp_count);
+    for (s = 0; s < player->diablo_bp_count; s++)
+    {
+        int id = player->diablo_backpack[s];
+        const diablo_itemdef_t *def;
+        char name[128];
+        char affix[1024];
+        int dur;
+        int maxdur;
+        const char *tiername;
+
+        if (id == D_NOITEM)
+        {
+            printf("[GEAR] BP %d: (empty)\n", s);
+            continue;
+        }
+        def = D_GetItemDef(D_ITEMTIER(id), D_ITEMIDX(id));
+        if (!def)
+        {
+            printf("[GEAR] BP %d: (bad item id %d)\n", s, id);
+            continue;
+        }
+        D_ItemDisplayName(def, name, sizeof(name));
+        tiername = (def->tier >= 0 && def->tier < NUM_TIERS)
+                       ? tiernames[def->tier] : "?";
+        dur = player->diablo_backpack_dur[s];
+        maxdur = D_ItemMaxDurability(def);
+        if (def->slot >= 0 && def->slot < NUM_ESLOTS)
+            printf("[GEAR] BP %d: %s (%s) slot %d %s", s, name, tiername,
+                   def->slot, slotnames[def->slot]);
+        else
+            printf("[GEAR] BP %d: %s (%s) consumable", s, name, tiername);
+        if (maxdur > 0)
+            printf(" dur %d/%d\n", dur, maxdur);
+        else
+            printf(" dur n/a\n");
+
+        D_BuildAffixString(def, dur, false, affix);
+        if (affix[0] != '\0')
+            printf("[GEAR] BP %d affixes:%s\n", s, affix);
+        for (b = 0; b < 16; b++)
+        {
+            const char *mdesc;
+            if (!(def->mech & (1 << b)))
+                continue;
+            mdesc = D_MechDesc(1 << b);
+            if (mdesc != NULL)
+                printf("[GEAR] BP %d mech: %s\n", s, mdesc);
+        }
+    }
 }
 
 // Single-item dump for the INSPECT driver command: the same per-item
