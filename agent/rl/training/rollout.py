@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from model import (SEQ_LEN, WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info,
+from model import (SEQ_LEN, WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info, get_threat_label,
                    pack_keys, run_env)
 from env import ACTIONS, goal_dist  # noqa: E402  (model.py put env on sys.path)
 from env.env import GUN_NAMES  # noqa: E402
@@ -49,8 +49,9 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     cur_obs = obs.copy()
     cur_priv = np.array([get_privileged_info(i) for i in infos], dtype=np.float32)
     cur_gun = [get_gun_label(i) for i in infos]
+    cur_threat = [get_threat_label(i) for i in infos]
     h = policy.initial_state(n, device)
-    recs = [{"obs": [], "priv": [], "gun_t": [], "h0": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
+    recs = [{"obs": [], "priv": [], "gun_t": [], "threat_t": [], "h0": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -77,6 +78,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             r["obs"].append(cur_obs[i].copy())
             r["priv"].append(cur_priv[i].copy())
             r["gun_t"].append(cur_gun[i])  # the gun head's labels ("gun" is the rollout's gun)
+            r["threat_t"].append(cur_threat[i])   # the threat head's (2026-12-16)
             r["act"].append(int(a_np[k]))
             r["keys"].append(int(k_np[k]))
             r["logp"].append(float(lp_np[k]))
@@ -98,6 +100,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             cur_obs[i] = nobs[k]
             cur_priv[i] = get_privileged_info(ninfo[k])
             cur_gun[i] = get_gun_label(ninfo[k])
+            cur_threat[i] = get_threat_label(ninfo[k])
             if term[k] or trunc[k]:
                 r["end_info"] = ninfo[k]
                 r["terminated"] = bool(term[k])

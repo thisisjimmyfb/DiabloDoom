@@ -629,7 +629,8 @@ def test_impala_gru(monkeypatch):
     assert [s.conv.out_channels for s in p.trunk[:len(IMPALA_CHANNELS)]] == list(IMPALA_CHANNELS)
     assert p.trunk[-2].in_features == IMPALA_CHANNELS[-1] * impala_out(w) * impala_out(h)
     h0 = torch.randn(2, CORE) * 0.5
-    logits, value, gun = p.forward_seq(obs, priv, h0, aux=True)
+    # logits, value, gun = p.forward_seq(obs, priv, h0, aux=True)   (before the threat head, 2026-12-16)
+    logits, value, gun, _ = p.forward_seq(obs, priv, h0, aux=True)
     assert logits.shape[:2] == value.shape == gun.shape[:2] == (2, 5)
     state = h0
     for t in range(5):
@@ -719,6 +720,33 @@ def test_map_fine():
     assert load_policy_weights(same, ck["policy"]) == [], "its own encoder, all of it loaded"
 
 
+def test_threat_head():
+    """The threat head (2026-12-16): forward_seq(aux=True) gives it per step; a
+    checkpoint without it resumes with it fresh and its Adam group added at the
+    main lr; the policy acts the same (it is training only)."""
+    from model import (CORE, N_PRIV, N_THREAT, THREAT_PREFIX, get_threat_label, load_optimizer_state,
+                       load_policy_weights, make_optimizer)
+    torch.manual_seed(0)
+    p = Policy()
+    w, h = p.obs_size
+    obs = torch.randint(0, 256, (2, 3, p.obs_channels, h, w), dtype=torch.uint8)
+    out = p.forward_seq(obs, torch.rand(2, 3, N_PRIV), torch.zeros(2, CORE), aux=True)
+    assert out[3].shape == (2, 3, N_THREAT)
+    old_sd = {k: v for k, v in p.state_dict().items() if not k.startswith(THREAT_PREFIX)}
+    old_opt = make_optimizer(p, 2e-4).state_dict()
+    old_opt["param_groups"] = old_opt["param_groups"][:-1]      # as saved before the head
+    new = Policy()
+    assert sorted(load_policy_weights(new, old_sd)) == sorted(k for k in new.state_dict() if k.startswith(THREAT_PREFIX))
+    opt = make_optimizer(new, 1e-4)
+    load_optimizer_state(opt, old_opt)
+    assert len(opt.param_groups) == len(make_optimizer(p, 1e-4).param_groups)
+    assert opt.param_groups[-1]["lr"] == 2e-4 and {id(q) for q in opt.param_groups[-1]["params"]} == {id(q) for q in new.threat_head.parameters()}
+    x = obs[:, 0]
+    with torch.no_grad():
+        assert torch.allclose(new(x, torch.rand(2, N_PRIV))[0], p(x, torch.rand(2, N_PRIV))[0])
+    assert get_threat_label({}) [0] == -1.0 and get_threat_label({"threat": [1, 1, 0.5, 0.8, 0.3]}) == [1.0, 1.0, 0.5, 0.8, 0.3]
+
+
 def test_map_norm():
     """The map branch's own LayerNorm (2026-12-15). A checkpoint without it resumes
     with it fresh: the gains are set once from the first batch's map output
@@ -755,7 +783,8 @@ def test_map_norm():
     assert torch.equal(new.map_norm.weight, gain), "once"
     opt = make_optimizer(new, 1e-4)
     load_optimizer_state(opt, ck["optimizer"])
-    assert len(opt.param_groups) == 3 and opt.param_groups[0]["lr"] == 3e-4
+    # assert len(opt.param_groups) == 3 and ...   (before the threat head's group, 2026-12-16)
+    assert len(opt.param_groups) == 4 and opt.param_groups[0]["lr"] == 3e-4
     assert opt.param_groups[2]["lr"] == pytest.approx(3e-4 * MAP_NORM_LR_MULT)
     saved = opt.state_dict()
     saved["param_groups"][2].update(lr_mult=MAP_NORM_LR_MULT * 5, lr=3e-4 * MAP_NORM_LR_MULT * 5)   # saved under another multiplier

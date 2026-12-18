@@ -75,6 +75,16 @@ def get_privileged_info(info: dict) -> list[float]:
     return [s.get("hp", 0) / 100.0, (exit_dist / 4096.0) if exit_dist is not None and exit_dist >= 0 else 0.0]
 
 
+N_THREAT = 5   # the threat head's outputs: threat, in view (logits); sin, cos, distance (env._threat)
+
+
+def get_threat_label(info: dict) -> list[float]:
+    """The threat head's targets (2026-12-16): env's info["threat"], [threat, in view,
+    sin, cos, distance]; -1 for threat when unknown (an env from before)."""
+    t = info.get("threat")
+    return [float(v) for v in t] if t is not None and len(t) == N_THREAT else [-1.0] + [0.0] * (N_THREAT - 1)
+
+
 def get_gun_label(info: dict) -> int:
     """The auxiliary gun head's target: the ready weapon (weapontype_t), -1 unknown."""
     w = info.get("state", {}).get("weapon")
@@ -408,6 +418,11 @@ class Policy(nn.Module):
         # from the features, supervised by the state line's weapon, so the
         # trunk encodes which gun is up (the policy still acts on frames alone).
         self.gun_head = layer_init(nn.Linear(CORE, N_GUNS), std=0.01)
+        # Auxiliary threat head (2026-12-16, the user's; training only): from the GRU's
+        # state, whether a threat shows -- a monster on screen within EnvConfig.threat_dist,
+        # or the red flash of monster damage -- and the monster's direction and distance,
+        # so the policy carries a threat signal of its own to tell fighting from moving on.
+        self.threat_head = layer_init(nn.Linear(CORE, N_THREAT), std=0.01)
         self.map_fine = map_fine
         if map and map_fine:
             fw, fh = w, h
@@ -532,11 +547,13 @@ class Policy(nn.Module):
         logits = self.head_logits(out)
         value = self.value_head(torch.cat([out.detach(), priv], dim=-1)).squeeze(-1)
         if aux:
-            return logits, value, self.gun_head(out)
+            # return logits, value, self.gun_head(out)   (before the threat head, 2026-12-16)
+            return logits, value, self.gun_head(out), self.threat_head(out)
         return logits, value
 
 
 AUX_PREFIX = "gun_head."
+THREAT_PREFIX = "threat_head."
 MAP_PREFIX = "map_enc."
 MAP_NORM_PREFIX = "map_norm."
 NORM_PREFIX = "feat_norm."
@@ -559,7 +576,9 @@ def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
     res = policy.load_state_dict({k: v for k, v in weights.items() if k not in fresh}, strict=False)
     # bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, "policy_head."))]   (before 2026-12-13)
     # bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, NORM_PREFIX, "policy_head."))]   (before the map norm, 2026-12-15)
-    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, MAP_NORM_PREFIX, NORM_PREFIX, "policy_head."))]
+    # bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, MAP_PREFIX, MAP_NORM_PREFIX, NORM_PREFIX, "policy_head."))]   (before the threat head, 2026-12-16)
+    bad = [k for k in res.missing_keys if not k.startswith((AUX_PREFIX, THREAT_PREFIX, MAP_PREFIX, MAP_NORM_PREFIX, NORM_PREFIX,
+                                                           "policy_head."))]
     if bad or res.unexpected_keys:
         raise RuntimeError(f"policy weights don't match: missing {bad}, unexpected {res.unexpected_keys}")
     return list(res.missing_keys)
@@ -567,14 +586,18 @@ def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
 
 def make_optimizer(policy: Policy, lr: float) -> torch.optim.Optimizer:
     """Adam: the trunk and heads in one group, the gun head in a second, the map
-    norm (2026-12-15) in a third at MAP_NORM_LR_MULT x the lr (its "lr_mult")."""
+    norm (2026-12-15) in a third at MAP_NORM_LR_MULT x the lr (its "lr_mult"), the
+    threat head (2026-12-16) in the last."""
     # main = [q for n, q in policy.named_parameters() if not n.startswith(AUX_PREFIX)]   (before the map norm, 2026-12-15)
-    main = [q for n, q in policy.named_parameters() if not n.startswith((AUX_PREFIX, MAP_NORM_PREFIX))]
+    # main = [q for n, q in policy.named_parameters() if not n.startswith((AUX_PREFIX, MAP_NORM_PREFIX))]   (before the threat head, 2026-12-16)
+    main = [q for n, q in policy.named_parameters() if not n.startswith((AUX_PREFIX, MAP_NORM_PREFIX, THREAT_PREFIX))]
     opt = torch.optim.Adam(main, lr=lr, eps=1e-5)
     opt.add_param_group({"params": [q for n, q in policy.named_parameters() if n.startswith(AUX_PREFIX)]})
     norm = [q for n, q in policy.named_parameters() if n.startswith(MAP_NORM_PREFIX)]
     if norm:
         opt.add_param_group({"params": norm, "lr": lr * MAP_NORM_LR_MULT, "lr_mult": MAP_NORM_LR_MULT})
+    # the threat head's last (2026-12-16): a checkpoint without it gets the group fresh
+    opt.add_param_group({"params": [q for n, q in policy.named_parameters() if n.startswith(THREAT_PREFIX)]})
     return opt
 
 
@@ -582,11 +605,12 @@ def load_optimizer_state(opt: torch.optim.Optimizer, state: dict) -> None:
     """Load a saved Adam state; one saved as a single group (before the gun
     head's group, 2026-11-28) is split, the gun head's moments starting fresh."""
     groups = state["param_groups"]
-    # if len(groups) == 1 and len(opt.param_groups) == 2:   (before the map norm's group)
+    # if len(groups) == 1 and len(opt.param_groups) == 2:   (before the map norm's and threat head's groups)
     if len(groups) == 1 and len(opt.param_groups) >= 2:
         ids = list(groups[0]["params"])
         n_main, n_aux = len(opt.param_groups[0]["params"]), len(opt.param_groups[1]["params"])
-        aux = ids[n_main:]
+        # aux = ids[n_main:]   (before the threat head, 2026-12-16: one group's ids past the gun head's are dropped)
+        aux = ids[n_main:n_main + n_aux]
         nxt = max(ids, default=-1) + 1
         aux += list(range(nxt, nxt + n_aux - len(aux)))
         state = {"state": state["state"],

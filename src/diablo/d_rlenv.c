@@ -25,6 +25,7 @@
 #include "r_main.h"
 #include "m_misc.h"
 #include "tables.h"
+#include "m_bbox.h"
 #include "t_turn.h"
 #include "t_combat.h"
 #include "d_diablo.h"
@@ -2579,6 +2580,41 @@ static boolean RL_HurtFloor(const sector_t *s)
     return s->special == 4 || s->special == 5 || s->special == 7 || s->special == 11 || s->special == 16;
 }
 
+// Map units from mo to the nearest edge of a damaging floor: a two-sided line
+// with one on exactly one side (a pit walled off by one-sided lines has no
+// edge to step over). 0 on one; -1 none within RL_HURT_DIST_MAX.
+#define RL_HURT_DIST_MAX 1024
+static int RL_HurtDist(const mobj_t *mo)
+{
+    double px = mo->x / (double) FRACUNIT, py = mo->y / (double) FRACUNIT, best = RL_HURT_DIST_MAX + 1;
+    fixed_t r = RL_HURT_DIST_MAX * FRACUNIT;
+    int i;
+    if (RL_HurtFloor(mo->subsector->sector))
+        return 0;
+    for (i = 0; i < numlines; i++)
+    {
+        const line_t *li = &lines[i];
+        double ax, ay, dx, dy, len2, t, ex, ey, dist;
+        if (li->backsector == NULL || RL_HurtFloor(li->frontsector) == RL_HurtFloor(li->backsector)
+            || mo->x < li->bbox[BOXLEFT] - r || mo->x > li->bbox[BOXRIGHT] + r
+            || mo->y < li->bbox[BOXBOTTOM] - r || mo->y > li->bbox[BOXTOP] + r)
+            continue;
+        ax = li->v1->x / (double) FRACUNIT;
+        ay = li->v1->y / (double) FRACUNIT;
+        dx = li->v2->x / (double) FRACUNIT - ax;
+        dy = li->v2->y / (double) FRACUNIT - ay;
+        len2 = dx * dx + dy * dy;
+        t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        ex = ax + t * dx - px;
+        ey = ay + t * dy - py;
+        dist = sqrt(ex * ex + ey * ey);
+        if (dist < best)
+            best = dist;
+    }
+    return best > RL_HURT_DIST_MAX ? -1 : (int) best;
+}
+
 // A door the drills can use: a closed manual door the player can open (a
 // locked one only with its key), not moving, its front floor not damaging.
 static boolean RL_DoorLineOk(const line_t *li)
@@ -3340,6 +3376,9 @@ void RL_EmitState(const char *why, int tics)
             // a portal goal can end a rollout the tic it steps into a pit.
             RL_PUT(",\"hurt_floor\":%s,\"hurt_trapped\":%s", RL_HurtFloor(mo->subsector->sector) ? "true" : "false",
                    RL_HurtTrapped(mo) ? "true" : "false");
+            // hurt_dist (2026-12-16, the threat head's floor ramp): map units to the
+            // nearest damaging floor's edge, 0 on one, -1 none within RL_HURT_DIST_MAX.
+            RL_PUT(",\"hurt_dist\":%d", RL_HurtDist(mo));
         }
         // foe_dist (2026-11-20, the env's range reward): map units to the
         // nearest living monster in line of sight, in any direction (behind
@@ -3396,6 +3435,13 @@ void RL_EmitState(const char *why, int tics)
             mobj_t *vf = RL_ViewFoe(mo, &vd);
             RL_PUT(",\"view_foe_dist\":%d,\"view_foe_fence\":%s,\"fence_dist\":%d", vd,
                    vf != NULL && RL_CrossesFence(mo, vf) ? "true" : "false", RL_FenceDist(mo));
+            // view_foe_rel (2026-12-16, the policy's threat head): that monster's angle
+            // from the facing, degrees, -40..40, positive left.
+            if (vf != NULL)
+            {
+                int rel = RL_AngleDeg(R_PointToAngle2(mo->x, mo->y, vf->x, vf->y) - mo->angle);
+                RL_PUT(",\"view_foe_rel\":%d", rel > 180 ? rel - 360 : rel);
+            }
         }
         // attack_age (2026-11-20, the env's combat test for its turn
         // penalty): tics since a monster last began an attack on the

@@ -346,8 +346,9 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
     from model import CKPT_NAME, head_prior, load_optimizer_state, make_optimizer, rng_state, save_checkpoint
     from learn import setup_learner
     old = Policy(n_actions=len(ACTIONS))
-    sd = {k: v for k, v in old.state_dict().items() if not k.startswith("gun_head.")}
-    main = [q for n, q in old.named_parameters() if not n.startswith("gun_head.")]
+    # (no threat head either: 2026-12-16)
+    sd = {k: v for k, v in old.state_dict().items() if not k.startswith(("gun_head.", "threat_head."))}
+    main = [q for n, q in old.named_parameters() if not n.startswith(("gun_head.", "threat_head."))]
     opt = torch.optim.Adam(main, lr=1e-3)
     opt.zero_grad()
     (0 * sum(q.sum() for q in main)).backward()     # moments exist (zero), weights untouched
@@ -466,3 +467,21 @@ def _ns(p, argv):
     for k, v in dict(seed=1, ref=None, init=None, obs_size=None).items():
         setattr(a, k, getattr(a, k, v))
     return a
+
+
+def test_threat_loss():
+    """The threat head's loss (2026-12-16): unknown steps (threat -1) count for nothing;
+    the angle and distance only on steps with a monster in view; a head that matches the
+    labels scores every step right with no angle error."""
+    from learn import threat_loss
+    t = torch.tensor([[1, 1, 0.5, np.sqrt(0.75), 0.4], [1, 0, 0, 0, 0], [0, 0, 0, 0, 0], [-1, 0, 0, 0, 0]], dtype=torch.float32)
+    assert threat_loss(torch.zeros(1, 5), t[3:])[0] is None
+    good = torch.tensor([[9, 9, 0.5, np.sqrt(0.75), 0.4], [9, -9, 7, 7, 7], [-9, -9, 7, 7, 7], [9, 9, 9, 9, 9]], dtype=torch.float32)
+    loss, st = threat_loss(good, t)
+    assert st[0] == 3 and st[1] == 3 and st[2] == 3 and st[3] == pytest.approx(0.0, abs=1e-4) and st[4] == 1
+    assert loss.item() < 0.01, "angle and distance off where nothing is in view cost nothing"
+    o = good.clone().requires_grad_(True)
+    threat_loss(o, t)[0].backward()
+    assert o.grad[3].abs().sum() == 0 and o.grad[1:3, 2:].abs().sum() == 0 and o.grad[0, 2:].abs().sum() == 0
+    bad = good.clone(); bad[0, 2:4] = torch.tensor([-0.5, np.sqrt(0.75)])
+    assert threat_loss(bad, t)[1][3] == pytest.approx(60.0, abs=0.1)

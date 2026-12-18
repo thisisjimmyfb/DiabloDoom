@@ -633,6 +633,24 @@ def way_rel(state: dict) -> float | None:
     return None
 
 
+THREAT_FLASH_MAX = 100   # Doom's damagecount cap (the red flash's tics)
+
+
+def floor_threat(hurt_dist, ramp: int) -> float:
+    """A damaging floor's threat (EnvConfig.hurt_ramp, 2026-12-16): 1 on one (hurt_dist 0),
+    down to 0 at ramp map units from its edge; 0 with none near (-1) or unknown (None)."""
+    if hurt_dist is None or hurt_dist < 0:
+        return 0.0
+    return float(min(1.0, max(0.0, 1.0 - hurt_dist / ramp)))
+
+
+def threat_flash(left: int, tics: int, hurt: list[dict]) -> int:
+    """The red flash monster damage shows (info["threat"], 2026-12-16): Doom's damagecount,
+    which a hit adds its damage to (at most THREAT_FLASH_MAX) and which counts down a tic
+    at a time; hurt, the step's "hurt" events (a monster's only: the floor's flash is not a threat)."""
+    return min(THREAT_FLASH_MAX, max(0, left - tics) + sum(max(int(e.get("amount", 0)), 0) for e in hurt if e.get("monster")))
+
+
 @dataclass
 class EnvConfig:
     engine: EngineConfig = field(default_factory=EngineConfig)
@@ -822,6 +840,13 @@ class EnvConfig:
     drill_wp_ring: tuple = (448, 736)  # at most 776 keeps it on the map at any facing
     drill_wp_near: float = 192.0       # a step never covers the gap
     drill_wp_floor: float = 256.0      # a small area: the farthest floor, if this far (else no lure)
+    # The policy's threat head (2026-12-16, the user's; info["threat"], model.get_threat_label):
+    # a threat is a monster on screen (the engine's view_foe_dist: in sight within 40 degrees
+    # of the facing) this near, or the red flash of monster damage showing.
+    threat_dist: int = 1024
+    # A damaging floor is a threat too (2026-12-16, the user's), by the map, not the view:
+    # 1 on one, ramping down to 0 this many map units from its edge (the engine's hurt_dist).
+    hurt_ramp: int = 128
     drill_item_unique: int = 50
 
 
@@ -1122,6 +1147,7 @@ class DiabloDoomEnv(gym.Env):
         self._deaths = 0
         self._nstep, self._proj_step = 0, {}  # steps so far; a projectile's fired gametic -> the step that fired it
         self._prev_hp = d.get("hp", 0)
+        self._threat_flash = 0               # tics of red flash left from monster damage (info["threat"])
         self._combat_steps = 0
         self._turn_hist = collections.deque(maxlen=self.cfg.rewards.turn_waste_window)
         self._flip_v = None
@@ -1520,6 +1546,7 @@ class DiabloDoomEnv(gym.Env):
         # Hits: the tics the engine hurt the player on (a blast's pellets
         # once), even for no HP. The HP mark is kept for the state.
         hurt = [e for e in events if e.get("event") == "hurt"]
+        self._threat_flash = threat_flash(getattr(self, "_threat_flash", 0), tics, hurt)
         scan = len({e.get("gametic") for e in hurt if e.get("kind") == "hitscan"})
         hits = len({e.get("gametic") for e in hurt if e.get("kind") != "hitscan"})
         if scan:
@@ -2056,5 +2083,26 @@ class DiabloDoomEnv(gym.Env):
     def _info(self, tics: int, d: dict) -> dict:
         state = {k: v for k, v in d.items() if k not in self._PROCESS_KEYS}
         return {"tics": tics, "rollout_tics": self._tics, "mode": d.get("mode"),
-                "group": self._group, "slot": self._slot, "seed": self._seed, "state": state}
+                "group": self._group, "slot": self._slot, "seed": self._seed, "state": state,
+                "threat": self._threat(d)}
+
+    def _threat(self, d: dict) -> list[float]:
+        """The threat head's targets (2026-12-16): [threat, in view, sin, cos, distance].
+        In view: a monster on screen within threat_dist (view_foe_dist); threat: that, or
+        the red flash of monster damage showing (1), or a damaging floor near (floor_threat,
+        0..1, by the map). Its angle (view_foe_rel, positive left) and distance (log, 1 at
+        threat_dist) only when in view, else 0."""
+        vd, rel = d.get("view_foe_dist", -1), d.get("view_foe_rel")
+        if vd is not None and vd >= 0 and rel is None:
+            return [-1.0, 0.0, 0.0, 0.0, 0.0]   # an engine without view_foe_rel: unknown, not "none in view"
+        if "hurt_dist" not in d:
+            return [-1.0, 0.0, 0.0, 0.0, 0.0]   # an engine without hurt_dist (2026-12-16): unknown
+        view = vd is not None and 0 <= vd <= self.cfg.threat_dist
+        # threat = view or getattr(self, "_threat_flash", 0) > 0   (monsters alone, before the floor's, 2026-12-16)
+        threat = max(float(view or getattr(self, "_threat_flash", 0) > 0), floor_threat(d["hurt_dist"], self.cfg.hurt_ramp))
+        if not view:
+            return [threat, 0.0, 0.0, 0.0, 0.0]
+        a = np.radians(rel)
+        return [1.0, 1.0, float(np.sin(a)), float(np.cos(a)),
+                float(np.log1p(vd) / np.log1p(self.cfg.threat_dist))]
 

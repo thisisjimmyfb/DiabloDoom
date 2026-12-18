@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
@@ -76,3 +77,35 @@ def test_eval_rollouts(checkpoint):
     assert set(rows) == {"1 1", "1 2", "all"}, p.stdout
     assert all("(2 rollouts)" in rows[k] for k in ("1 1", "1 2")) and "(4 rollouts)" in rows["all"]
     assert all(int(re.search(r"tics +(\d+)", l).group(1)) <= 70 for l in rows.values()), "the tic limit holds"
+
+
+def test_threat_log():
+    """--threat-every: the hook keeps the threat head's output of the last decision,
+    and the log puts it beside the game's truth once a period of game time."""
+    sys.path.insert(0, str(HERE / "training"))
+    from eval import ThreatLog, threat_line
+    policy = Policy()
+    lines = []
+    calls = []
+    log = ThreatLog(policy, 1.0, then=lambda d, res: calls.append(d) or "NEXT", log=lines.append)
+    w, h = policy.obs_size
+    with torch.no_grad():
+        _, _, core = policy(torch.zeros(1, policy.obs_channels, h, w, dtype=torch.uint8), torch.zeros(1, 2))
+        want = policy.threat_head(core)[0].numpy()
+    assert log.out == pytest.approx(want, abs=1e-6)
+
+    class Res:
+        tics = 0
+    res = Res()
+    d = {"view_foe_dist": 300, "view_foe_rel": -20.0}
+    assert log(d, res) == "NEXT" and len(calls) == 1
+    log(d, res)
+    assert len(lines) == 1, "once a period"
+    res.tics = log.tics
+    log({"foe_dist": 900, "foe_rel": 350.0}, res)
+    assert len(lines) == 2
+    assert "in view R20 300" in lines[0] and "none in view, nearest R10 900" in lines[1]
+    t = np.array([5.0, 5.0, np.sin(np.radians(30)), np.cos(np.radians(30)), np.log1p(200) / np.log1p(1024)])
+    line = threat_line(t, {}, 1024)
+    assert "view 0.99 L30 ~200" in line and "no monster in sight" in line
+    assert threat_line(t, {"hurt_dist": 40}, 1024).endswith("no monster in sight, damaging floor 40")

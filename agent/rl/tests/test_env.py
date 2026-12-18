@@ -2401,6 +2401,101 @@ def test_map_channel():
         e.close()
 
 
+def test_threat_label():
+    """The threat head's targets (env._threat, 2026-12-16): a monster on screen within
+    threat_dist is a threat, in view, with its angle (positive left) and distance (log,
+    1 at threat_dist); farther, or none, it is not -- unless the red flash of monster
+    damage shows (threat_flash: a hit adds its damage, at most THREAT_FLASH_MAX, counting
+    down a tic at a time; the floor's damage adds none). A damaging floor near is a
+    threat by the map (2026-12-16): 1 on one, ramping to 0 at hurt_ramp from its edge,
+    nothing in view. No game needed."""
+    from env.env import THREAT_FLASH_MAX, threat_flash
+    e = DiabloDoomEnv.__new__(DiabloDoomEnv)
+    e.cfg = EnvConfig()
+    far, ramp = e.cfg.threat_dist, e.cfg.hurt_ramp
+    e._threat_flash = 0
+    none = {"hurt_dist": -1}
+    t = e._threat({"view_foe_dist": far, "view_foe_rel": 30, **none})
+    assert t[:2] == [1.0, 1.0] and t[2] == pytest.approx(np.sin(np.radians(30))) and t[3] == pytest.approx(np.cos(np.radians(30)))
+    assert t[4] == pytest.approx(1.0) and e._threat({"view_foe_dist": far // 4, "view_foe_rel": 0, **none})[4] < 1.0
+    assert e._threat({"view_foe_dist": far + 1, "view_foe_rel": 0, **none}) == [0.0] * 5
+    assert e._threat({"view_foe_dist": -1, **none}) == [0.0] * 5
+    assert e._threat({"view_foe_dist": 100, **none})[0] == -1.0, "an engine without view_foe_rel: unknown"
+    assert e._threat({"view_foe_dist": -1})[0] == -1.0, "an engine without hurt_dist: unknown"
+    assert e._threat({"view_foe_dist": -1, "hurt_dist": 0}) == [1.0, 0.0, 0.0, 0.0, 0.0], "on a damaging floor"
+    assert e._threat({"view_foe_dist": -1, "hurt_dist": ramp // 4})[0] == pytest.approx(0.75), "near its edge"
+    assert e._threat({"view_foe_dist": -1, "hurt_dist": ramp}) == [0.0] * 5, "the ramp's end"
+    assert e._threat({"view_foe_dist": far, "view_foe_rel": 0, "hurt_dist": ramp // 2})[:2] == [1.0, 1.0], "the larger"
+    e._threat_flash = threat_flash(0, 1, [{"event": "hurt", "amount": 10, "monster": True},
+                                          {"event": "hurt", "amount": 50, "monster": False}])
+    assert e._threat_flash == 10
+    assert e._threat({"view_foe_dist": -1, **none}) == [1.0, 0.0, 0.0, 0.0, 0.0], "the flash alone: a threat, nothing in view"
+    assert threat_flash(10, 9, []) == 1 and threat_flash(10, 10, []) == 0
+    assert threat_flash(90, 1, [{"amount": 40, "monster": True}]) == THREAT_FLASH_MAX
+
+
+@pytest.mark.game
+def test_threat_in_view():
+    """The engine's view_foe_rel (2026-12-16) with view_foe_dist: in the aim drill,
+    turning in place puts monsters on screen; info["threat"] marks them in view, the
+    angle within the 40-degree probe and the same as foe_rel when the nearest monster
+    in sight is that one. The waypoint drill hides the map's monsters: never in view."""
+    e = make_env(max_tics=100000, engine=EngineConfig(warp="1 2", extra_args=["--eval"]))
+    try:
+        _, info = e.reset(options={"seed": 0, "type": "aim"})
+        seen = same = 0
+        for _ in range(300):
+            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+            d, t = e.state, info["threat"]
+            vd = d.get("view_foe_dist", -1)
+            assert t[1] == float(0 <= vd <= e.cfg.threat_dist)
+            if t[1]:
+                seen += 1
+                assert -40 <= d["view_foe_rel"] <= 40 and t[0] == 1.0
+                assert np.degrees(np.arctan2(t[2], t[3])) == pytest.approx(d["view_foe_rel"], abs=1e-6)
+                if d.get("foe_dist") == vd:
+                    same += 1
+                    assert abs(d["foe_rel"] - d["view_foe_rel"]) <= 1
+            if term or trunc:
+                break
+        assert seen > 10 and same > 0
+        _, info = e.reset(options={"seed": 0, "type": "waypoint"})
+        for _ in range(150):
+            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+            assert info["threat"][1] == 0.0 and e.state.get("view_foe_dist", -1) == -1
+            if term or trunc:
+                break
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_hurt_dist():
+    """The engine's hurt_dist (2026-12-16): map units to the nearest damaging floor's
+    edge, 0 on one. A waypoint drill rollout that starts at a damaging floor's edge
+    (SPOT HURT, drill_hurt_dist out, facing it) is within that of one, info["threat"]
+    its floor_threat; walking ahead it steps on: 0, threat 1."""
+    from env.env import floor_threat
+    e = make_env(max_tics=100000, drill_hurt_share=1.0, engine=EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        _, info = e.reset(options={"seed": 0, "type": "waypoint"})
+        hd = e.state["hurt_dist"]
+        assert 0 < hd <= e.cfg.drill_hurt_dist[1] + 1, hd
+        assert info["threat"][0] == pytest.approx(floor_threat(hd, e.cfg.hurt_ramp))
+        dists = [hd]
+        for _ in range(80):
+            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS W"))
+            dists.append(e.state["hurt_dist"])
+            if e.state.get("hurt_floor"):
+                break
+            if term or trunc:
+                break
+        assert e.state.get("hurt_floor") and e.state["hurt_dist"] == 0 and info["threat"][0] == 1.0, dists
+        assert all(b <= a + 1 for a, b in zip(dists, dists[1:])), dists
+    finally:
+        e.close()
+
+
 def test_shot_aim_by_pellet():
     """Aim by pellet (2026-11-28): a shot pays aim for its share of pellets
     that hit, aim_off for each missed pellet by how far beside the monster

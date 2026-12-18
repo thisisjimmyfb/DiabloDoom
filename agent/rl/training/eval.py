@@ -30,7 +30,10 @@ is reached, the player dies, combat starts (turn-based only), or after
 summary is printed (drive_summary): the level, why it stopped, decisions
 and game time, sectors gained, exit, death, health, keys, distance, and
 the policy's action use; with --no-lockstep the game is left running for
-you to play on or close, unless --quit-at-end.
+you to play on or close, unless --quit-at-end. Every --threat-every game
+seconds a [threat] line puts the threat head's guess (threat, monster in
+view, its side and distance) beside the game's monster in view and the
+damaging floor's distance (2026-12-16).
 
 Nothing is trained, saved or uploaded. The policy: --checkpoint, else
 --hub-repo's doom-runner.pt, else the newest local runs/*/doom-runner.pt.
@@ -54,11 +57,11 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Policy, add_env_args, avatar_args, check_slots, default_groups, env_label,
+from model import (Policy, add_env_args, load_weights, THREAT_PREFIX, avatar_args, check_slots, default_groups, env_label,
                    resolve_iwads, resolve_maps, run_env)
 from hub import add_hub_args, hub_fetch_checkpoint
 from env import ACTIONS, Engine, EngineConfig, cleanup_stale  # noqa: E402
-from env.env import USES, action_fires, held_keys  # noqa: E402
+from env.env import USES, EnvConfig, action_fires, held_keys  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
 from rollout import run_rollouts, sample_group_options  # noqa: E402
 from drive import DriveConfig, default_checkpoint, drive, load_policy  # noqa: E402  (drive.py, 2026-12-02)
@@ -121,6 +124,8 @@ def parse_args():
                         "it empties the player's other equipment slots first")
     w.add_argument("--gun-seed", type=int, default=None,
                    help="the GIVEGUN seed (default: --seed, itself from the clock by default)")
+    w.add_argument("--threat-every", type=float, default=1.0, metavar="SECONDS",
+                   help="log the threat head's guess beside the game's truth every this many game seconds (0: never)")
     return p.parse_args()
 
 
@@ -243,6 +248,52 @@ def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: 
           f"items picked {practice['picked']}/{practice['spawned']}, uniques {practice['uniques']}"] if practice else [])
 
 
+def threat_line(t: np.ndarray, d: dict, reach: int) -> str:
+    """One [threat] line: the threat head's raw outputs t ([threat, in view] logits,
+    sin, cos, distance as info["threat"] has them) beside the decision's state d."""
+    sig = lambda x: 1.0 / (1.0 + np.exp(-float(x)))
+    side = lambda a: f"{'L' if a >= 0 else 'R'}{abs(a):.0f}"
+    p_threat, p_view = sig(t[0]), sig(t[1])
+    head = f"threat {p_threat:.2f} view {p_view:.2f}"
+    if p_view >= 0.5:
+        far = float(np.expm1(np.clip(t[4], 0.0, 2.0) * np.log1p(reach)))
+        head += f" {side(np.degrees(np.arctan2(t[2], t[3])))} ~{far:.0f}"
+    vd, rel = d.get("view_foe_dist", -1), d.get("view_foe_rel")
+    if vd is not None and vd >= 0 and rel is not None:
+        game = f"in view {side(rel)} {vd:.0f}" + ("" if vd <= reach else f" (past {reach})")
+    elif (d.get("foe_dist") or -1) >= 0 and d.get("foe_rel") is not None:
+        game = f"none in view, nearest {side((d['foe_rel'] + 180.0) % 360.0 - 180.0)} {d['foe_dist']:.0f}"
+    else:
+        game = "no monster in sight"
+    hd = d.get("hurt_dist")
+    if hd is not None and hd >= 0:
+        game += f", damaging floor {hd}"     # the threat's floor ramp (2026-12-16)
+    return f"[threat] head: {head} | game: {game}"
+
+
+class ThreatLog:
+    """--threat-every: a forward hook keeps the threat head's output of the
+    policy's last decision; as DriveConfig.before_action (then, the hook it
+    wraps) it logs threat_line every so many game tics."""
+
+    def __init__(self, policy: Policy, every: float, then=None, log=print):
+        self.tics = max(1, round(every * 35))
+        self.then, self.log, self.out, self.last = then, log, None, None
+        self.reach = EnvConfig().threat_dist
+        policy.register_forward_hook(self._keep)
+
+    def _keep(self, mod, inp, out):
+        with torch.no_grad():
+            self.out = mod.threat_head(out[2][:1].float()).cpu().numpy()[0]
+
+    def __call__(self, d: dict, res) -> str | None:
+        k = res.tics // self.tics
+        if self.out is not None and k != self.last:
+            self.last = k
+            self.log(threat_line(self.out, d, self.reach))
+        return self.then(d, res) if self.then else None
+
+
 def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
     spawns = []      # the practice monsters and items, as in training (2026-11-17)
     if args.spawn_tics > 0:
@@ -262,13 +313,20 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
           f"({'map monsters' if args.monsters else 'no monsters'}), "
           f"actions at temperature {args.temperature:g}")
     d = engine.start()
+    hook = AutoWaypoints(args.waypoint_mode, args.seed) if args.waypoints else None
+    if args.threat_every > 0:
+        if any(k.startswith(THREAT_PREFIX) for k in load_weights(str(ckpt))):
+            hook = ThreatLog(policy, args.threat_every, hook, log=lambda s: print(s, flush=True))
+        else:
+            print(f"[watch] {ckpt} has no threat head (from before 2026-12-16): --threat-every ignored")
     # The drive loop is drive.py's (2026-12-02), shared with the farm.
     res = drive(engine, d, policy, device, DriveConfig(
         temperature=args.temperature, max_decisions=args.max_decisions, lockstep=args.lockstep, delay=args.delay,
         on_death=args.on_death, give_gun=args.give_gun, gun_kit=args.gun_kit,
         gun_seed=args.gun_seed if args.gun_seed is not None else args.seed,
         # waypoints=args.waypoints, waypoint_mode=args.waypoint_mode,   (drive.py's own, until 2026-12-03)
-        before_action=AutoWaypoints(args.waypoint_mode, args.seed) if args.waypoints else None,
+        # before_action=AutoWaypoints(args.waypoint_mode, args.seed) if args.waypoints else None,   (before --threat-every, 2026-12-16)
+        before_action=hook,
         seed=args.seed, verbose=True),
         log=lambda s: print(s.replace("[drive]", "[watch]")))
     print(f"[watch] stopped after {res.n} decisions: {res.why}" + (f", {res.deaths} deaths" if res.deaths else "")

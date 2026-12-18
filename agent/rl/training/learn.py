@@ -18,7 +18,7 @@ import torch.nn as nn
 
 from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_GRAY, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
                    checkpoint_obs_gray, checkpoint_impala, FIRST_CONV, checkpoint_feat_norm, DEFAULT_FEAT_NORM,
-                   checkpoint_map_fine, DEFAULT_MAP_FINE, checkpoint_map_norm, DEFAULT_MAP_NORM, MAP_NORM_PREFIX,
+                   checkpoint_map_fine, DEFAULT_MAP_FINE, checkpoint_map_norm, DEFAULT_MAP_NORM, MAP_NORM_PREFIX, N_THREAT,
                    checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
                    convert_stack_weights, DEFAULT_OBS_OFFSETS,
                    MAX_ENT, key_dist, key_entropy, key_logp, load_latest_checkpoint, load_optimizer_state,
@@ -239,6 +239,8 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
             "priv": np.concatenate([np.asarray(r["priv"], dtype=np.float32) for r, _ in keep]),
             "gun": np.concatenate([np.asarray(r.get("gun_t") or [-1] * len(r["act"]), dtype=np.int64)
                                    for r, _ in keep]),
+            "threat": np.concatenate([np.asarray(r.get("threat_t") or [[-1.0] + [0.0] * (N_THREAT - 1)] * len(r["act"]),
+                                                 dtype=np.float32).reshape(-1, N_THREAT) for r, _ in keep]),
             "act": np.concatenate([np.asarray(r["act"], dtype=np.int64) for r, _ in keep]),
             # the keys the policy picked (env.KEYS, 0/1; act is what they sent)
             "keys": np.concatenate([unpack_keys(torch.as_tensor(np.asarray(r["keys"], dtype=np.int64))).numpy()
@@ -277,6 +279,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     obs = torch.as_tensor(batch["obs"])                # stays on CPU; moved per minibatch
     priv = torch.as_tensor(batch["priv"])
     gun = torch.as_tensor(batch["gun"] if "gun" in batch else np.full(n, -1), device=device)
+    threat = torch.as_tensor(batch["threat"], device=device) if "threat" in batch else None   # [n, N_THREAT] (2026-12-16)
     act = torch.as_tensor(batch["keys"], device=device)       # the keys (2026-11-28; ACTIONS indices before)
     old_lp = torch.as_tensor(batch["logp"], device=device)
     adv = torch.as_tensor(batch["adv"], device=device)
@@ -290,7 +293,8 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     if getattr(args, "norm_adv", False) and adv_std > 1e-8:
         adv = adv / adv_std
     stats = {k: [] for k in ("pg_loss", "v_loss", "entropy", "approx_kl", "clipfrac", "ref_kl",
-                             "grad_norm", "pg_grad_norm", "v_grad_norm", "gun_loss", "gun_acc")}
+                             "grad_norm", "pg_grad_norm", "v_grad_norm", "gun_loss", "gun_acc",
+                             "threat_loss", "threat_acc", "view_acc", "threat_dir_err")}
     # Health (training_health): which units of the trunk's last layer (the
     # ReLU features both heads read) fire on any sample of the batch, and
     # the optimizer steps skipped for a non-finite loss or gradient.
@@ -312,8 +316,10 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
             prox_lp = proximal_logp(policy, seqs, obs, priv, act, args, device)
             lr = prox_lp - old_lp
             stats["lag_kl"] = [((lr.exp() - 1) - lr).mean().item()]
+        # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
+        #                            old_lp, adv, ret, stats, gun, prox_lp)   (before the threat head, 2026-12-16)
         nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
-                                   old_lp, adv, ret, stats, gun, prox_lp)
+                                   old_lp, adv, ret, stats, gun, prox_lp, threat)
     finally:
         hook.remove()
     out = {k: float(np.mean(v)) for k, v in stats.items() if v}
@@ -326,6 +332,32 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     if term_cos is not None:
         out["term_cos"] = term_cos
     return out
+
+
+def threat_loss(out: torch.Tensor, target: torch.Tensor):
+    """The threat head's loss (2026-12-16): out [N, N_THREAT] logits for threat and
+    in view, then sin, cos and distance; target the env's labels (model.get_threat_label,
+    threat -1 unknown). Cross-entropy on threat and in view over the known steps, squared
+    error on the angle and distance over the steps with a monster in view. Returns the loss
+    (None with nothing known) and [known, threat right, view right, angle error in degrees
+    summed over the in-view steps, in-view steps]."""
+    known = target[:, 0] >= 0
+    if not known.any():
+        return None, None
+    o, t = out[known], target[known]
+    bce = nn.functional.binary_cross_entropy_with_logits
+    loss = bce(o[:, 0], t[:, 0]) + bce(o[:, 1], t[:, 1])
+    view = t[:, 1] > 0.5
+    err = 0.0
+    if view.any():
+        loss = loss + (o[view, 2:] - t[view, 2:]).pow(2).sum(1).mean()
+        with torch.no_grad():
+            d = torch.atan2(o[view, 2], o[view, 3]) - torch.atan2(t[view, 2], t[view, 3])
+            err = torch.rad2deg(torch.atan2(d.sin(), d.cos())).abs().sum().item()
+    with torch.no_grad():
+        right = ((o[:, 0] > 0) == (t[:, 0] > 0.5)).float().sum().item()
+        vright = ((o[:, 1] > 0) == view).float().sum().item()
+    return loss, [int(known.sum()), right, vright, err, int(view.sum())]
 
 
 def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None) -> torch.Tensor:
@@ -348,7 +380,7 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
 
 
 def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, old_lp, adv, ret,
-                   stats, gun=None, prox_lp=None) -> int:
+                   stats, gun=None, prox_lp=None, threat=None) -> int:
     """The epochs of policy_update(); returns the optimizer steps skipped for
     a non-finite loss or gradient norm (so a blow-up never reaches the
     weights). seqs: the batch's training sequences (seq_idx, seq_mask, h0;
@@ -364,6 +396,7 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
     else:
         iw = None
     aux_coef = getattr(args, "aux_gun_coef", 0.0)
+    threat_coef = getattr(args, "aux_threat_coef", 0.0) if threat is not None else 0.0
     seq_idx, seq_mask, h0 = seqs
     n_seq = len(seq_idx)
     per_mb = max(1, args.minibatch // SEQ_LEN)
@@ -379,6 +412,7 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
             optimizer.zero_grad(set_to_none=True)
             sums = dict.fromkeys(("pg", "v", "ent", "kl", "clip", "ref_kl", "loss"), 0.0)
             gun_sums, gun_n = [0.0, 0.0], 0
+            th_sums, th_n, th_view = [0.0, 0.0, 0.0, 0.0], 0, 0   # loss, threat right, view right, angle error
             for m0 in range(0, len(cidx), per_micro):
                 sub_c = cidx[m0:m0 + per_micro]
                 rows, mask = seq_idx[sub_c], seq_mask[sub_c]
@@ -388,10 +422,13 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                 mb_priv = priv[rows].to(device, non_blocking=True)
                 mb_h0 = h0[sub_c].to(device, non_blocking=True)
                 md = mask.to(device)
-                gl = None
-                if aux_coef > 0 and gun is not None:
-                    logits, value, gl = policy.forward_seq(mb_obs, mb_priv, mb_h0, aux=True)
-                    gl = gl[md]
+                gl = tl = None
+                # if aux_coef > 0 and gun is not None:   (before the threat head, 2026-12-16)
+                #     logits, value, gl = policy.forward_seq(mb_obs, mb_priv, mb_h0, aux=True)
+                #     gl = gl[md]
+                if (aux_coef > 0 and gun is not None) or threat_coef > 0:
+                    logits, value, gl, tl = policy.forward_seq(mb_obs, mb_priv, mb_h0, aux=True)
+                    gl, tl = (gl[md] if aux_coef > 0 and gun is not None else None), (tl[md] if threat_coef > 0 else None)
                 else:
                     logits, value = policy.forward_seq(mb_obs, mb_priv, mb_h0)
                 logits, value = logits[md], value[md]
@@ -419,6 +456,17 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                         gun_sums[0] += g_loss.item() * k
                         gun_sums[1] += (gl[known].argmax(1) == g[known]).float().sum().item()
                         gun_n += k
+                if tl is not None:
+                    th_loss, th_stats = threat_loss(tl, threat[sub_idx])
+                    if th_loss is not None:
+                        loss = loss + threat_coef * th_loss
+                        k = th_stats[0]
+                        th_sums[0] += th_loss.item() * k
+                        th_sums[1] += th_stats[1]
+                        th_sums[2] += th_stats[2]
+                        th_sums[3] += th_stats[3]
+                        th_n += k
+                        th_view += th_stats[4]
                 if ref is not None and args.beta > 0:
                     with torch.no_grad():   # from zeros: its own state isn't recorded (2026-12-13)
                         ref_logits = ref.forward_seq(mb_obs, mb_priv, ref.initial_state(len(sub_c), device))[0][md]
@@ -465,6 +513,12 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
             if gun_n:
                 stats["gun_loss"].append(gun_sums[0] / gun_n)
                 stats["gun_acc"].append(gun_sums[1] / gun_n)
+            if th_n:
+                stats["threat_loss"].append(th_sums[0] / th_n)
+                stats["threat_acc"].append(th_sums[1] / th_n)
+                stats["view_acc"].append(th_sums[2] / th_n)
+                if th_view:
+                    stats["threat_dir_err"].append(th_sums[3] / th_view)
             if ref is not None and args.beta > 0:
                 stats["ref_kl"].append(sums["ref_kl"])
     return nonfinite
@@ -613,6 +667,8 @@ def print_train(it: int, m: dict, upd: dict, extra: str = "") -> None:
           # + ("".join(f" {g} {v:.2f}" for g, v in m["acc"].items()) ...) 2026-11-24: too much; acc stays in metrics.jsonl
           + (f" dead {upd['dead_units']:.2f}" if "dead_units" in upd else "")
           + (f" gun {upd['gun_acc']:.2f}" if "gun_acc" in upd else "")
+          + (f" threat {upd['threat_acc']:.2f}/{upd['view_acc']:.2f}" if "threat_acc" in upd else "")
+          + (f" dir {upd['threat_dir_err']:.0f}deg" if "threat_dir_err" in upd else "")
           + (" cos min {} {:.3f}".format(*min(upd["term_cos"].items(), key=lambda kv: kv[1]))
              if upd.get("term_cos") else "")
           + (f" collapsed {m['collapsed_share']:.2f} steps {m['steps']}")
@@ -664,6 +720,10 @@ def add_learn_args(p) -> None:
                         "0: the plain bonus on all states, which wants a smaller "
                         "--ent-coef, e.g. 0.01)")
     p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--aux-threat-coef", type=float, default=0.1,
+                   help="weight of the auxiliary threat head's loss (2026-12-16): from the GRU's state, whether a "
+                        "monster shows within EnvConfig.threat_dist or the red flash of monster damage, and the "
+                        "monster's direction and distance; training only, never a policy input (0: off)")
     p.add_argument("--aux-gun-coef", type=float, default=0.1,
                    help="weight of the auxiliary gun head's loss (2026-11-28): naming the ready gun from the "
                         "frame features, so the trunk encodes it; training only, never a policy input (0: off)")
