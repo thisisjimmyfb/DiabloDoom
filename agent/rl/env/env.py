@@ -7,7 +7,7 @@ decisions back, frame_offsets, since 2026-12-06; the last 3 since 2026-12-04, th
 last 4 before; 4 x 80 x 128 grayscale before that; since 2026-12-11 depth for
 each and gray for frame_gray's, the current only: 5 x 80 x 128), and
 (2026-12-03, EnvConfig.map) the egocentric automap as one more grayscale
-channel after them, the current one only (9 x 80 x 128). Engine state from the STATE line drives rewards,
+channel after them, the current one only (9 x 80 x 128; 6 since 2026-12-11). Engine state from the STATE line drives rewards,
 and episode ends, and is exposed in `info["state"]` for
 logging and the critic, never in the observation.
 """
@@ -453,6 +453,37 @@ class RewardConfig:
     # so holding the band or stalling a fight earns nothing.
     range: float = 0.015              # 0.01 before 2026-11-20
     range_melee: float = 0.1          # fists and chainsaw (MELEE_GUNS), 2026-11-27: range for them before; the still melee drill's 10-90 units out paid at most 1.35
+    # Backing off while reloading (2026-12-14, the user's): while a gun in
+    # reload_guns can't fire (the engine's reload: an empty magazine), each map
+    # unit the player moves away from each monster within reload_safe (the
+    # engine's near_foes, 2D, walls or not; its own move along the line to each,
+    # not the monsters' chasing, which made backing off cost when scored by
+    # distance) pays reload_back, and each unit toward one costs it, in place of
+    # range. Only guns whose reload shows on screen (a reload segment in the
+    # weapon's frames: pistol, shotgun, plasma, BFG, SSG; the chaingun, rocket
+    # and chainsaw hold their fire frame, t_combat.c). The guns in
+    # reload_busy_guns count their whole fire cycle too (the engine's wbusy: the
+    # BFG's wind-up and hold). A long reload lasts more steps, so pays more.
+    # Only the reload_max_foes nearest count (2026-12-14, the user's: a crowd of
+    # 5 outweighed the choice to back off itself). 0 turns it off.
+    # reload_back: float = 0.03         # uncapped, iterations 3658-
+    reload_back: float = 0.05         # 2026-12-14, with reload_max_foes
+    reload_max_foes: int = 3
+    reload_safe: int = 512            # the engine's near_foes reach no farther (RL_NEAR_FOES_R)
+    reload_guns: tuple = (1, 2, 5, 6, 8)   # weapontype_t
+    reload_busy_guns: tuple = (6,)         # BFG
+    # By the player's own move (2026-12-14, the user's): range pays for the
+    # player's move along the line to the nearest monster in sight (foe_rel),
+    # the band judged at the distance that move alone would leave -- a monster
+    # chasing into the band paid standing still, and one pushing under it cost
+    # backing off. Off: the distance's change, as before.
+    range_own: bool = True
+    # Out of the band, a cost per tic (2026-12-14, the user's): while the nearest
+    # monster in sight is awake (foe_awake), within range_out_reach and outside the
+    # ready weapon's band, each tic costs range_out (not a pay inside it, which
+    # would pay keeping a monster alive). Not with reload_back paying. 0 turns it off.
+    range_out: float = -0.02
+    range_out_reach: int = 768
     range_view: int = 45              # 2026-11-27: moving toward the band pays only with the monster within this many degrees of the facing (the 90-degree view); away always costs. Any facing before: the policy backed into monsters facing away
     # Aim (2026-11-21): each step whose action presses fire (while a living
     # monster is in line of sight -- the engine's foe_dist, any direction --
@@ -516,6 +547,13 @@ class RewardConfig:
     # track_tics of them (0: no limit), and each step once (a press after a press credits
     # only the steps since). One-off.
     track: float = 5.0                # 3.0, 2.0, then 1.0, earlier 2026-11-22
+    # Facing (2026-12-16, the user's): turning toward the nearest monster in sight, in any
+    # direction (the engine's foe_rel; behind too), pays face a degree of the angle the
+    # player's own turn closed, and turning away costs the same (potential-based: no gain
+    # in spinning); only an awake one within face_reach, the same monster (no jump). Nothing
+    # paid for turning toward a monster behind before: only what followed (aim, kills).
+    face: float = 0.015               # a 180-degree turn about 2.7
+    face_reach: int = 1024            # EnvConfig.threat_dist's distance
     track_tics: int = 0               # 0: no limit (late 2026-11-22); 10, then 6, earlier that day
     # Projectiles (2026-11-21): when a rocket, plasma bolt or BFG ball the
     # player fired is gone (the engine's proj_end), proj_hit for each monster
@@ -1347,18 +1385,53 @@ class DiabloDoomEnv(gym.Env):
         new_keys = self._new_keys(d)
         add("key", rc.key * new_keys)
 
+        # Backing off while reloading (RewardConfig.reload_back): the player's own
+        # move away from each monster within reload_safe (the engine's near_foes at
+        # the step's start), in place of range.
+        backing = rc.reload_back and prev.get("weapon") in rc.reload_guns and (
+            prev.get("reload") or (prev.get("wbusy") and prev.get("weapon") in rc.reload_busy_guns))
+        foes = prev.get("near_foes") if backing else None
+        if foes and "x" in prev and "x" in d and not jump:
+            mx, my = d["x"] - prev["x"], d["y"] - prev["y"]
+            away = 0.0
+            if np.hypot(mx, my) <= 64:                  # a teleport is not backing off
+                near = sorted((np.hypot(fx - prev["x"], fy - prev["y"]), fx, fy) for fx, fy in foes)
+                for dist, fx, fy in near[:rc.reload_max_foes]:
+                    if 0 < dist <= rc.reload_safe:
+                        away -= (mx * (fx - prev["x"]) + my * (fy - prev["y"])) / dist
+            add("reload_back", rc.reload_back * float(away))
+
         # Range (RewardConfig.range): distance moved toward the ready
         # weapon's band from the nearest monster in sight.
-        if rc.range and prev.get("foe_dist", -1) >= 0 and d.get("foe_dist", -1) >= 0:
+        # if rc.range and prev.get("foe_dist", -1) >= 0 and d.get("foe_dist", -1) >= 0:   (before reload_back, 2026-12-14)
+        elif (rc.range or rc.range_out) and prev.get("foe_dist", -1) >= 0 and d.get("foe_dist", -1) >= 0:
             lo, hi = RANGE_BANDS.get(d.get("weapon"), (0, 10 ** 9))
             off = lambda x: max(0, lo - x) + max(0, x - hi)
             if abs(d["foe_dist"] - prev["foe_dist"]) <= 64 and not jump:   # a jump: another monster
                 # add("range", rc.range * float(off(prev["foe_dist"]) - off(d["foe_dist"])))   (one rate for every weapon before 2026-11-27)
                 k = rc.range_melee if d.get("weapon") in MELEE_GUNS else rc.range
-                gain = float(off(prev["foe_dist"]) - off(d["foe_dist"]))
+                # gain = float(off(prev["foe_dist"]) - off(d["foe_dist"]))   (the distance's change, before range_own, 2026-12-14)
+                if rc.range_own and "foe_rel" in prev and "x" in prev and "x" in d:
+                    a = np.radians(prev.get("angle", 0) + prev["foe_rel"])   # toward the monster
+                    toward = (d["x"] - prev["x"]) * np.cos(a) + (d["y"] - prev["y"]) * np.sin(a)
+                    gain = float(off(prev["foe_dist"]) - off(prev["foe_dist"] - toward))
+                else:
+                    gain = float(off(prev["foe_dist"]) - off(d["foe_dist"]))
                 if gain > 0 and abs(d.get("foe_rel", 0)) > rc.range_view:   # no foe_rel (an engine before it): as before
                     gain = 0.0                     # closing in while facing away pays nothing
                 add("range", k * gain)
+            if (rc.range_out and prev.get("foe_awake") and prev["foe_dist"] <= rc.range_out_reach
+                    and off(prev["foe_dist"]) > 0):
+                add("range_out", rc.range_out * d.get("tics", 1))
+
+        # Facing (RewardConfig.face): the angle to the nearest monster in sight the
+        # player's own turn closed (its move ignored; the monster's own move too).
+        if (rc.face and not jump and prev.get("foe_rel") is not None and "angle" in prev and "angle" in d
+                and prev.get("foe_awake") and 0 <= prev.get("foe_dist", -1) <= rc.face_reach
+                and 0 <= d.get("foe_dist", -1) and abs(d["foe_dist"] - prev["foe_dist"]) <= 64):
+            wrap = lambda x: (x + 180.0) % 360.0 - 180.0
+            turned = wrap(d["angle"] - prev["angle"])          # positive: to the left, as foe_rel
+            add("face", rc.face * (abs(wrap(prev["foe_rel"])) - abs(wrap(prev["foe_rel"] - turned))))
 
         # Practice item approach (RewardConfig.item_approach): distance
         # closed toward the item lying since the step began.

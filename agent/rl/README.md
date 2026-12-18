@@ -179,6 +179,19 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   - *Range* (`range`, +0.015 per unit toward the ready weapon's band, +0.1
     with fists or the chainsaw, 2026-11-27): closing in pays only with the
     monster within 45° of the facing (`range_view`, 2026-11-27).
+    Since 2026-12-14 by the player's own move along the line to the monster
+    (`range_own`), not the distance's change. *Out of range* (`range_out`,
+    −0.02 per tic, 2026-12-14): the nearest awake monster within 768 units
+    outside the gun's band.
+  - *Facing* (`face`, +0.015 per degree, 2026-12-16): turning toward the
+    nearest awake monster in sight within 1024 units, behind included, pays by
+    the degrees the turn closed; turning away costs the same.
+  - *Reload back-off* (`reload_back`, +0.05 per unit per monster, the 3
+    nearest, 2026-12-14; 0.03 uncapped from iteration 3658):
+    in place of `range` while a gun whose reload shows (pistol, shotgun, plasma,
+    BFG, SSG) reloads, or the BFG is in its fire cycle: each unit the player
+    moves away from each monster within `reload_safe` (512; the engine's
+    `near_foes`) pays; each unit toward one costs.
   - The train line shows `kills`, the hit rate and `fire <seen>/<blind>`
     (fire presses with a monster on screen / with none); metrics.jsonl has
     `acc` {gun: hits / shots} and `acc_shots` (2026-11-24), and each

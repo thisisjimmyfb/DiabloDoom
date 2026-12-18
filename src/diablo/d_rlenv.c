@@ -3,7 +3,6 @@
 
 #include <errno.h>
 #include <math.h>
-#include <limits.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -69,6 +68,8 @@ static int rl_statefd = -1;     // -1 = stdout with "[RL] " prefix
 #define RL_SHM_DEPTH_OFS (RL_SHM_HDR + RL_SHM_PIX + 768)
 #define RL_SHM_MAP_OFS (RL_SHM_DEPTH_OFS + RL_SHM_PIX * 2)
 #define RL_SHM_SIZE  (RL_SHM_MAP_OFS + RL_SHM_PIX)    // RL_SHM_MAP_OFS before (version 2)
+#define RL_NEAR_FOES   16     // the state line's near_foes, at most
+#define RL_NEAR_FOES_R 512    // map units (the env's reload_safe)
 // #define RL_MAP_UPP   8                                // the map's map units a pixel: 2560 x 1600 units   (320 x 200, the env shrank it, before 2026-12-14)
 // The policy's map drawn at the policy's own size (2026-12-14, the user's): the env's
 // area resize of a 320 x 200 map blurred 1-px walls to ~40% and the waypoint to a dim
@@ -3354,7 +3355,37 @@ void RL_EmitState(const char *why, int tics)
             {
                 int rel = RL_AngleDeg(R_PointToAngle2(mo->x, mo->y, foe->x, foe->y) - mo->angle);
                 RL_PUT(",\"foe_rel\":%d", rel > 180 ? rel - 360 : rel);
+                // foe_awake (2026-12-14, the env's range_out): it has a target (woken).
+                RL_PUT(",\"foe_awake\":%s", foe->target != NULL ? "true" : "false");
             }
+        }
+        // reload (2026-12-14, the env's reload_back): the ready weapon can't fire
+        // (an empty magazine reloading, or no rocket charges); wbusy: its sprite
+        // is not in its ready state (firing, reloading, raising).
+        RL_PUT(",\"reload\":%s,\"wbusy\":%s", T_KitCanFire(p->readyweapon) ? "false" : "true",
+               p->psprites[ps_weapon].state == &states[weaponinfo[p->readyweapon].readystate] ? "false" : "true");
+        // near_foes (2026-12-14, the env's reload_back): [x, y] of each living
+        // monster within RL_NEAR_FOES_R map units of the player (2D, through
+        // walls too), at most RL_NEAR_FOES.
+        {
+            thinker_t *th;
+            int n = 0;
+            RL_PUT(",\"near_foes\":[");
+            for (th = thinkercap.next; th != &thinkercap && n < RL_NEAR_FOES; th = th->next)
+            {
+                mobj_t *m;
+                if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+                    continue;
+                m = (mobj_t *) th;
+                if (m->player != NULL || m->health <= 0
+                    || (m->flags & (MF_RLHIDDEN | MF_RLPRACTICE))
+                    || !((m->flags & MF_COUNTKILL) || m->type == MT_SKULL)
+                    || P_AproxDistance(m->x - mo->x, m->y - mo->y) > RL_NEAR_FOES_R * FRACUNIT)
+                    continue;
+                RL_PUT("%s[%d,%d]", n ? "," : "", m->x >> FRACBITS, m->y >> FRACBITS);
+                n++;
+            }
+            RL_PUT("]");
         }
         // view_foe_dist / view_foe_fence / fence_dist (2026-12-13, the fence-depth
         // probe): the nearest monster in sight within 40 degrees of the facing

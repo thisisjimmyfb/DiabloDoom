@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from env import ACTIONS, DiabloDoomEnv, Engine, EngineConfig, EnvConfig, RewardConfig
-from env.env import GUN_NAMES, RANGE_BANDS
+from env.env import GUN_NAMES, MELEE_GUNS, RANGE_BANDS
 
 RANDOM_STEPS = 10000      # random agent: decisions across resets
 DETERM_STEPS = 1500       # determinism: decisions per run
@@ -393,6 +393,124 @@ def test_range():
     e = _fake_explore(only, [at(hi + 20, 0), at(hi - 20, 0), at(hi - 40, 0)])
     got = [round(e.step(walk)[1], 6) for _ in range(3)]
     assert got == [0, round(only.range_melee * 20, 6), 0], got     # 20 units closer at range_melee a unit
+
+
+def test_reload_back():
+    """reload_back (2026-12-14): a step begun reloading a gun in reload_guns
+    pays reload_back a map unit the player moved away from each monster within
+    reload_safe (near_foes at the step's start; its own move, along the line
+    to each) and costs it a unit toward one, in place of range; none near, not
+    reloading, or a gun whose reload doesn't show: range as before. Busy
+    (wbusy) counts for reload_busy_guns alone. Engine faked, one tic per step."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0.01)
+    k, safe = only.reload_back, only.reload_safe
+    shown = only.reload_busy_guns[0]
+    hidden = next(g for g in RANGE_BANDS if g not in only.reload_guns and g not in MELEE_GUNS)
+    off = lambda g, x: max(0, RANGE_BANDS[g][0] - x) + max(0, x - RANGE_BANDS[g][1])
+    east, north, far = [300, 0], [-40, 300], [safe + 100, 0]   # north: square to the player at x -40
+
+    def at(x, foes, reload=True, w=shown, busy=False, foe=300):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": w, "foe_dist": foe,
+                "foe_rel": 0, "reload": reload, "wbusy": busy, "near_foes": foes}, []
+    walk = ACTIONS.index("PRESS S")
+    # back 40 from one east; then 20 toward two east (and one north, square to it);
+    # then 40 away from one beyond reload_safe; then not reloading
+    e = _fake_explore(only, [at(0, [east]), at(-40, [east, east, north]), at(-20, [far]), at(-60, [far], False, foe=280),
+                             at(-60, [far], False, foe=320)])
+    got = [e.step(walk)[1] for _ in range(5)]
+    want = [0, k * 40, -k * 20 * 2, 0, only.range * (off(shown, 280) - off(shown, 320))]
+    assert got == pytest.approx(want, abs=1e-6), got
+    for state, want in ((lambda x, f: at(x, [east], False, busy=True, foe=f), k * 40),           # busy, a busy gun
+                        (lambda x, f: at(x, [east], w=hidden, foe=f), only.range * (off(hidden, 300) - off(hidden, 340)))):  # no reload shown
+        e = _fake_explore(only, [state(0, 300), state(-40, 340)])
+        got = [e.step(walk)[1] for _ in range(2)]
+        assert got == pytest.approx([0, want]), got
+    e = _fake_explore(dataclasses.replace(only, reload_back=0), [at(0, [east]), at(-40, [east], foe=340)])
+    assert [e.step(walk)[1] for _ in range(2)] == pytest.approx([0, only.range * (off(shown, 300) - off(shown, 340))])
+
+
+def test_range_own():
+    """range_own (2026-12-14): range pays for the player's own move along the line
+    to the nearest monster, the band judged at the distance that move alone
+    would leave: a monster chasing in pays standing still nothing, backing off
+    one under the band pays though it closes faster. Engine faked."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0.01, range_out=0)
+    gun = 4
+    lo, hi = RANGE_BANDS[gun]
+
+    def at(x, foe):                              # facing east, the monster east
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": gun, "foe_dist": foe,
+                "foe_rel": 0}, []
+    walk = ACTIONS.index("PRESS W")
+    # beyond the band: 40 in while it closes 20 too; standing while it closes 50; a jump;
+    # under the band: 40 back while it closes 10
+    e = _fake_explore(only, [at(0, hi + 300), at(40, hi + 240), at(40, hi + 190), at(40, lo - 50), at(0, lo - 60)])
+    got = [e.step(walk)[1] for _ in range(5)]
+    assert got == pytest.approx([0, only.range * 40, 0, 0, only.range * 40], abs=1e-9), got
+
+
+def test_face():
+    """face (2026-12-16): the degrees the player's own turn closed toward the nearest
+    monster in sight (foe_rel, positive left; behind too) pay face each, the degrees
+    opened cost the same, so turning back and forth nets nothing; asleep, beyond
+    face_reach, or another monster (a jump in distance): nothing. Engine faked."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, range_out=0,
+                        reload_back=0, face=0.01)
+
+    def at(angle, rel, foe=300, awake=True):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": angle, "weapon": 2, "foe_dist": foe,
+                "foe_rel": rel, "foe_awake": awake}, []
+    turn = ACTIONS.index("PRESS L")
+    # behind (170, left): 30 left, then 30 back right; the monster moving: nothing; 180 behind,
+    # 20 left; across 180 (wrap): 30 right takes it from 160 left to 170 right; then 20 left
+    # with it on the right: away
+    e = _fake_explore(only, [at(0, 170), at(30, 140), at(0, 170), at(0, 180), at(20, 160), at(350, -160), at(10, 180)])
+    got = [e.step(turn)[1] for _ in range(7)]
+    assert got == pytest.approx([0, 0.3, -0.3, 0, 0.2, -0.1, -0.2], abs=1e-9), got
+    for states in ([at(0, 170, awake=False), at(30, 140, awake=False)],
+                   [at(0, 170, foe=only.face_reach + 10), at(30, 140, foe=only.face_reach + 10)],
+                   [at(0, 170, foe=300), at(30, 140, foe=500)]):
+        e = _fake_explore(only, states)
+        assert [e.step(turn)[1] for _ in range(2)] == [0, 0]
+
+
+def test_range_out():
+    """range_out (2026-12-14): each tic the nearest monster in sight is awake,
+    within range_out_reach and outside the ready weapon's band costs range_out;
+    inside the band, asleep or farther: nothing. Engine faked."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, reload_back=0)
+    gun = 4
+    lo, hi = RANGE_BANDS[gun]
+    assert hi < only.range_out_reach
+
+    def at(foe, awake=True):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": 0, "weapon": gun, "foe_dist": foe,
+                "foe_rel": 0, "foe_awake": awake}, []
+    e = _fake_explore(only, [at(hi + 10), at(hi + 10), at((lo + hi) // 2), at(lo - 10), at(lo - 10, False),
+                             at(only.range_out_reach + 10), at(only.range_out_reach + 10)])
+    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(7)]
+    # the cost is judged at the step's start
+    assert got == pytest.approx([0, only.range_out, only.range_out, 0, only.range_out, 0, 0]), got
+
+
+def test_reload_back_cap():
+    """reload_max_foes (2026-12-14): only the nearest reload_max_foes monsters
+    count toward reload_back. Engine faked."""
+    only = RewardConfig(mechanism=0, key=0, time=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        fast=0, look=0, turn_waste=0, momentum_flip=0, fall=0, wall_look=0, range=0, range_out=0)
+    n = only.reload_max_foes
+    foes = [[100 + 10 * i, 0] for i in range(n + 2)]
+
+    def at(x):
+        return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": only.reload_guns[0],
+                "foe_dist": 100, "foe_rel": 0, "reload": True, "near_foes": foes}, []
+    e = _fake_explore(only, [at(0), at(-40)])
+    got = [e.step(ACTIONS.index("PRESS S"))[1] for _ in range(2)]
+    assert got == pytest.approx([0, only.reload_back * 40 * n]), got
 
 
 def test_turn():
