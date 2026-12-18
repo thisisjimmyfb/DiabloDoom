@@ -29,6 +29,8 @@
 #include "d_player.h"
 #include "d_diablo_ui.h"
 #include "doomkeys.h"
+#include "d_rlenv.h"
+#include "m_misc.h"
 
 // Map a key code to a turn action; TA_NONE if unmapped.
 static turnaction_t T_KeyAction(int key)
@@ -132,6 +134,19 @@ boolean T_Responder(event_t *ev)
               case 't': case 'T':
                 // No turn to end outside combat.
                 return true;
+              case 'n': case 'N':
+              {
+                // A route to a neighbouring sector (2026-12-17, the user's: the
+                // farm with CONSULT=0); again in the same sector, the next one.
+                static char msg[64];
+                int n, s = RL_RouteNeighbor(&n);
+                if (s >= 0)
+                    M_snprintf(msg, sizeof(msg), "Waypoint: sector %d (%d nearby)", s, n);
+                else
+                    M_snprintf(msg, sizeof(msg), "No walkable sector nearby");
+                players[consoleplayer].message = msg;
+                return true;
+              }
               case ']': case '[':
                 // Target cycling needs combat; ignore in explore.
                 // Tab is NOT swallowed here: it passes through to

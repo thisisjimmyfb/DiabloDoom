@@ -188,6 +188,12 @@ Doom and Right Ctrl fires; your gear's AD/AP, attack speed, cooldown and
 magazines still apply. Launch with `-turnbased` for the turn-based
 combat below.
 
+**N** (2026-12-17) sets a waypoint route to a sector next to yours (through
+doors), unvisited ones first; press it again in the same sector for the next
+one. The driver command is `WAYPOINT NEIGHBOR`. A policy driving the game
+(`agent/doom_loop.sh` with `HEADLESS=0`, e.g. `CONSULT=0`) follows it like
+any other waypoint.
+
 With `-turnbased`, the game is not always turn-based. **Explore** freely with WASD + arrows
 (real-time movement); walking over loot picks it up. When an enemy
 **spots you**, the game switches to **turn-based combat**: queue actions

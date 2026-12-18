@@ -165,6 +165,7 @@ else
 fi
 RESUME="${RESUME:-1}"                     # 1 (2026-12-07): a new run resumes from the last run's saves; 0: a fresh game each run
 CONSULT="${CONSULT:-1}"                   # 0 (2026-12-07): never consult -- no --consult-dir, so no waypoints either; the policy plays alone
+# (with HEADLESS=0, N in the game window routes to a neighbouring sector, 2026-12-17: WAYPOINT NEIGHBOR)
 CONSULT_EVERY="${CONSULT_EVERY:-0}"
 # CONSULT_STUCK="${CONSULT_STUCK:-0}"   (off until 2026-12-03)
 # CONSULT_STUCK="${CONSULT_STUCK:-20}"    # on (2026-12-03): 20 game seconds with no new room and no waypoint progress

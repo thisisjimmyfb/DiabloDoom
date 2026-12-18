@@ -96,6 +96,7 @@ boolean RL_CornerPoint(int max_dist, int *x, int *y, int *door);
 void RL_RouteSet(const int *xs, const int *ys, int n);
 int RL_RouteBuild(int max_dist);
 int RL_RouteTo(int tx, int ty);   // WAYPOINT TO (2026-12-08)
+int RL_RouteNeighbor(int *n_out);   // WAYPOINT NEIGHBOR / the N key (2026-12-17)
 void RL_RouteClear(void);
 boolean RL_RouteGet(int *i, int *n);
 void RL_RouteTick(void);

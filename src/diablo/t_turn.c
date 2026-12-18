@@ -2622,6 +2622,12 @@ static void cmd_dispatch_one(const char *cmd)
             else
                 printf("[WAYPOINT] random: no point %d+ away in this sector\n", min);
         }
+        else if (!strcmp(cmd, "WAYPOINT NEIGHBOR"))
+        {
+            // WAYPOINT NEIGHBOR (2026-12-17): a route to a sector next to the player's
+            // (RL_RouteNeighbor), the next one each time; the N key's.
+            RL_RouteNeighbor(NULL);
+        }
         else if (!strncmp(cmd, "WAYPOINT TO ", 12) && sscanf(cmd + 12, "%d %d", &x, &y) == 2)
         {
             // WAYPOINT TO <x> <y> (2026-12-08, the farm's): a route there by the

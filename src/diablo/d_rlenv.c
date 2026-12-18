@@ -2098,6 +2098,131 @@ int RL_RouteTo(int tx, int ty)
     return rl_route_n;
 }
 
+// WAYPOINT NEIGHBOR (2026-12-17, the user's: a key that routes the policy to the
+// next sector over, the farm with CONSULT=0): a route (RL_RouteTo) to a sector
+// that shares a line with the player's, through door sectors and trims too thin
+// for a cell; one the player can walk to. Unvisited ones first, then by walking
+// distance; called again in the same sector, the next of them in that order.
+// The point: the sector's walkable cell nearest its middle. Returns the sector, -1 none.
+int RL_RouteNeighbor(int *n_out)
+{
+    static int last_from = -1, turn = 0;
+    static sector_t *last_for;
+    mobj_t *mo = players[consoleplayer].mo;
+    double best = -1;
+    int ncell, c, from, head = 0, tail = 0, ncand = 0, i, j, pick, *mind, *mcell, *queue, *cand;
+    double *mdist;
+    byte *seen, *anycell;
+
+    if (n_out != NULL)
+        *n_out = 0;
+    if (mo == NULL || gamestate != GS_LEVEL || numsectors <= 0)
+        return -1;
+    RL_PathStart(mo, &best);
+    if (rl_gsec == NULL)
+        return -1;
+    RL_RouteFlow(mo);
+    ncell = rl_gw * rl_gh;
+    from = mo->subsector->sector - sectors;
+    mind = malloc(numsectors * sizeof(int));
+    mcell = malloc(numsectors * sizeof(int));
+    mdist = malloc(numsectors * sizeof(double));
+    queue = malloc(numsectors * sizeof(int));
+    cand = malloc(numsectors * sizeof(int));
+    seen = calloc(numsectors, 1);
+    anycell = calloc(numsectors, 1);
+    for (i = 0; i < numsectors; i++)
+    {
+        mind[i] = mcell[i] = -1;
+        mdist[i] = -1;
+    }
+    for (c = 0; c < ncell; c++)
+    {
+        int s = rl_gsec[c];
+        double ex, ey, dd;
+        if (s < 0)
+            continue;
+        anycell[s] = 1;
+        if (rl_gfwd[c] < 0)
+            continue;
+        if (mind[s] < 0 || rl_gfwd[c] < mind[s])
+            mind[s] = rl_gfwd[c];
+        ex = (double) (RL_CellX(c) - sectors[s].soundorg.x) / FRACUNIT;
+        ey = (double) (RL_CellY(c) - sectors[s].soundorg.y) / FRACUNIT;
+        dd = ex * ex + ey * ey;
+        if (mdist[s] < 0 || dd < mdist[s])
+        {
+            mdist[s] = dd;
+            mcell[s] = c;
+        }
+    }
+
+    // Out from the player's sector over two-sided lines, on through doors and cell-less trims.
+    seen[from] = 1;
+    queue[tail++] = from;
+    while (head < tail)
+    {
+        sector_t *sec = &sectors[queue[head++]];
+        for (i = 0; i < sec->linecount; i++)
+        {
+            line_t *ld = sec->lines[i];
+            sector_t *o;
+            int on;
+            if (ld->backsector == NULL)
+                continue;
+            o = ld->frontsector == sec ? ld->backsector : ld->frontsector;
+            on = o - sectors;
+            if (seen[on])
+                continue;
+            seen[on] = 1;
+            if (!anycell[on] || RL_Passage(o) == RL_DOOR)
+                queue[tail++] = on;
+            else if (mind[on] >= 0)
+                cand[ncand++] = on;
+        }
+    }
+
+    // Unvisited first, then the nearer walk (insertion sort: a handful).
+    for (i = 1; i < ncand; i++)
+    {
+        int s = cand[i], vs = T_SectorVisited(s);
+        for (j = i; j > 0; j--)
+        {
+            int q = cand[j - 1], vq = T_SectorVisited(q);
+            if (vq < vs || (vq == vs && mind[q] <= mind[s]))
+                break;
+            cand[j] = q;
+        }
+        cand[j] = s;
+    }
+    turn = from == last_from && last_for == sectors ? turn + 1 : 0;
+    last_from = from;
+    last_for = sectors;
+    pick = -1;
+    if (ncand > 0)
+    {
+        int s = cand[turn % ncand];
+        c = mcell[s];
+        D_WaypointClear();
+        if (RL_RouteTo(RL_CellX(c) >> FRACBITS, RL_CellY(c) >> FRACBITS) > 0)
+            pick = s;
+        printf("[WAYPOINT] neighbor: sector %d (%d of %d next to sector %d%s), walk %d\n",
+               s, turn % ncand + 1, ncand, from, T_SectorVisited(s) ? "" : ", unvisited", mind[s]);
+    }
+    else
+        printf("[WAYPOINT] neighbor: no walkable sector next to sector %d\n", from);
+    if (n_out != NULL)
+        *n_out = ncand;
+    free(mind);
+    free(mcell);
+    free(mdist);
+    free(queue);
+    free(cand);
+    free(seen);
+    free(anycell);
+    return pick;
+}
+
 // Walking distances from the player to every cell (forward over the grid's
 // edges, by RL_StepCost, through doors the player can pass) into rl_gfwd; -1
 // unreachable. The start: the cells around the player it can walk to in a
