@@ -3660,6 +3660,8 @@ static int rl_drill_php = 1;            // ... PLAYERHP <mult> (2026-11-28): the
 static int rl_php_cmd = 1;              // PLAYERHP <mult> on its own (2026-12-04): the same outside a drill
 static mobj_t *rl_php_mo;               // the player body last filled to it (a respawn is a new one)
 static boolean rl_drill_still;          // DRILL ON AIM <pct> STILL (2026-11-27): the melee drill's monsters stand where they spawn
+static int rl_drill_ambush = -1;        // DRILL ON AIM ... AMBUSH (2026-12-16): the slot of its one ambush monster, -1 none
+static int rl_ambush_wait[2] = { 175, 525 };   // ... AMBUSH <first lo> <first hi> <lo> <hi>: tics before the next one after a kill
 #define RL_DRILL_NEAR    320            // 192 before 2026-11-20 (further: more time to line up)
 #define RL_DRILL_FAR     768            // 512 before (closer: more pressure), 768 at first
 #define RL_DRILL_PAUSE   0              // after a kill: no monster for 0..70 tics, 0-2 s (2026-11-20;
@@ -3674,9 +3676,12 @@ static boolean rl_drill_still;          // DRILL ON AIM <pct> STILL (2026-11-27)
 #define RL_PROJ_N        5              // the proj drill's monsters (RL_DRILL_MAX, 10, at first)
 #define RL_PROJ_VIEW     180
 #define RL_DRILL_TRIES   24
+#define RL_AMBUSH_SIDE   90             // the ambush monster (2026-12-16): 90..180 degrees off the facing, either side,
+#define RL_AMBUSH_WAIT   TICRATE        // RL_DRILL_NEAR..RL_DRILL_FAR out; no room there: tried again a second later
 #define RL_DRILL_LOST    (10 * TICRATE) // no line of sight this long (stuck): replaced (2026-11-21; off screen
                                         // for 1 s, then 3 s, before -- turning away made it vanish)
 static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot);
+static int RL_AmbushWait(const int *range);
 static int rl_items_cmd = -1;           // ITEMS <period> (2026-11-20): -1 the launch flag's
 static int rl_items_unique = -1;        // ITEMS' unique share, percent; -1 the default (25)
 
@@ -3719,6 +3724,7 @@ void RL_LevelSetup(void)
     rl_drill_proj = false;
     rl_drill_still = false;
     rl_drill_n = 1;
+    rl_drill_ambush = -1;
     rl_items_cmd = -1;       // and ITEMS: back to the launch flag's
     rl_items_unique = -1;
     memset(rl_drill_mo, 0, sizeof(rl_drill_mo));
@@ -4096,6 +4102,8 @@ void RL_SpawnTick(void)
         {
             rl_drill_mo[i] = NULL;           // killed: a short pause before the next
             rl_drill_wait[i] = RL_DRILL_PAUSE + (int) (RL_SpawnRand() % RL_DRILL_PAUSE_X);
+            if (i == rl_drill_ambush)        // the ambush monster's longer one (2026-12-16)
+                rl_drill_wait[i] = RL_AmbushWait(rl_ambush_wait);
         }
         if (rl_drill_mo[i] != NULL)
         {
@@ -4108,13 +4116,17 @@ void RL_SpawnTick(void)
             {
                 P_RemoveMobj(m);
                 rl_drill_mo[i] = NULL;
+                if (i == rl_drill_ambush)
+                    rl_drill_wait[i] = RL_AmbushWait(rl_ambush_wait);
                 T_RefreshTargets();
             }
         }
         if (rl_drill_mo[i] == NULL && rl_drill_wait[i] > 0)
             rl_drill_wait[i]--;
-        else if (rl_drill_mo[i] == NULL)
-            RL_TryDrillSpawn(pl->mo, i);
+        // else if (rl_drill_mo[i] == NULL)
+        //     RL_TryDrillSpawn(pl->mo, i);   (before the ambush monster, 2026-12-16)
+        else if (rl_drill_mo[i] == NULL && !RL_TryDrillSpawn(pl->mo, i) && i == rl_drill_ambush)
+            rl_drill_wait[i] = RL_AMBUSH_WAIT;     // no room behind the player: not in front instead
     }
 
     if (rl_spawn_period == 0)
@@ -4159,14 +4171,29 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
     int far = rl_drill_proj ? RL_PROJ_FAR : RL_DRILL_FAR;
     int view = rl_drill_proj ? RL_PROJ_VIEW : rl_drill_aim ? RL_AIM_VIEW : RL_DRILL_VIEW;
 
+    boolean ambush = slot == rl_drill_ambush;
+
+    if (ambush)
+    {
+        near = RL_DRILL_NEAR;
+        far = RL_DRILL_FAR;
+    }
     for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
     {
         int dist = near + (int) (RL_SpawnRand() % (far - near + 1));
         int deg = (int) (RL_SpawnRand() % (2 * view + 1)) - view;
-        angle_t an = pmo->angle + (angle_t) ((int64_t) deg * (ANG90 / 90));
+        angle_t an;
         mobjtype_t type = types[RL_SpawnRand() % (sizeof(types) / sizeof(types[0]))];
 
-        if (rl_drill_still)
+        if (ambush)
+        {
+            // Behind the player (2026-12-16): 90..180 degrees off the facing, either side.
+            deg = RL_AMBUSH_SIDE + (int) (RL_SpawnRand() % (180 - RL_AMBUSH_SIDE + 1));
+            if (RL_SpawnRand() & 1)
+                deg = -deg;
+        }
+        an = pmo->angle + (angle_t) ((int64_t) deg * (ANG90 / 90));
+        if (rl_drill_still && !ambush)
         {
             // Melee reach is to the monster's box, so its radius goes on top:
             // the near edge lands RL_STILL_NEAR..RL_STILL_FAR units away, the centre that plus the radius.
@@ -4197,7 +4224,7 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
             rl_drill_lost[slot] = 0;
             P_SetMobjState(mo, mo->info->seestate);
             if (rl_drill_n > 1)
-                printf("[RL] drill monster %d spawned, %d units\n", slot, dist);
+                printf("[RL] drill monster %d spawned, %d units%s\n", slot, dist, ambush ? " (ambush)" : "");
             T_RefreshTargets();
             return true;
         }
@@ -4229,6 +4256,7 @@ void RL_Drill(boolean on)
     rl_drill_php = 1;        // ... PLAYERHP <mult> sets it after
     rl_php_mo = NULL;
     rl_drill_n = 1;
+    rl_drill_ambush = -1;    // ... AMBUSH sets it after
     if (!on)
     {
         // Its live monsters removed too (2026-11-30, the id drill's
@@ -4274,10 +4302,39 @@ static boolean RL_IsDrillMo(mobj_t *mo)
     return false;
 }
 
+// The drill's ambush monster (DRILL ON AIM ... AMBUSH, 2026-12-16), the one drill monster that attacks.
+static boolean RL_IsAmbushMo(mobj_t *mo)
+{
+    return mo != NULL && rl_drill_ambush >= 0 && rl_drill_mo[rl_drill_ambush] == mo;
+}
+
 boolean RL_NoAttack(mobj_t *actor)
 {
     // return rl_drill && rl_drill_aim && actor != NULL && actor == rl_drill_mo;   (one monster, before 2026-11-23)
-    return rl_drill && rl_drill_aim && RL_IsDrillMo(actor);
+    // return rl_drill && rl_drill_aim && RL_IsDrillMo(actor);   (before the ambush monster, 2026-12-16)
+    return rl_drill && rl_drill_aim && RL_IsDrillMo(actor) && !RL_IsAmbushMo(actor);
+}
+
+// DRILL ON AIM ... AMBUSH [first lo] [first hi] [lo] [hi] (-rlenv, 2026-12-16): one
+// more slot, its monster spawned behind the player (RL_AMBUSH_SIDE..180 degrees off
+// the facing, where there is room), and the only drill monster that attacks or walks
+// under STILL. The first comes first lo..first hi tics in, each next lo..hi tics after
+// the last one died (or was replaced, out of sight), so the others get fought between.
+static int RL_AmbushWait(const int *range)
+{
+    int lo = range[0] < 0 ? 0 : range[0], hi = range[1] < lo ? lo : range[1];
+    return lo + (int) (RL_SpawnRand() % (unsigned) (hi - lo + 1));
+}
+
+void RL_DrillAmbushSet(boolean on, int first_lo, int first_hi, int lo, int hi)
+{
+    int first[2] = { first_lo, first_hi };
+    if (!on || rl_drill_n >= RL_DRILL_MAX)
+        return;
+    rl_ambush_wait[0] = lo;
+    rl_ambush_wait[1] = hi;
+    rl_drill_ambush = rl_drill_n++;
+    rl_drill_wait[rl_drill_ambush] = RL_AmbushWait(first);
 }
 
 // DRILL ON AIM <pct> STILL (-rlenv, 2026-11-27, the melee drill): its monsters
@@ -4290,7 +4347,8 @@ void RL_DrillStillSet(boolean on)
 
 boolean RL_DrillStill(mobj_t *actor)
 {
-    return rl_drill && rl_drill_aim && rl_drill_still && RL_IsDrillMo(actor);
+    // return rl_drill && rl_drill_aim && rl_drill_still && RL_IsDrillMo(actor);   (before the ambush monster, 2026-12-16)
+    return rl_drill && rl_drill_aim && rl_drill_still && RL_IsDrillMo(actor) && !RL_IsAmbushMo(actor);
 }
 
 int RL_DrillDamage(mobj_t *target, int damage)

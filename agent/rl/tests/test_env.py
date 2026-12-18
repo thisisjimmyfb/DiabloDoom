@@ -1706,9 +1706,11 @@ def test_mechanism_shut():
 
 def test_waypoint_foe():
     """waypoint_foe (2026-12-01): with a monster on screen (monstervis) at
-    either end of the step, ground closed toward the waypoint and reaching it
-    pay waypoint_foe times as much (a cost when negative); ground lost costs
-    as ever; with none on screen they pay as usual. Engine faked."""
+    either end of the step, ground closed toward the waypoint pays
+    waypoint_foe times as much (a cost when negative); ground lost costs
+    as ever; with none on screen it pays as usual. Reaching it goes by
+    waypoint_threat (2026-12-16): a monster on screen but none in threat
+    range pays it as usual. Engine faked."""
     only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
                         time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
                         fall=0, wall_look=0)
@@ -1719,7 +1721,7 @@ def test_waypoint_foe():
         ({"x": 20}, []),                                         # foe at the step's start only: a cost too
         ({"x": 30}, []),                                         # clear: pays
         ({"x": 20, "monstervis": 1}, []),                        # losing ground with a foe: costs as ever
-        ({"x": 30, "monstervis": 1}, [{"event": "waypoint_reached"}]),   # reached with a foe: a cost
+        ({"x": 30, "monstervis": 1}, [{"event": "waypoint_reached"}]),   # reached with a foe out of threat range: pays
     ])
     last = {}
 
@@ -1742,7 +1744,54 @@ def test_waypoint_foe():
     got = [e.step(ACTIONS.index("PRESS W"))[4]["terms"] for _ in range(5)]
     k, f = only.waypoint_look_approach, only.waypoint_foe
     assert [t.get("waypoint_look_approach", 0.0) for t in got] == pytest.approx([10 * k * f, 10 * k * f, 10 * k, -10 * k, 10 * k * f])
-    assert got[4]["waypoint"] == pytest.approx(only.waypoint * f)
+    # assert got[4]["waypoint"] == pytest.approx(only.waypoint * f)   (before waypoint_threat, 2026-12-16)
+    assert got[4]["waypoint"] == pytest.approx(only.waypoint * e._wp_facing({"x": 20, "y": 0, "angle": 0}, (100, 0)))
+
+
+def test_waypoint_threat():
+    """waypoint_threat (2026-12-16): reaching a waypoint under a threat -- the
+    threat head's test: a monster in view within threat_dist at the step's start
+    or end, or the red flash of a monster's damage showing, from before the step
+    or a hit in it -- pays waypoint_threat times waypoint; otherwise as usual
+    (a monster in view past threat_dist, the floor's damage). Engine faked."""
+    only = RewardConfig(mechanism=0, key=0, hit_unavoidable=0, hit_avoidable=0, death=0, loot=0, health=0,
+                        time=0, fast=0, look=0, turn=0, turn_waste=0, momentum_flip=0,
+                        fall=0, wall_look=0, waypoint_look_approach=0, waypoint_facing_min=1.0,
+                        waypoint_threat=0.5)
+    reached = {"event": "waypoint_reached"}
+
+    def reach(start: dict, end: dict, events: list[dict], flash: int = 0) -> float:
+        e = make_env(rewards=only, max_tics=100000, waypoints=True, waypoint_noise=0.0,
+                     waypoint_min=0.0, waypoint_place="path")
+        base = {"mode": "EXPLORE", "hp": 100, "tics": 1, "y": 0, "angle": 0, "path_ahead": [100, 0]}
+        e.engine.command = lambda line: (dict(base, x=100, **end), events if "PRESS" in line else [])
+        e._frame = lambda: np.zeros((200, 320), dtype=np.uint8)
+        e.state = dict(base, x=90, waypoint=[100, 0], **start)
+        e._prev_hp, e._tics, e._combat_steps = 100, 0, 0
+        e._best_sectors = e._start_sectors = 0
+        e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
+        e._wp_on, e._wp = True, (100, 0)
+        e._threat_flash = flash
+        e._stack.reset(e._frame())
+        return e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint", 0.0)
+
+    far = EnvConfig().threat_dist
+    under = only.waypoint * only.waypoint_threat
+    assert reach({}, {}, [reached]) == pytest.approx(only.waypoint), "no threat: in full"
+    assert reach({"view_foe_dist": far}, {}, [reached]) == pytest.approx(under), "in view at the start"
+    assert reach({}, {"view_foe_dist": 10}, [reached]) == pytest.approx(under), "in view at the end"
+    assert reach({"view_foe_dist": far + 1}, {"view_foe_dist": far + 1}, [reached]) == pytest.approx(only.waypoint), "past threat_dist"
+    assert reach({}, {}, [reached], flash=5) == pytest.approx(under), "the flash still showing"
+    assert reach({}, {}, [reached], flash=1) == pytest.approx(only.waypoint), "the flash over by the step's end"
+    hit = {"event": "hurt", "amount": 3, "kind": "hitscan"}
+    assert reach({}, {}, [reached, dict(hit, monster=True)]) == pytest.approx(under), "a monster's hit in the step"
+    assert reach({}, {}, [reached, dict(hit, monster=False, kind="world")]) == pytest.approx(only.waypoint), "the floor's hit: no threat"
+    # A damaging floor's ramp (2026-12-16): the threat t, reach paid t * waypoint_threat + (1 - t) in full.
+    ramp = EnvConfig().hurt_ramp
+    assert reach({}, {"hurt_dist": 0}, [reached]) == pytest.approx(under), "on a damaging floor"
+    half = only.waypoint * (0.5 * only.waypoint_threat + 0.5)
+    assert reach({"hurt_dist": ramp // 2}, {"hurt_dist": ramp}, [reached]) == pytest.approx(half), "half way up the ramp"
+    assert reach({"hurt_dist": ramp}, {"hurt_dist": -1}, [reached]) == pytest.approx(only.waypoint), "past the ramp"
 
 
 def test_waypoint_signed_approach():
@@ -2496,6 +2545,42 @@ def test_hurt_dist():
         assert all(b <= a + 1 for a, b in zip(dists, dists[1:])), dists
     finally:
         e.close()
+
+
+@pytest.mark.game
+def test_drill_ambush():
+    """drill_ambush_share (2026-12-16): an ambush rollout of the aim drill has one more
+    monster, behind the player where there is room, the one drill monster that attacks;
+    the first comes drill_ambush_first tics in. Turning in place, the player takes no
+    monster's hit before it, then one with none in view (info["threat"]: the flash, not
+    in view). Without the ambush no drill monster ever hits. The player's max HP is
+    aim_drill_player_hp times its own."""
+    first = 200
+
+    def run(share, php):
+        e = make_env(max_tics=100000, drill_ambush_share=share, drill_ambush_first=(first, first), aim_drill_player_hp=php,
+                     engine=EngineConfig(warp="1 2", extra_args=["--eval"]))
+        try:
+            _, info = e.reset(options={"seed": 3, "type": "aim"})
+            hits = []
+            for i in range(900):
+                _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+                if e._threat_flash > 0:
+                    hits.append((i, info["threat"][1]))
+                if term or trunc:
+                    break
+            return info["ambush"], hits, e.state["hp_max"]
+        finally:
+            e.close()
+
+    php = EnvConfig().aim_drill_player_hp
+    on, hits, hp_max = run(1.0, php)
+    assert on and hits, "an ambush"
+    assert hits[0][0] >= first - 1, f"none before drill_ambush_first: {hits[0]}"
+    assert any(view == 0.0 for _, view in hits), "hit with none in view"
+    off, none, hp_max_one = run(0.0, 1)
+    assert not off and not none, "drill monsters never attack"
+    assert hp_max == hp_max_one * php
 
 
 def test_map_waypoint_mark():

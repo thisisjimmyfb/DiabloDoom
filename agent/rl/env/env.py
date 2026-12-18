@@ -243,7 +243,9 @@ class RewardConfig:
     # waypoint: float = 30.0          # 15 before 2026-11-24 (the room reward, 15 a room, outpaid it in the waypoint drill)
     # waypoint: float = 15.0          # back to 15 (2026-11-30, the user's call): the navigation groups (from ~iteration 2300) taught running forward, which leaked into the proj drill (forward share 0.08 -> 0.43, rockets fired at close range, self-hits, then no rocket fire)
     # waypoint: float = 7.5           # half (2026-11-30, the user's call), with the approach terms
-    waypoint: float = 5.0             # 2026-11-30, the user's call (7.5 earlier that day)
+    # waypoint: float = 5.0           # 2026-11-30, the user's call (7.5 earlier that day)
+    # waypoint: float = 15.0          # x3 (2026-12-16, the user's call), lowered the same day
+    waypoint: float = 10.0            # x2 (2026-12-16, the user's call): a door's mechanism reward; waypoint_look_approach nets about -20 a waypoint-drill rollout against ~8 of reach; under a threat it pays waypoint_threat instead
     # Arriving facing it (2026-11-24): waypoint times max(waypoint_facing_min,
     # cos a), a the angle from the facing to the waypoint at the arriving
     # step's start -- walked into facing it pays it all, backed into a
@@ -254,7 +256,8 @@ class RewardConfig:
     # waypoint_look_approach: float = 0.015  # half (2026-11-30, the user's call)
     waypoint_look_approach: float = 0.06   # x4 (2026-12-15, the user's call): flat at about -10 a waypoint-drill rollout for 5000 iterations, a running step worth at most 0.25 against the rest
     # waypoint_next_approach: float = 0.015   # toward the route's next waypoint, the darker marker (2026-11-30); removed 2026-12-03, the next is no longer drawn
-    waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost)
+    waypoint_foe: float = -1.0        # 2026-12-01: with a monster on screen (monstervis), reaching a waypoint and ground closed toward it pay this times as much (negative: a cost); reaching, waypoint_threat since 2026-12-16
+    waypoint_threat: float = 0.0      # 2026-12-16 (the user's): reaching a waypoint under a threat t (Env._wp_threat, 0..1, the threat head's: a damaging floor's ramp too) pays waypoint * (t * this + (1 - t) * facing): nothing under a full threat
     # Every term is in points, the one-off terms (immediate, below) too (late
     # 2026-11-21: the learner keeps rewards in points, one scale per group;
     # earlier that day the one-off values were standard deviations of
@@ -815,6 +818,20 @@ class EnvConfig:
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
     melee_drill_hp: int = 1           # 2026-11-28: full HP, as its full damage (at 10 % nothing died)
+    # The player's max HP in the aim and melee drills (2026-12-16, the user's: with the
+    # ambush monster attacking; 1 before), as proj_drill_player_hp.
+    aim_drill_player_hp: int = 10
+    melee_drill_player_hp: int = 10
+    # Ambushes (2026-12-16, the user's): this share of the aim and melee drills' rollouts
+    # (by seed) also have one ambush monster at a time (DRILL ON AIM ... AMBUSH), spawned
+    # behind the player (90..180 degrees off the facing, where there is room), the one
+    # drill monster that attacks: hits from behind, the threat head's flash and face's turn.
+    drill_ambush_share: float = 0.20
+    # Its waits, tics, drawn each time (2026-12-16, the user's: not at once, so the
+    # others get fought between): the first this far into the rollout, each next this
+    # long after the last died (or, out of sight 10 s, was replaced).
+    drill_ambush_first: tuple = (35, 175)
+    drill_ambush_wait: tuple = (175, 525)
     melee_drill_still: bool = True    # 2026-11-27: its monsters stand still (DRILL ON AIM ... STILL), so closing in is the player's: they chased before, so waiting paid and the policy backed off as with the guns
     # proj_drill_damage: int = 10       # the proj drill's (2026-11-23), the player's own splash too
     # proj_drill_damage: int = 100      # the proj drill's (2026-11-23): full, the monsters crowded the player at 10
@@ -904,6 +921,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
+        self._ambush = False                 # an aim or melee drill rollout with an ambush monster (EnvConfig.drill_ambush_share)
         self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
         self._wp_reset = None                # the frontier waypoint a pending reset replaces
         self._wp_resets = 0                  # frontier waypoints placed again, left behind (frontier_reset_slack)
@@ -1059,12 +1077,19 @@ class DiabloDoomEnv(gym.Env):
             d, _ = self.engine.command(self._gun_line)
         else:
             self._gun_line = None
+        self._ambush = (self._type in ("aim", "melee")
+                        and (int(rng_seed) * 2654435761 % 1000) / 1000.0 < self.cfg.drill_ambush_share)
+        ambush = (" AMBUSH {} {} {} {}".format(*self.cfg.drill_ambush_first, *self.cfg.drill_ambush_wait)
+                  if self._ambush else "")
         if self._drill:
             # (before HP <mult>, 2026-11-28: no HP part; the proj drill's REMOVE 2026-11-26 to 2026-11-28)
-            d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage} HP {self.cfg.aim_drill_hp}" if self._type == "aim"
+            # (before AMBUSH and the aim and melee drills' PLAYERHP, 2026-12-16: neither part)
+            d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage} HP {self.cfg.aim_drill_hp}"
+                                       f" PLAYERHP {self.cfg.aim_drill_player_hp}{ambush}" if self._type == "aim"
                                        # else f"DRILL ON AIM {self.cfg.melee_drill_damage}" if self._type == "melee"   (before STILL, 2026-11-27)
                                        else f"DRILL ON AIM {self.cfg.melee_drill_damage} HP {self.cfg.melee_drill_hp}"
-                                            + (" STILL" if self.cfg.melee_drill_still else "") if self._type == "melee"
+                                            f" PLAYERHP {self.cfg.melee_drill_player_hp}"
+                                            + (" STILL" if self.cfg.melee_drill_still else "") + ambush if self._type == "melee"
                                        else f"DRILL ON PROJ {self.cfg.proj_drill_damage} {self.cfg.proj_drill_self} HP {self.cfg.proj_drill_hp}"
                                             f" PLAYERHP {self.cfg.proj_drill_player_hp}"
                                        if self._type == "proj"
@@ -1275,7 +1300,11 @@ class DiabloDoomEnv(gym.Env):
                 self._wp_stats[1] += 1
                 self._door_wp[1] += self._wp_door
                 # add("waypoint", rc.waypoint)   (before 2026-11-24's facing scale)
-                add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))
+                # add("waypoint", rc.waypoint * (rc.waypoint_foe if foe else self._wp_facing(prev, wp)))   (before waypoint_threat, 2026-12-16)
+                # add("waypoint", rc.waypoint * (rc.waypoint_threat if self._wp_threat(prev, d, tics, events)
+                #                                else self._wp_facing(prev, wp)))   (a yes/no threat, before the floor's ramp, 2026-12-16)
+                t = self._wp_threat(prev, d, tics, events)
+                add("waypoint", rc.waypoint * (t * rc.waypoint_threat + (1.0 - t) * self._wp_facing(prev, wp)))
                 self._wp_last = wp
             self._wp, self._wp_tic, self._wp_door = None, self._tics, False
         if self._route_mode():
@@ -1669,6 +1698,7 @@ class DiabloDoomEnv(gym.Env):
         info["hurt_floor_tics"] = self._hurt_floor_tics
         info["hurt_edges"] = list(self._hurt_edges)
         info["drill_wp"] = self._drill_wp
+        info["ambush"] = self._ambush
         info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage
         info["combat"] = [int(self._combat_on or self._drill)] + list(self._combat_stats)
@@ -1957,6 +1987,19 @@ class DiabloDoomEnv(gym.Env):
             # facing = max(0.0, float(np.cos(np.radians(ang))))   (before 2026-11-24's signed approach)
             facing = float(np.cos(np.radians(ang)))
         return float(closed) * (facing if closed > 0 else 1.0)
+
+    def _wp_threat(self, prev: dict, d: dict, tics: int, events: list[dict]) -> float:
+        """The threat at a waypoint's reach, 0..1 (RewardConfig.waypoint_threat): the threat
+        head's (_threat) at the step's start or end -- 1 with a monster in view within
+        threat_dist or the red flash of monster damage showing, this step's hits counted;
+        else a damaging floor's ramp (floor_threat)."""
+        def view(s):
+            vd = s.get("view_foe_dist")
+            return vd is not None and 0 <= vd <= self.cfg.threat_dist
+        hurt = [e for e in events if e.get("event") == "hurt"]
+        if view(prev) or view(d) or threat_flash(getattr(self, "_threat_flash", 0), tics, hurt) > 0:
+            return 1.0
+        return max(floor_threat(prev.get("hurt_dist"), self.cfg.hurt_ramp), floor_threat(d.get("hurt_dist"), self.cfg.hurt_ramp))
 
     def _wp_facing(self, prev: dict, wp) -> float:
         """RewardConfig.waypoint_facing_min: the waypoint reward's share,

@@ -2780,6 +2780,14 @@ static void cmd_dispatch_one(const char *cmd)
         RL_Drill(true);
         RL_DrillAim(pct);
         RL_DrillStillSet(strstr(cmd + 12, "STILL") != NULL);
+        {
+            // AMBUSH [first lo] [first hi] [lo] [hi] (2026-12-16): one attacking monster behind
+            // the player, first lo..first hi tics in, then lo..hi tics after each one dies.
+            int amb[4] = { 35, 175, 175, 525 };
+            if ((h = strstr(cmd + 12, "AMBUSH")) != NULL)
+                sscanf(h + 6, "%d %d %d %d", &amb[0], &amb[1], &amb[2], &amb[3]);
+            RL_DrillAmbushSet(h != NULL, amb[0], amb[1], amb[2], amb[3]);
+        }
         // if ((h = strstr(cmd + 12, "HP ")) != NULL)   (before PLAYERHP: " HP " now, so PLAYERHP's doesn't match)
         if ((h = strstr(cmd + 12, " HP ")) != NULL)
             sscanf(h + 4, "%d", &hp);

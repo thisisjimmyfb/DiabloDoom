@@ -42,7 +42,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs, waypoint_pairs,
                    load_policy_weights, parse_mix, CORE, SEQ_LEN, SEQ_BF16,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -205,7 +205,9 @@ def main():
     # The waypoint drill (2026-11-24): every map the IWADs share (--maps all,
     # whatever --maps is), minus the eval and (stage 1) boss-exit maps, shuffled once;
     # the drill maps before.
-    wpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "waypoint" in drill_types else []
+    # wpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "waypoint" in drill_types else []   (every map, until 2026-12-16)
+    # The flat maps (model.WAYPOINT_MAPS, 2026-12-16, the user's), minus the eval maps.
+    wpairs = waypoint_pairs(iwads, eval_maps) if "waypoint" in drill_types else []
     wpairs = [wpairs[i] for i in np.random.default_rng(args.map_seed + 3).permutation(len(wpairs))]
     # pairs_of = {"combat": dpairs, "waypoint": dpairs, "aim": apairs, "proj": ppairs}
     # The door drill (2026-11-24): model.DOOR_MAPS minus the eval maps, shuffled once.
@@ -215,13 +217,15 @@ def main():
     mpairs = [mpairs[i] for i in np.random.default_rng(args.map_seed + 5).permutation(len(mpairs))]
     # pairs_of = {"combat": dpairs, "waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "door": opairs, "melee": mpairs}   (before 2026-11-29)
-    # The id drill (2026-11-30): the waypoint drill's maps (every map), its own shuffle.
+    # The id drill (2026-11-30): every map (the waypoint drill's until 2026-12-16), its own shuffle.
     rpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "id" in drill_types else []
     rpairs = [rpairs[i] for i in np.random.default_rng(args.map_seed + 6).permutation(len(rpairs))]
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}   (before the id drill)
     pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
+    if "waypoint" in drill_types and not wpairs:
+        raise SystemExit(f"--mix {args.mix}: the waypoint drill needs an IWAD with WAYPOINT_MAPS in --iwads (DOOM, FREEDOOM1)")
     # if any(t != "aim" for t in drill_types) and not dpairs:   (before the proj drill)
     # if any(t in ("combat", "waypoint") for t in drill_types) and not dpairs:   (before the waypoint drill's every map)
     D = len(drill_types)

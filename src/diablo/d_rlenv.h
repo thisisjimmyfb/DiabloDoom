@@ -224,6 +224,7 @@ void RL_DrillAim(int pct);
 boolean RL_NoAttack(struct mobj_s *actor);
 void RL_DrillStillSet(boolean on);              // DRILL ON AIM ... STILL (2026-11-27): the melee drill's monsters stand still
 boolean RL_DrillStill(struct mobj_s *actor);
+void RL_DrillAmbushSet(boolean on, int first_lo, int first_hi, int lo, int hi);   // DRILL ON AIM ... AMBUSH (2026-12-16): one ambush monster, behind the player, that attacks
 int RL_DrillDamage(struct mobj_s *target, int damage);
 void RL_DrillProj(int pct, int self);   // DRILL ON PROJ (2026-11-23): 5 monsters, far, any direction
 void RL_DrillHpSet(int mult);           // DRILL ON AIM / PROJ ... HP <mult> (2026-11-28): drill monsters spawn with mult x HP

@@ -116,7 +116,7 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     switches to the nearest point still reachable by walking distance when the
     player falls off course, skips ahead to a later point nearer by walking,
     builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
-    one follows, for every group. Reaching one pays `waypoint` (5 since 2026-11-30; 15, then 7.5, earlier that day; with a monster on screen it and ground closed toward it cost instead, `waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.06 since 2026-12-15; 0.015 before) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
+    one follows, for every group. Reaching one pays `waypoint` (10 since 2026-12-16, as a door's mechanism; 5 from 2026-11-30; 15, then 7.5, earlier that day), nothing under a threat (a monster in view within 1024 or the red flash of monster damage; near a damaging floor, less, down to nothing on it over `hurt_ramp`, 128 units; `waypoint_threat` 0, 2026-12-16; it cost -5 with a monster on screen before); with a monster on screen ground closed toward it costs instead (`waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.06 since 2026-12-15; 0.015 before) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither), through `training/autowaypoint.py`
     (2026-12-03): automatic waypoints are training's alone. The farm's
@@ -280,7 +280,18 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     with fists or the chainsaw at full damage; its monsters stand still 70-140
     units out, facing the player (`melee_drill_still`, 2026-11-27), so
     closing in is the player's.
-  - `waypoint`, the waypoint drill: every map, endless waypoints -- since
+  - Ambushes (2026-12-16): `drill_ambush_share` (0.20) of the aim and melee
+    drills' rollouts also have one ambush monster at a time, spawned 90-180
+    degrees behind the player 320-768 units out where there is room (else
+    tried again a second later), the one drill monster that attacks (and
+    walks under STILL): the first `drill_ambush_first` (35-175) tics in, each
+    next `drill_ambush_wait` (175-525) tics after the last one died, so the
+    others get fought between. The aim and melee drills give the player
+    `aim_drill_player_hp` / `melee_drill_player_hp` (10) x max HP for it (1x
+    before). `rollouts.jsonl` marks these rollouts `ambush`.
+  - `waypoint`, the waypoint drill: the flat maps (`model.WAYPOINT_MAPS`,
+    2026-12-16: 11 maps with little floor off the main level and few ledges,
+    pits or trenches, nine with damaging floor; every map before), endless waypoints -- since
     2026-11-29 engine routes along the walking path to the next room, doors
     included, as eval's (in view before, which never led through a closed door)
     -- and no practice items since 2026-12-14 (frequent, half uniques, before).

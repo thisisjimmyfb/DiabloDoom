@@ -772,6 +772,24 @@ def proj_pairs(iwads: list, skip=()) -> list[tuple]:
     return [(w, m) for w in iwads if w for m in PROJ_MAPS.get(iwad_label(w).upper(), []) if m not in skip]
 
 
+# The waypoint drill's maps (2026-12-16, the user's: flat maps, walls and obstacles but
+# no elevation or trenches for a policy still learning to follow): a one-off WAD survey
+# of every E1-E4 map but the boss maps -- at most 25% of the floor area (damaging floor
+# aside) more than 64 units off the main level, and at most 20% of the walkable two-sided
+# lines with a drop over 24 units (ledges, pits, trenches); small steps allowed. Their
+# waypoint drill reach since iteration 11000: 3.03 a rollout against 2.17 on the other
+# 51 maps (reach went with drops at -0.45 across maps, with steps at +0.37). Nine of the
+# eleven keep damaging floor (DOOM E3M2 and Freedoom E3M5 have none). Every map before.
+WAYPOINT_MAPS = {"DOOM": ["2 3", "2 5", "2 6", "2 9", "3 2", "3 4", "3 5"],
+                 "FREEDOOM1": ["2 3", "3 2", "3 5", "4 9"]}
+
+
+def waypoint_pairs(iwads: list, skip=()) -> list[tuple]:
+    """The (iwad, warp) pairs the waypoint drill rotates over (WAYPOINT_MAPS), minus
+    `skip` (the session's held-out eval maps)."""
+    return [(w, m) for w in iwads if w for m in WAYPOINT_MAPS.get(iwad_label(w).upper(), []) if m not in skip]
+
+
 # The door drill's maps (2026-11-24): a one-off WAD scan from the player start --
 # keyless manual doors reachable without keys or lifts, with a room at least 192
 # units across in front, and damaging sectors reachable: Ultimate Doom E4M9 (14

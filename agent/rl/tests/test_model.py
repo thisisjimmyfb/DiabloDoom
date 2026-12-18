@@ -505,6 +505,18 @@ def test_parse_mix():
             parse_mix(bad)
 
 
+def test_waypoint_pairs():
+    """The waypoint drill's maps (2026-12-16): WAYPOINT_MAPS of the IWADs in use,
+    minus the session's held-out eval maps; no boss map among them."""
+    from model import BOSS_MAPS, WAYPOINT_MAPS, waypoint_pairs
+    skip = WAYPOINT_MAPS["DOOM"][0]
+    pairs = waypoint_pairs(["/w/DOOM.WAD", "/w/FREEDOOM1.WAD"], skip=[skip])
+    assert ("/w/DOOM.WAD", skip) not in pairs
+    assert len(pairs) == len(WAYPOINT_MAPS["DOOM"]) - 1 + len(WAYPOINT_MAPS["FREEDOOM1"]) - (skip in WAYPOINT_MAPS["FREEDOOM1"])
+    assert not any(m in BOSS_MAPS for maps in WAYPOINT_MAPS.values() for m in maps)
+    assert waypoint_pairs([None]) == []
+
+
 def test_proj_pairs():
     """The proj drill's maps (2026-11-23): PROJ_MAPS of the IWADs in use,
     minus the session's held-out eval maps."""
