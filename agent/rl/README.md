@@ -149,7 +149,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     (`MONSTERS HIDE`) for the rest. Every rollout starts with a random gun
     (`GIVEGUN`) plus the strength gear it needs and, with `gun_kit`, a kit
     for it. `damage` (11.25 per a monster's full HP taken off it) and `view`
-    (2.5 x each hit's share x the monsters in the view cone then), paid on
+    (0.17 x each hit's share x the monsters in the view cone then; 2.5 until
+    2026-12-18, cut 15x so it stays below `damage` in the eval drill's crowded
+    cones), paid on
     the hit's step; every hit taken costs `hit_unavoidable` (-1, hitscan) or
     `hit_avoidable` (-15, anything else); a death costs `death` (-1000,
     2026-11-24). Pickups: `loot` (5) per item or armor, `health` (0.75) per

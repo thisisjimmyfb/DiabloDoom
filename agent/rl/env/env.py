@@ -456,7 +456,13 @@ class RewardConfig:
     # (the engine's damage event inview: any distance, line of sight or not),
     # paid at the end like damage -- keeping the fight in view (round a corner
     # too) makes every hit worth more; no hit, no pay.
-    view: float = 2.5
+    # view: float = 2.5   (until 2026-12-18; tuned on the drills, where 1-4 monsters sit in the cone)
+    # view: float = 0.5   (5x less, earlier 2026-12-18, the user's: in the eval drill the map's monsters
+    #                      in the cone, other rooms included, made it about 13x damage, and on-target
+    #                      firing fell from 0.28 to 0.15 a tic; still 1.6x damage there)
+    # 3x less again (later 2026-12-18, the user's: view below damage): the eval drill's cone holds
+    # about 36 monsters a hit, so about 0.5x damage there (p90 1.1x); aim 0.02x, proj 0.06x.
+    view: float = 0.17
     # Range (2026-11-20): each map unit the nearest monster in line of sight,
     # in any direction (behind the player too: on screen only at first, which
     # let turning away stop the losses), woken or not (the engine's foe_dist),
