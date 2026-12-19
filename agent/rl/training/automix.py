@@ -7,7 +7,8 @@ their own best.
 - Health: each drill has key metrics, averaged over the last `window`
   updates per environment (2026-12-03: the drill map and, for aim, melee and
   proj, the gun; a hard map read as a collapse against an easy map's best
-  before, and the auto groups chased the map rotation): aim and melee hits a rollout; proj each projectile gun's shots a
+  before, and the auto groups chased the map rotation): aim and melee hits a rollout, aim each
+  hitscan gun's shots a rollout too (2026-12-18); proj each projectile gun's shots a
   rollout and, since 2026-12-04, its range: the share of its projectiles fired
   with a monster in sight that left from within the gun's RANGE_BANDS (the
   worst gun and key count, so one collapsing gun or a drift out of range
@@ -18,7 +19,7 @@ their own best.
   and the player's HP) the share of route waypoints reached and the HP left at
   the end as a share of max HP, a rollout with a death scoring 0. A key's best decays by `decay` an update, so one lucky
   window doesn't set a bar that can never be met again. A best counts as at
-  least the key's `FLOOR` (2026-12-01), so a value near zero reads as
+  least the key's `FLOOR` (2026-12-01; a gun's shots its MIN_SHOTS, 2026-12-18), so a value near zero reads as
   collapsed, not as noise against a best near zero (id's right
   share against perfect, 2026-12-10: random firing scores 0.5). Health is
   current / best, capped at 1, per environment against that environment's own
@@ -43,6 +44,14 @@ import numpy as np
 from env.env import GUN_NAMES
 
 PROJ_GUNS = ("rocket", "plasma", "bfg")
+HITSCAN_GUNS = ("pistol", "shotgun", "chaingun", "ssg")
+# The fewest shots a 15 s rollout a gun may fire before its drill reads unhealthy
+# (2026-12-18, the user's: a gun that stops firing must flag aim or proj), about half
+# what each fired in runs/stage1's healthy stretches (pistol 30, chaingun 25,
+# shotgun 11, plasma 38, bfg 3, rocket 4.5); ssg as the shotgun. A shots key's best
+# never counts as less, so fewer shots than this read as health below 1.
+MIN_SHOTS = {"pistol": 15.0, "chaingun": 12.0, "shotgun": 5.0, "ssg": 5.0,
+             "plasma": 18.0, "bfg": 1.5, "rocket": 2.0}
 # The least a key's best counts as: aim and melee hits a rollout, proj shots a
 # rollout (per gun), waypoint reach share; id's right share against
 # perfect (2026-12-10: relative, it read healthy at 0.5, no discrimination at all).
@@ -50,9 +59,11 @@ PROJ_GUNS = ("rocket", "plasma", "bfg")
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
 #          "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}   (until 2026-12-10)
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
-#        "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0}   (before the eval drill's hp, 2026-12-18)
-FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
-         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0, "hp": 0.1}
+#          "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0}   (until 2026-12-18)
+# FLOOR = {"hits": 1.0, "reach": 0.1, "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0,
+#          **MIN_SHOTS}   (before the eval drill's hp, 2026-12-18)
+FLOOR = {"hits": 1.0, "reach": 0.1, "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0,
+         "hp": 0.1, **MIN_SHOTS}
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
@@ -81,6 +92,10 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
         combat = r.get("combat") or [0, 0, 0]
         if t in ("aim", "melee"):
             c["hits"] = c.get("hits", 0) + combat[2]
+            g = GUN_NAMES.get(r.get("gun"))
+            if t == "aim" and g in HITSCAN_GUNS:      # its shots too (2026-12-18, MIN_SHOTS)
+                c[f"{g}_n"] = c.get(f"{g}_n", 0) + 1
+                c[f"{g}_shots"] = c.get(f"{g}_shots", 0) + combat[1]
         elif t == "proj":
             g = GUN_NAMES.get(r.get("gun"))
             if g in PROJ_GUNS:
@@ -109,8 +124,12 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
 def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
     """A drill's key metrics from its summed counters: key -> (value, rollouts)."""
     n = c.get("n", 0)
+    # if t in ("aim", "melee"):
+    #     return {"hits": (c.get("hits", 0) / n, n)} if n else {}   (hits alone until 2026-12-18)
     if t in ("aim", "melee"):
-        return {"hits": (c.get("hits", 0) / n, n)} if n else {}
+        out = {"hits": (c.get("hits", 0) / n, n)} if n else {}
+        out.update({g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in HITSCAN_GUNS if c.get(f"{g}_n")})
+        return out
     if t == "proj":
         # return {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}   (shots alone until 2026-12-04)
         out = {g: (c[f"{g}_shots"] / c[f"{g}_n"], c[f"{g}_n"]) for g in PROJ_GUNS if c.get(f"{g}_n")}

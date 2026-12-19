@@ -5,30 +5,35 @@ from __future__ import annotations
 
 import pytest
 
-from automix import AutoMix, drill_counts, key_values
+from automix import MIN_SHOTS, AutoMix, drill_counts, key_values
 from env.env import GUN_NAMES
 
 GUN = {v: k for k, v in GUN_NAMES.items()}
 
 
-def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1", band=None):
+# def recs(kind, n=8, hits=10, gun="pistol", shots=10, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1", band=None):
+#     return [{"type": kind, "combat": [1, shots, hits, 0, 0],   (10 shots until MIN_SHOTS, 2026-12-18)
+def recs(kind, n=8, hits=10, gun="pistol", shots=None, wp=(10, 6), scenes=None, map="DRILL:DOOM:1 1", band=None):
+    shots = 2 * MIN_SHOTS.get(gun, 5.0) if shots is None else shots     # a healthy gun: twice its minimum
     return [{"type": kind, "combat": [1, shots, hits, 0, 0], "gun": GUN[gun], "waypoints": list(wp),
              "scenes": scenes or {}, "map": map, **({"band_stats": list(band)} if band else {})} for _ in range(n)]
 
 
 def batch(aim=10, proj=10, melee=10):
-    return (recs("aim", hits=aim) + recs("proj", gun="rocket", shots=proj) + recs("proj", gun="plasma", shots=30)
+    # return (recs("aim", hits=aim) + recs("proj", gun="rocket", shots=proj) + recs("proj", gun="plasma", shots=30)   (until 2026-12-18)
+    return (recs("aim", hits=aim) + recs("proj", gun="rocket", shots=proj) + recs("proj", gun="plasma")
             + recs("melee", gun="fist", hits=melee))
 
 
 def test_key_values():
     """aim and melee: hits a rollout; proj: shots a rollout per gun; waypoint:
     reached / set; id: the share of right scene actions."""
-    c = drill_counts(recs("aim", n=4, hits=6) + recs("proj", n=2, gun="rocket", shots=3)
+    c = drill_counts(recs("aim", n=4, hits=6, shots=20) + recs("proj", n=2, gun="rocket", shots=3)
                      + recs("waypoint", n=2, wp=(10, 4))
                      + recs("id", n=1, scenes={"door": [4, 4, 0], "wall": [4, 1, 0], "decor": [2, 0, 1]}))
     one = {t: next(iter(envs.values())) for t, envs in c.items()}
-    assert key_values("aim", one["aim"]) == {"hits": (6.0, 4)}
+    # assert key_values("aim", one["aim"]) == {"hits": (6.0, 4)}   (hits alone until 2026-12-18)
+    assert key_values("aim", one["aim"]) == {"hits": (6.0, 4), "pistol": (20.0, 4)}
     assert key_values("proj", one["proj"]) == {"rocket": (3.0, 2)}   # no projectile with a monster in sight: no range key
     band = drill_counts(recs("proj", n=2, gun="rocket", shots=3, band=(4, 3)))["proj"]
     assert key_values("proj", next(iter(band.values()))) == {"rocket": (3.0, 2), "rocket_range": (0.75, 2)}
@@ -218,3 +223,22 @@ def test_proj_range_health():
     for _ in range(2):
         mix.observe(rest() + recs("proj", gun="rocket", band=(10, 9)))
     assert mix.health["proj"] == 1.0
+
+
+@pytest.mark.parametrize("kind,gun", [("aim", "chaingun"), ("proj", "rocket")])
+def test_min_shots_health(kind, gun):
+    """MIN_SHOTS (2026-12-18, the user's): a gun firing under its minimum reads
+    unhealthy even when it never fired more (no best above it to fall from), and
+    draws the auto groups; at its minimum or more it is healthy."""
+    mix = AutoMix({"aim": 1, "proj": 1, "melee": 1}, 1, window=2, every=1, decay=1.0, min_rollouts=1)
+    rest = {"aim": lambda: recs("aim"), "proj": lambda: recs("proj", gun="plasma")}
+    others = lambda: recs("melee", gun="fist") + rest["proj" if kind == "aim" else "aim"]()
+    low = MIN_SHOTS[gun] * 0.25
+    for _ in range(3):
+        mix.observe(others() + recs(kind, gun=gun, shots=low))
+    assert mix.health[kind] == pytest.approx(0.25), "shots at a quarter of the minimum: health a quarter"
+    assert mix.need(kind) > 0 and mix.allocate()[kind] == 2, "the auto group goes to the drill"
+    mix = AutoMix({"aim": 1, "proj": 1, "melee": 1}, 1, window=2, every=1, decay=1.0, min_rollouts=1)
+    for _ in range(3):
+        mix.observe(others() + recs(kind, gun=gun, shots=MIN_SHOTS[gun]))
+    assert mix.health[kind] == 1.0
