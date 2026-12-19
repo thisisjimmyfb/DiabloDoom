@@ -42,7 +42,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, EVAL_FRONTIER_SLOT, capture_dirs, capture_group_dirs, check_slots, proj_pairs, waypoint_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, balance_iwads, EVAL_FRONTIER_SLOT, capture_dirs, capture_group_dirs, check_slots, proj_pairs, waypoint_pairs,
                    load_policy_weights, parse_mix, CORE, SEQ_LEN, SEQ_BF16,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -244,6 +244,10 @@ def main():
     epairs = [epairs[i] for i in np.random.default_rng(args.map_seed + 7).permutation(len(epairs))]
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}   (before the eval drill)
     pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs, "eval": epairs}
+    # Every drill's IWADs the same share whatever filtered its maps (2026-12-18, the user's:
+    # the proj drill played Freedoom almost 4x as often as Ultimate Doom, the waypoint
+    # drill Ultimate Doom almost 2x): IWADs interleaved, one with fewer maps cycling them.
+    pairs_of = {t: balance_iwads(v) for t, v in pairs_of.items()}
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
     if "waypoint" in drill_types and not wpairs:
@@ -341,7 +345,7 @@ def main():
     #       f"{[env_label(w, m, iwads) for w, m in dpairs]} (aim: {len(apairs)} training maps; proj: {len(ppairs)} open maps), "
     #       f"{args.drill_tics} tics a rollout" if D else ""))   (dpairs went with the combat drill, 2026-11-24)
     print(f"[train] groups by type: {mix}" + (f"; the drills rotate over their maps ("
-          + ", ".join(f"{t}: {len(pairs_of[t])}" for t in dict.fromkeys(drill_types)) + " IWAD/map pairs), "
+          + ", ".join(f"{t}: {len(set(pairs_of[t]))}" for t in dict.fromkeys(drill_types)) + " IWAD/map pairs), "
           f"{args.drill_tics} tics a rollout" if D else ""))
 
     eval_busy = False   # an eval was interrupted: its games still have requests in flight

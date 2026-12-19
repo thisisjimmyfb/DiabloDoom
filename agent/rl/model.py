@@ -772,6 +772,18 @@ def proj_pairs(iwads: list, skip=()) -> list[tuple]:
     return [(w, m) for w in iwads if w for m in PROJ_MAPS.get(iwad_label(w).upper(), []) if m not in skip]
 
 
+def balance_iwads(pairs: list[tuple]) -> list[tuple]:
+    """(iwad, warp) pairs interleaved IWAD by IWAD, an IWAD with fewer maps cycling
+    through them again (2026-12-18, the user's: the proj drill played Freedoom almost
+    4x as often as Ultimate Doom), so a rotation over the list gives every IWAD the
+    same share; each IWAD's maps keep their order."""
+    by: dict = {}
+    for w, m in pairs:
+        by.setdefault(w, []).append((w, m))
+    n = max((len(v) for v in by.values()), default=0)
+    return [v[i % len(v)] for i in range(n) for v in by.values()]
+
+
 # The waypoint drill's maps (2026-12-16, the user's: flat maps, walls and obstacles but
 # no elevation or trenches for a policy still learning to follow): a one-off WAD survey
 # of every E1-E4 map but the boss maps -- at most 25% of the floor area (damaging floor

@@ -548,6 +548,20 @@ def test_proj_pairs():
     assert proj_pairs([None]) == []
 
 
+def test_balance_iwads():
+    """balance_iwads (2026-12-18): IWADs interleaved, the one with fewer maps cycling, so
+    every IWAD has the same count; every map kept, each IWAD's in its order."""
+    from collections import Counter
+
+    from model import balance_iwads
+    pairs = [("F", "1 4"), ("D", "1 2"), ("F", "1 9"), ("F", "2 2")]
+    out = balance_iwads(pairs)
+    assert Counter(w for w, _ in out) == {"F": 3, "D": 3}
+    assert set(out) == set(pairs) and [p for p in out if p[0] == "F"] == [p for p in pairs if p[0] == "F"]
+    assert all(out[i][0] != out[i + 1][0] for i in range(len(out) - 1))
+    assert balance_iwads([]) == [] and balance_iwads(pairs[:1]) == pairs[:1]
+
+
 def test_masked_keys(monkeypatch):
     """model.MASKED_KEYS (2026-11-30): a masked key's logit is pinned at
     MASK_LOGIT whatever the head says, so it is never sampled, adds nothing
