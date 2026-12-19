@@ -653,7 +653,12 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
     mousex = mousey = 0; 
 
     // Driver PRESS: the keys the policy holds this tic (t_turn.c).
-    T_DriverPress(&forward, &side, &cmd->angleturn, &cmd->buttons);
+    // T_DriverPress(&forward, &side, &cmd->angleturn, &cmd->buttons);   (until 2026-12-18)
+    // Its movement left out while a keyboard movement key is down (2026-12-18, the
+    // user's): the player's own keys steer alone; the policy's fire still counts.
+    T_DriverPress(&forward, &side, &cmd->angleturn, &cmd->buttons,
+                  gamekeydown[key_up] || gamekeydown[key_down] || gamekeydown[key_left]
+                  || gamekeydown[key_right] || gamekeydown[key_strafeleft] || gamekeydown[key_straferight]);
 	 
     if (forward > MAXPLMOVE) 
 	forward = MAXPLMOVE; 

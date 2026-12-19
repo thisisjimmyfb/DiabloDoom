@@ -204,7 +204,8 @@ void T_Ticker(void);
 // Explore/combat mode split: free real-time movement while exploring,
 // turn-based combat when an enemy AI acquires the player as its target.
 void T_DriverTick(void);    // -rlenv: driver step outside GS_LEVEL
-void T_DriverPress(int *forward, int *side, short *turn, byte *buttons); // PRESS keys: added to the ticcmd
+// void T_DriverPress(int *forward, int *side, short *turn, byte *buttons);   (until 2026-12-18)
+void T_DriverPress(int *forward, int *side, short *turn, byte *buttons, boolean kb_move); // PRESS keys: added to the ticcmd, movement not with kb_move
 boolean T_InExplore(void);   // true while in TS_EXPLORE
 void T_EnterExplore(void);   // leave combat -> free movement
 void T_EnterCombat(mobj_t *spotter); // an enemy acquired the player

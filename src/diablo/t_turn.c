@@ -1257,7 +1257,10 @@ static void T_PressAdd(const char *keys)
     press_turn = press_turn > 0 ? 1 : press_turn < 0 ? -1 : 0;
 }
 
-void T_DriverPress(int *forward, int *side, short *turn, byte *buttons)
+// void T_DriverPress(int *forward, int *side, short *turn, byte *buttons)   (until 2026-12-18)
+// kb_move (2026-12-18, the user's): a keyboard movement key is down, so the held
+// movement keys are left out (still held for when it is up); fire still counts.
+void T_DriverPress(int *forward, int *side, short *turn, byte *buttons, boolean kb_move)
 {
     extern fixed_t angleturn[3];
     if (!(press_forward || press_side || press_turn || press_fire))
@@ -1276,9 +1279,13 @@ void T_DriverPress(int *forward, int *side, short *turn, byte *buttons)
         T_PressRelease();
         return;
     }
-    *forward += press_forward * forwardmove[1];
-    *side += press_side * sidemove[1];
-    *turn += press_turn * angleturn[1];
+    // *forward += press_forward * forwardmove[1];   (always until 2026-12-18)
+    if (!kb_move)
+    {
+        *forward += press_forward * forwardmove[1];
+        *side += press_side * sidemove[1];
+        *turn += press_turn * angleturn[1];
+    }
     if (press_fire)
         *buttons |= BT_ATTACK;
 }
