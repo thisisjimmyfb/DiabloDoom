@@ -4596,6 +4596,15 @@ void RL_DrillStillSet(boolean on)
     rl_drill_still = on;
 }
 
+// DRILL ON AIM ... GROUP <n> (-rlenv, 2026-12-18, the user's: groups of monsters):
+// n monsters at once (1..RL_DRILL_MAX - 1, the ambush slot's room kept), each slot its own
+// spawn ahead (the aim drill's reach and view) and its own pause after a kill. Set
+// before AMBUSH, whose slot comes after them.
+void RL_DrillGroupSet(int n)
+{
+    rl_drill_n = n < 1 ? 1 : n > RL_DRILL_MAX - 1 ? RL_DRILL_MAX - 1 : n;
+}
+
 // DRILL ON AIM / PROJ ... HIGH <dz> (-rlenv, 2026-12-18): the drill's monsters (the
 // ambush one aside) want a spot dz units above the player (dz > 0) or -dz below
 // (RL_TryDrillSpawn); 0 off.

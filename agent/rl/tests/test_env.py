@@ -1496,6 +1496,30 @@ def test_eval_drill_frontier_slot():
 
 
 @pytest.mark.game
+def test_aim_drill_group():
+    """Groups (2026-12-18): an aim drill rollout drawn for a group keeps that many drill
+    monsters at once (DRILL ON AIM ... GROUP; near_foes counts two or more within 512),
+    logged as crowd; the rest one."""
+    cfg = EnvConfig(max_tics=100000, aim_drill_group_share=1.0, drill_high_share=0.0, drill_ambush_share=0.0)
+    e = DiabloDoomEnv(cfg)
+    try:
+        for seed in range(6):
+            _, info = e.reset(options={"seed": seed, "type": "aim"})
+            n = info.get("crowd") or e._crowd
+            assert cfg.aim_drill_group[0] <= n <= cfg.aim_drill_group[1]
+            most = 0
+            for _ in range(35):
+                _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+                most = max(most, len(info["state"].get("near_foes") or []))
+            assert info["crowd"] == n and most >= 2, (seed, n, most)
+        e.cfg.aim_drill_group_share = 0.0
+        e.reset(options={"seed": 1, "type": "aim"})
+        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        assert info["crowd"] is None
+    finally:
+        e.close()
+
+@pytest.mark.game
 def test_drill_high():
     """Elevation rollouts (2026-12-18): HIGHSPOT teleports the aim and proj drills' player
     to a spot looking at a floor drill_high_dz above (or below), and DRILL ... HIGH spawns

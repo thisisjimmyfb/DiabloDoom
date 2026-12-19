@@ -295,6 +295,10 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     others get fought between. The aim and melee drills give the player
     `aim_drill_player_hp` / `melee_drill_player_hp` (10) x max HP for it (1x
     before). `rollouts.jsonl` marks these rollouts `ambush`.
+  - Groups (2026-12-18): `aim_drill_group_share` (0.25) of the aim drill's
+    rollouts keep 2-4 monsters at once (`aim_drill_group`, by seed; `DRILL ON
+    AIM ... GROUP <n>`), each replaced on its own after a kill.
+    `rollouts.jsonl`'s `crowd`: the count.
   - Elevation (2026-12-18): `drill_high_share` (0.33) of the aim and proj
     drills' rollouts start teleported to a spot looking at a floor at least
     `drill_high_dz` (48) units above (`drill_high_up_share`, 0.75) or below,

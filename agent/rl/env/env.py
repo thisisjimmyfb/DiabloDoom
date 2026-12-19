@@ -862,6 +862,12 @@ class EnvConfig:
     # policy fired at 0.26 a tic at monsters over 10 degrees below, as at level ones, but
     # under 0.01 at ones over 10 degrees above -- 0.4 % of the aim drill's on-target tics).
     drill_high_up_share: float = 0.75
+    # Groups (2026-12-18, the user's: eval is full of them, the aim drill showed one monster
+    # at a time): this share of the aim drill's rollouts (by seed) keep aim_drill_group
+    # (lo, hi, drawn by seed) monsters at once ahead (DRILL ON AIM ... GROUP), each
+    # replaced on its own after a kill.
+    aim_drill_group_share: float = 0.25
+    aim_drill_group: tuple = (2, 4)
     aim_drill_high_dist: tuple = (128, 768)     # the aim drill's spawn reach (RL_AIM_NEAR..RL_DRILL_FAR)
     proj_drill_high_dist: tuple = (384, 1280)   # the proj drill's (RL_PROJ_NEAR..RL_PROJ_FAR)
     melee_drill_still: bool = True    # 2026-11-27: its monsters stand still (DRILL ON AIM ... STILL), so closing in is the player's: they chased before, so waiting paid and the policy backed off as with the guns
@@ -954,6 +960,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
         self._ambush = False                 # an aim or melee drill rollout with an ambush monster (EnvConfig.drill_ambush_share)
+        self._crowd = 1                      # the aim drill's monsters at once (aim_drill_group_share)
         self._high, self._high_stats = False, [0, 0, 0]   # an elevation rollout (drill_high_share): [HIGHSPOT found, monsters spawned at the height, not]
         self._wp_random = False              # a waypoint drill rollout with random route targets (EnvConfig.drill_wp_random_share)
         self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
@@ -1123,6 +1130,11 @@ class DiabloDoomEnv(gym.Env):
         self._high = (self._type in ("aim", "proj")
                       and (int(rng_seed) * 805459861 % 1000) / 1000.0 < self.cfg.drill_high_share)
         self._high_stats = [0, 0, 0]
+        self._crowd = 1
+        if self._type == "aim" and (int(rng_seed) * 1103515245 % 1000) / 1000.0 < self.cfg.aim_drill_group_share:
+            lo, hi = self.cfg.aim_drill_group
+            self._crowd = lo + int(rng_seed) * 2246822519 % 1000 % (hi - lo + 1)
+        group = f" GROUP {self._crowd}" if self._crowd > 1 else ""
         high = ""
         if self._high:
             lo, hi = self.cfg.aim_drill_high_dist if self._type == "aim" else self.cfg.proj_drill_high_dist
@@ -1135,7 +1147,7 @@ class DiabloDoomEnv(gym.Env):
             # (before HP <mult>, 2026-11-28: no HP part; the proj drill's REMOVE 2026-11-26 to 2026-11-28)
             # (before AMBUSH and the aim and melee drills' PLAYERHP, 2026-12-16: neither part)
             d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage} HP {self.cfg.aim_drill_hp}"
-                                       f" PLAYERHP {self.cfg.aim_drill_player_hp}{ambush}{high}" if self._type == "aim"
+                                       f" PLAYERHP {self.cfg.aim_drill_player_hp}{group}{ambush}{high}" if self._type == "aim"
                                        # else f"DRILL ON AIM {self.cfg.melee_drill_damage}" if self._type == "melee"   (before STILL, 2026-11-27)
                                        else f"DRILL ON AIM {self.cfg.melee_drill_damage} HP {self.cfg.melee_drill_hp}"
                                             f" PLAYERHP {self.cfg.melee_drill_player_hp}"
@@ -1765,6 +1777,7 @@ class DiabloDoomEnv(gym.Env):
         if self._high and d.get("drill_high") is not None:
             self._high_stats[1:] = [int(v) for v in d["drill_high"]]   # the engine's counts: monsters spawned high, not
         info["high"] = list(self._high_stats) if self._high else None
+        info["crowd"] = self._crowd if self._crowd > 1 else None
         info["wp_random"] = self._wp_random
         info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage

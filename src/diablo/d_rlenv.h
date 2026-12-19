@@ -224,6 +224,7 @@ void RL_Drill(boolean on);
 void RL_DrillAim(int pct);
 boolean RL_NoAttack(struct mobj_s *actor);
 void RL_DrillStillSet(boolean on);              // DRILL ON AIM ... STILL (2026-11-27): the melee drill's monsters stand still
+void RL_DrillGroupSet(int n);                 // DRILL ON AIM ... GROUP <n> (2026-12-18): n monsters at once
 void RL_DrillHighSet(int dz);                 // DRILL ON AIM / PROJ ... HIGH <dz> (2026-12-18): elevated drill monsters
 boolean RL_HighSpot(unsigned seed, int min_dist, int max_dist, int dz);   // HIGHSPOT (2026-12-18)
 boolean RL_DrillStill(struct mobj_s *actor);

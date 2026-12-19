@@ -2786,6 +2786,13 @@ static void cmd_dispatch_one(const char *cmd)
         RL_Drill(true);
         RL_DrillAim(pct);
         RL_DrillStillSet(strstr(cmd + 12, "STILL") != NULL);
+        // GROUP <n> (2026-12-18): n monsters at once, before AMBUSH's slot.
+        if ((h = strstr(cmd + 12, " GROUP ")) != NULL)
+        {
+            int n = 1;
+            sscanf(h + 7, "%d", &n);
+            RL_DrillGroupSet(n);
+        }
         {
             // AMBUSH [first lo] [first hi] [lo] [hi] (2026-12-16): one attacking monster behind
             // the player, first lo..first hi tics in, then lo..hi tics after each one dies.
