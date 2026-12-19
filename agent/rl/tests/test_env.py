@@ -1496,6 +1496,41 @@ def test_eval_drill_frontier_slot():
 
 
 @pytest.mark.game
+def test_drill_high():
+    """Elevation rollouts (2026-12-18): HIGHSPOT teleports the aim and proj drills' player
+    to a spot looking at a floor drill_high_dz above (or below), and DRILL ... HIGH spawns
+    the monsters at that height difference: the log's high counts them, and with the
+    crosshair on the aim drill's (autoaim), aim_dz has the chosen sign. Off by share, no counts."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    for up in (True, False):
+        cfg = EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
+                        drill_high_share=1.0, drill_high_up_share=1.0 if up else 0.0)
+        e = DiabloDoomEnv(cfg)
+        try:
+            for typ in ("aim", "proj"):
+                e.reset(options={"seed": 3, "type": typ})
+                dzs = []
+                for _ in range(70):
+                    _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+                    s = info["state"]
+                    if s.get("aim_on") and s.get("aim_dz") is not None:
+                        dzs.append(s["aim_dz"])
+                found, high, _ = info["high"]
+                assert found == 1 and high >= 1, (typ, up, info["high"])
+                if typ == "aim":     # the proj drill's monsters can stand anywhere around, off the crosshair
+                    assert dzs and sum((dz > 0) == up for dz in dzs) > len(dzs) / 2, (typ, up, dzs)
+            e.cfg.drill_high_share = 0.0
+            e.reset(options={"seed": 3, "type": "aim"})
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            assert info["high"] is None and "drill_high" not in info["state"]
+        finally:
+            e.close()
+
+
+@pytest.mark.game
 def test_id_door_waypoint():
     """The id drill's door scenes (2026-11-30): a waypoint id_door_past units past
     the door's line, straight on from the spot, drawn with the next action; USE

@@ -238,6 +238,11 @@ void RL_Emit(const char *fmt, ...)
     }
 }
 
+// The drill's state (2026-12-18: up here, where RL_EmitState's drill_high reads it).
+static boolean rl_drill;                // DRILL ON (2026-11-20): an awake monster ahead, always
+static int rl_drill_high;               // DRILL ON AIM / PROJ ... HIGH <dz> (2026-12-18): monsters at least dz units above (dz > 0) or -dz below, 0 off
+static int rl_high_n[2];                // its monsters spawned high, and not (no elevated spot): the state line's drill_high
+
 // The aim_on probes (RL_EmitState's aim_on): the living monster a shot now
 // would be aimed at, or NULL. Leaves linetarget as the probes set it.
 // static mobj_t *RL_AimProbe(player_t *p)   (before 2026-11-27: far added)
@@ -3573,6 +3578,9 @@ void RL_EmitState(const char *why, int tics)
         // player (RL_MonsterAttack), -1 when none has on this level.
         {
             RL_PUT(",\"attack_age\":%d", rl_attack_tic < 0 ? -1 : gametic - rl_attack_tic);
+            // drill_high (2026-12-18): a HIGH drill's monsters spawned high, and not.
+            if (rl_drill && rl_drill_high != 0)
+                RL_PUT(",\"drill_high\":[%d,%d]", rl_high_n[0], rl_high_n[1]);
         }
         // aim_on (2026-11-21, the env's aim reward): a hitscan shot now would
         // be aimed at a living monster -- P_BulletSlope's three autoaim probes
@@ -3610,6 +3618,11 @@ void RL_EmitState(const char *why, int tics)
             linetarget = saved;
             RL_PUT(",\"aim_on\":%s", on ? "true" : "false");
             RL_PUT(",\"aim_streak\":%d", rl_track_n);
+            // aim_dz (2026-12-18): the aimed monster's middle above the player's
+            // eye (viewz), map units; autoaim finds monsters well off the screen's
+            // centre row, so the frame shows them above or below the crosshair.
+            if (aimed != NULL)
+                RL_PUT(",\"aim_dz\":%d", (aimed->z + aimed->height / 2 - p->viewz) >> FRACBITS);
             // aim_ray (2026-11-27, the env's melee aim): the facing ray finds a
             // living monster within 1024 units, in reach or not (aim_on with a gun).
             RL_PUT(",\"aim_ray\":%s", ray ? "true" : "false");
@@ -3771,7 +3784,7 @@ static uint32_t rl_spawn_rng = 1;
 static mobj_t *rl_spawned[RL_SPAWN_MAX];
 static int rl_spawned_age[RL_SPAWN_MAX];
 static boolean rl_spawn_purge;          // level set up: remove practice monsters from a save
-static boolean rl_drill;                // DRILL ON (2026-11-20): an awake monster ahead, always
+// static boolean rl_drill;   (DRILL ON, 2026-11-20: declared at the top since 2026-12-18)
 #define RL_DRILL_MAX     10             // the proj drill's (2026-11-23); the others keep 1
 static mobj_t *rl_drill_mo[RL_DRILL_MAX];   // the drill's live monsters (one, a single pointer, before 2026-11-23)
 static int rl_drill_lost[RL_DRILL_MAX];     // tics each has had no line of sight to the player
@@ -3803,6 +3816,7 @@ static int rl_ambush_wait[2] = { 175, 525 };   // ... AMBUSH <first lo> <first h
 #define RL_DRILL_TRIES   24
 #define RL_AMBUSH_SIDE   90             // the ambush monster (2026-12-16): 90..180 degrees off the facing, either side,
 #define RL_AMBUSH_WAIT   TICRATE        // RL_DRILL_NEAR..RL_DRILL_FAR out; no room there: tried again a second later
+#define RL_HIGH_TRIES    4              // HIGH (2026-12-18): this many times RL_DRILL_TRIES for an elevated spot, then any spot
 #define RL_DRILL_LOST    (10 * TICRATE) // no line of sight this long (stuck): replaced (2026-11-21; off screen
                                         // for 1 s, then 3 s, before -- turning away made it vanish)
 static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot);
@@ -4282,6 +4296,107 @@ void RL_SpawnTick(void)
         RL_TrySpawn(pl->mo);
 }
 
+// HIGH (2026-12-18): mo's floor at least dz units above pmo's (dz > 0) or -dz below
+// (dz < 0), and a shot's autoaim from pmo (P_AimLineAttack toward it) finding mo itself.
+static boolean RL_HighOk(mobj_t *pmo, mobj_t *mo, int dz)
+{
+    mobj_t *saved = linetarget;
+    fixed_t h = mo->floorz - pmo->floorz;
+    boolean hit;
+    fixed_t d;
+    if (dz > 0 ? h < dz * FRACUNIT : h > dz * FRACUNIT)
+        return false;
+    d = P_AproxDistance(mo->x - pmo->x, mo->y - pmo->y) + 64 * FRACUNIT;
+    P_AimLineAttack(pmo, R_PointToAngle2(pmo->x, pmo->y, mo->x, mo->y), d);
+    hit = linetarget == mo;
+    linetarget = saved;
+    return hit;
+}
+
+// HIGHSPOT <seed> <min> <max> <dz> (-rlenv, 2026-12-18, the user's: the aim and proj
+// drills' elevation shooting): the player teleported to a random subsector's middle
+// looking at another's floor at least dz units above (dz > 0) or -dz below, min..max units off,
+// where a test monster is autoaim's target (RL_HighOk); facing it, RL_HIGH_JITTER
+// degrees either way. A highspot event, ok 0 (and the player back) when none is found.
+#define RL_HIGH_SPOTS    400
+#define RL_HIGH_LOOKS    24
+#define RL_HIGH_JITTER   15
+
+static void RL_SubsectorMid(int s, fixed_t *x, fixed_t *y)
+{
+    const subsector_t *ss = &subsectors[s];
+    int64_t sx = 0, sy = 0;
+    int i;
+    for (i = 0; i < ss->numlines; i++)
+    {
+        sx += segs[ss->firstline + i].v1->x;
+        sy += segs[ss->firstline + i].v1->y;
+    }
+    *x = ss->numlines > 0 ? (fixed_t) (sx / ss->numlines) : 0;
+    *y = ss->numlines > 0 ? (fixed_t) (sy / ss->numlines) : 0;
+}
+
+boolean RL_HighSpot(unsigned seed, int min_dist, int max_dist, int dz)
+{
+    player_t *p = &players[consoleplayer];
+    mobj_t *mo = p->mo;
+    unsigned r = seed * 2654435761u + 7;
+    fixed_t x0, y0, z0, f;
+    angle_t a0;
+    int i, j, pickup;
+
+    if (mo == NULL || gamestate != GS_LEVEL || numsubsectors < 2 || max_dist < min_dist)
+    {
+        RL_Emit("{\"event\":\"highspot\",\"ok\":0}");
+        return false;
+    }
+    x0 = mo->x; y0 = mo->y; z0 = mo->z; a0 = mo->angle;
+    pickup = mo->flags & MF_PICKUP;
+    mo->flags &= ~MF_PICKUP;
+    for (i = 0; i < RL_HIGH_SPOTS; i++)
+    {
+        fixed_t ax, ay;
+        RL_SubsectorMid((int) (RL_SpotRand(&r) % (unsigned) numsubsectors), &ax, &ay);
+        if (!RL_Stand(mo, ax, ay, &f) || RL_HurtFloor(R_PointInSubsector(ax, ay)->sector)
+            || !P_TeleportMove(mo, ax, ay))
+            continue;
+        mo->z = mo->floorz;
+        p->viewz = mo->z + p->viewheight;
+        for (j = 0; j < RL_HIGH_LOOKS; j++)
+        {
+            fixed_t bx, by, d;
+            mobj_t *t;
+            boolean ok;
+            RL_SubsectorMid((int) (RL_SpotRand(&r) % (unsigned) numsubsectors), &bx, &by);
+            d = P_AproxDistance(bx - ax, by - ay) >> FRACBITS;
+            if (d < min_dist || d > max_dist)
+                continue;
+            t = P_SpawnMobj(bx, by, ONFLOORZ, MT_POSSESSED);
+            ok = P_CheckPosition(t, bx, by) && t->subsector->sector->ceilingheight - t->floorz >= t->height
+                 && P_CheckSight(mo, t) && RL_HighOk(mo, t, dz);
+            P_RemoveMobj(t);
+            if (!ok)
+                continue;
+            mo->angle = R_PointToAngle2(ax, ay, bx, by)
+                        + (angle_t) ((int64_t) ((int) (RL_SpotRand(&r) % (2 * RL_HIGH_JITTER + 1)) - RL_HIGH_JITTER)
+                                     * (ANG90 / 90));
+            mo->momx = mo->momy = mo->momz = 0;
+            mo->flags |= pickup;
+            RL_Emit("{\"event\":\"highspot\",\"ok\":1,\"dist\":%d,\"dz\":%d,\"tries\":%d}", (int) d,
+                    (int) ((R_PointInSubsector(bx, by)->sector->floorheight - mo->floorz) >> FRACBITS), i + 1);
+            return true;
+        }
+    }
+    P_TeleportMove(mo, x0, y0);
+    mo->z = z0;
+    mo->angle = a0;
+    mo->momx = mo->momy = mo->momz = 0;
+    p->viewz = mo->z + p->viewheight;
+    mo->flags |= pickup;
+    RL_Emit("{\"event\":\"highspot\",\"ok\":0}");
+    return false;
+}
+
 // Combat drill (DRILL ON, -rlenv, 2026-11-20): one awake monster at a time,
 // RL_DRILL_NEAR..RL_DRILL_FAR units ahead within RL_DRILL_VIEW degrees of
 // the facing (on screen from the start), in sight, targeting the player and running its see state; a
@@ -4297,14 +4412,20 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
     int view = rl_drill_proj ? RL_PROJ_VIEW : rl_drill_aim ? RL_AIM_VIEW : RL_DRILL_VIEW;
 
     boolean ambush = slot == rl_drill_ambush;
+    // HIGH (2026-12-18): the first RL_HIGH_TRIES x RL_DRILL_TRIES attempts want a
+    // spot rl_drill_high units above (or, negative, below) the player's floor that autoaim reaches.
+    int high = ambush ? 0 : rl_drill_high;
+    int tries = high != 0 ? (RL_HIGH_TRIES + 1) * RL_DRILL_TRIES : RL_DRILL_TRIES;
 
     if (ambush)
     {
         near = RL_DRILL_NEAR;
         far = RL_DRILL_FAR;
     }
-    for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)
+    // for (attempt = 0; attempt < RL_DRILL_TRIES; attempt++)   (before HIGH, 2026-12-18)
+    for (attempt = 0; attempt < tries; attempt++)
     {
+        boolean want_high = high != 0 && attempt < RL_HIGH_TRIES * RL_DRILL_TRIES;
         int dist = near + (int) (RL_SpawnRand() % (far - near + 1));
         int deg = (int) (RL_SpawnRand() % (2 * view + 1)) - view;
         angle_t an;
@@ -4334,7 +4455,8 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
             mobj_t *mo = P_SpawnMobj(x, y, ONFLOORZ, type);
 
             if (!P_CheckPosition(mo, x, y) || !P_CheckSight(pmo, mo)
-                || mo->subsector->sector->ceilingheight - mo->floorz < mo->height)
+                || mo->subsector->sector->ceilingheight - mo->floorz < mo->height
+                || (want_high && !RL_HighOk(pmo, mo, high)))
             {
                 P_RemoveMobj(mo);
                 continue;
@@ -4350,6 +4472,8 @@ static boolean RL_TryDrillSpawn(mobj_t *pmo, int slot)
             P_SetMobjState(mo, mo->info->seestate);
             if (rl_drill_n > 1)
                 printf("[RL] drill monster %d spawned, %d units%s\n", slot, dist, ambush ? " (ambush)" : "");
+            if (high != 0)
+                rl_high_n[want_high ? 0 : 1]++;
             T_RefreshTargets();
             return true;
         }
@@ -4382,6 +4506,8 @@ void RL_Drill(boolean on)
     rl_php_mo = NULL;
     rl_drill_n = 1;
     rl_drill_ambush = -1;    // ... AMBUSH sets it after
+    rl_drill_high = 0;       // ... HIGH sets it after
+    rl_high_n[0] = rl_high_n[1] = 0;
     if (!on)
     {
         // Its live monsters removed too (2026-11-30, the id drill's
@@ -4468,6 +4594,14 @@ void RL_DrillAmbushSet(boolean on, int first_lo, int first_hi, int lo, int hi)
 void RL_DrillStillSet(boolean on)
 {
     rl_drill_still = on;
+}
+
+// DRILL ON AIM / PROJ ... HIGH <dz> (-rlenv, 2026-12-18): the drill's monsters (the
+// ambush one aside) want a spot dz units above the player (dz > 0) or -dz below
+// (RL_TryDrillSpawn); 0 off.
+void RL_DrillHighSet(int dz)
+{
+    rl_drill_high = dz < -1024 ? -1024 : dz > 1024 ? 1024 : dz;
 }
 
 boolean RL_DrillStill(mobj_t *actor)

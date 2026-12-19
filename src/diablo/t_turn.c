@@ -2802,6 +2802,10 @@ static void cmd_dispatch_one(const char *cmd)
         if ((h = strstr(cmd + 12, "PLAYERHP ")) != NULL)
             sscanf(h + 9, "%d", &hp);
         RL_DrillPlayerHpSet(hp);
+        hp = 0;                                 // HIGH <dz> (2026-12-18): elevated monsters
+        if ((h = strstr(cmd, " HIGH ")) != NULL)
+            sscanf(h + 6, "%d", &hp);
+        RL_DrillHighSet(hp);
     }
     else if (rlenv && !strncmp(cmd, "DRILL ON PROJ", 13))
     {
@@ -2822,6 +2826,10 @@ static void cmd_dispatch_one(const char *cmd)
         if ((h = strstr(cmd + 13, "PLAYERHP ")) != NULL)
             sscanf(h + 9, "%d", &hp);
         RL_DrillPlayerHpSet(hp);
+        hp = 0;                                 // HIGH <dz> (2026-12-18): elevated monsters
+        if ((h = strstr(cmd, " HIGH ")) != NULL)
+            sscanf(h + 6, "%d", &hp);
+        RL_DrillHighSet(hp);
     }
     else if (rlenv && !strncmp(cmd, "PLAYERHP ", 9))
     {
@@ -2852,6 +2860,15 @@ static void cmd_dispatch_one(const char *cmd)
             printf("[DOORSPOT] no closed door with a spot %d-%d in front\n", min, max);
             RL_Emit("{\"event\":\"doorspot\",\"line\":-1}");
         }
+    }
+    else if (rlenv && !strncmp(cmd, "HIGHSPOT ", 9))
+    {
+        // HIGHSPOT <seed> [min] [max] [dz] (-rlenv, 2026-12-18): the aim and proj
+        // drills' teleport to a spot looking at a floor dz units off (RL_HighSpot).
+        unsigned seed = 0;
+        int min = 128, max = 768, dz = 48;
+        if (sscanf(cmd + 9, "%u %d %d %d", &seed, &min, &max, &dz) >= 1)
+            RL_HighSpot(seed, min, max, dz == 0 ? 48 : dz);   // dz > 0 above, < 0 below
     }
     else if (rlenv && !strncmp(cmd, "SPOT ", 5))
     {

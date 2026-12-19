@@ -850,6 +850,20 @@ class EnvConfig:
     # long after the last died (or, out of sight 10 s, was replaced).
     drill_ambush_first: tuple = (35, 175)
     drill_ambush_wait: tuple = (175, 525)
+    # Elevation (2026-12-18, the user's: the policy fired far less at monsters well above
+    # or below it than at ones on its own floor): this share of the aim and proj drills'
+    # rollouts (by seed) start teleported to a spot looking at a floor at least
+    # drill_high_dz units above or below (the engine's HIGHSPOT; a monster there is
+    # autoaim's target), its monsters spawned at that height difference where there is
+    # one (DRILL ON ... HIGH), else as usual.
+    drill_high_share: float = 0.33
+    drill_high_dz: int = 48
+    # Of those, this share looks up at its monsters, the rest down (2026-12-18: in eval the
+    # policy fired at 0.26 a tic at monsters over 10 degrees below, as at level ones, but
+    # under 0.01 at ones over 10 degrees above -- 0.4 % of the aim drill's on-target tics).
+    drill_high_up_share: float = 0.75
+    aim_drill_high_dist: tuple = (128, 768)     # the aim drill's spawn reach (RL_AIM_NEAR..RL_DRILL_FAR)
+    proj_drill_high_dist: tuple = (384, 1280)   # the proj drill's (RL_PROJ_NEAR..RL_PROJ_FAR)
     melee_drill_still: bool = True    # 2026-11-27: its monsters stand still (DRILL ON AIM ... STILL), so closing in is the player's: they chased before, so waiting paid and the policy backed off as with the guns
     # proj_drill_damage: int = 10       # the proj drill's (2026-11-23), the player's own splash too
     # proj_drill_damage: int = 100      # the proj drill's (2026-11-23): full, the monsters crowded the player at 10
@@ -940,6 +954,7 @@ class DiabloDoomEnv(gym.Env):
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
         self._ambush = False                 # an aim or melee drill rollout with an ambush monster (EnvConfig.drill_ambush_share)
+        self._high, self._high_stats = False, [0, 0, 0]   # an elevation rollout (drill_high_share): [HIGHSPOT found, monsters spawned at the height, not]
         self._wp_random = False              # a waypoint drill rollout with random route targets (EnvConfig.drill_wp_random_share)
         self._wp_d0 = 0.0                    # the waypoint's distance when it was placed (frontier_reset_slack)
         self._wp_reset = None                # the frontier waypoint a pending reset replaces
@@ -1105,17 +1120,28 @@ class DiabloDoomEnv(gym.Env):
                            and (int(rng_seed) * 3735928559 % 1000) / 1000.0 < self.cfg.drill_wp_random_share)
         ambush = (" AMBUSH {} {} {} {}".format(*self.cfg.drill_ambush_first, *self.cfg.drill_ambush_wait)
                   if self._ambush else "")
+        self._high = (self._type in ("aim", "proj")
+                      and (int(rng_seed) * 805459861 % 1000) / 1000.0 < self.cfg.drill_high_share)
+        self._high_stats = [0, 0, 0]
+        high = ""
+        if self._high:
+            lo, hi = self.cfg.aim_drill_high_dist if self._type == "aim" else self.cfg.proj_drill_high_dist
+            up = (int(rng_seed) * 2971215073 % 1000) / 1000.0 < self.cfg.drill_high_up_share
+            dz = self.cfg.drill_high_dz if up else -self.cfg.drill_high_dz   # above, or below
+            d, ev = self.engine.command(f"HIGHSPOT {int(rng_seed)} {lo} {hi} {dz}")
+            self._high_stats[0] = int(any(e.get("event") == "highspot" and e.get("ok") for e in ev))
+            high = f" HIGH {dz}"
         if self._drill:
             # (before HP <mult>, 2026-11-28: no HP part; the proj drill's REMOVE 2026-11-26 to 2026-11-28)
             # (before AMBUSH and the aim and melee drills' PLAYERHP, 2026-12-16: neither part)
             d, _ = self.engine.command(f"DRILL ON AIM {self.cfg.aim_drill_damage} HP {self.cfg.aim_drill_hp}"
-                                       f" PLAYERHP {self.cfg.aim_drill_player_hp}{ambush}" if self._type == "aim"
+                                       f" PLAYERHP {self.cfg.aim_drill_player_hp}{ambush}{high}" if self._type == "aim"
                                        # else f"DRILL ON AIM {self.cfg.melee_drill_damage}" if self._type == "melee"   (before STILL, 2026-11-27)
                                        else f"DRILL ON AIM {self.cfg.melee_drill_damage} HP {self.cfg.melee_drill_hp}"
                                             f" PLAYERHP {self.cfg.melee_drill_player_hp}"
                                             + (" STILL" if self.cfg.melee_drill_still else "") + ambush if self._type == "melee"
                                        else f"DRILL ON PROJ {self.cfg.proj_drill_damage} {self.cfg.proj_drill_self} HP {self.cfg.proj_drill_hp}"
-                                            f" PLAYERHP {self.cfg.proj_drill_player_hp}"
+                                            f" PLAYERHP {self.cfg.proj_drill_player_hp}{high}"
                                        if self._type == "proj"
                                        else "DRILL ON")
             d, _ = self.engine.command("ITEMS 0")
@@ -1736,6 +1762,9 @@ class DiabloDoomEnv(gym.Env):
         info["hurt_edges"] = list(self._hurt_edges)
         info["drill_wp"] = self._drill_wp
         info["ambush"] = self._ambush
+        if self._high and d.get("drill_high") is not None:
+            self._high_stats[1:] = [int(v) for v in d["drill_high"]]   # the engine's counts: monsters spawned high, not
+        info["high"] = list(self._high_stats) if self._high else None
         info["wp_random"] = self._wp_random
         info["wp_resets"] = self._wp_resets
         # on (a drill counts: it fights), shots, hits, kills, damage

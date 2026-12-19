@@ -295,6 +295,12 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     others get fought between. The aim and melee drills give the player
     `aim_drill_player_hp` / `melee_drill_player_hp` (10) x max HP for it (1x
     before). `rollouts.jsonl` marks these rollouts `ambush`.
+  - Elevation (2026-12-18): `drill_high_share` (0.33) of the aim and proj
+    drills' rollouts start teleported to a spot looking at a floor at least
+    `drill_high_dz` (48) units above (`drill_high_up_share`, 0.75) or below,
+    their monsters spawned at that height where autoaim reaches them: the
+    policy all but never fired at monsters above it. `rollouts.jsonl`'s
+    `high`: [spot found, monsters at the height, not].
   - `waypoint`, the waypoint drill: the flat maps (`model.WAYPOINT_MAPS`,
     2026-12-16: 11 maps with little floor off the main level and few ledges,
     pits or trenches, nine with damaging floor; every map before), endless waypoints -- since
