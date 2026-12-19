@@ -71,9 +71,10 @@ FLOOR = {"hits": 1.0, "reach": 0.1, "rocket_range": 0.1, "plasma_range": 0.1, "b
 #             ("mesh", "fire", False))    (mesh scenes, 2026-12-09; to the fence drill later that day)
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("decor", "use", False), ("decor", "fire", False))    (until the key scenes, 2026-12-18)
+# ID_RIGHT = (... ("key", "got", True))   (before keyswitch scenes, 2026-12-18)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
             ("decor", "use", False), ("decor", "fire", False),    # USE on a plain wall is free since 2026-12-04
-            ("key", "got", True))
+            ("key", "got", True), ("keyswitch", "got", True))
 
 
 def env_key(r: dict) -> str:

@@ -2958,6 +2958,10 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 //   KEY       one of the map's keys (2026-12-18), min..max units from it, in sight,
 //             a straight walk to it -- to be picked up. The player's keys are taken
 //             and every key of the map picked up put back first (RL_KeysReset).
+//   KEYSWITCH a switch that lowers a key raised out of reach (2026-12-18, the user's:
+//             simple obstacles; RL_KeySwitchReset), in front of it as SWITCH, the key
+//             within RL_KEYSW_NEAR -- to be pressed and the key taken. Those switches, their floors
+//             and the keys are put back first.
 // Lines: min..max out along the front normal (up to a quarter of the length,
 // at most 24, to the side). Each spot standable, off damaging floors, a straight walk to
 // the object (no step up or drop of more than 24). A spot event: kind, ok,
@@ -2965,11 +2969,15 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 // has a spot.
 // enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE };
 // static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "fence" };   (before KEY, 2026-12-18)
+// enum { ..., RL_SPOT_FENCE, RL_SPOT_KEY }; RL_SPOT_KINDS 8, names up to "key"   (before KEYSWITCH, 2026-12-18)
 enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE,
-       RL_SPOT_KEY };
-#define RL_SPOT_KINDS 8
+       RL_SPOT_KEY, RL_SPOT_KEYSWITCH };
+#define RL_SPOT_KINDS 9
 static const char *const rl_spot_names[RL_SPOT_KINDS] = { "decor", "door", "dooropen", "switch", "wall", "hurt",
-                                                          "fence", "key" };
+                                                          "fence", "key", "keyswitch" };
+static byte *rl_keysw;          // [line]: a key switch (RL_KeySwitchReset's), for RL_SpotLineOk
+static int rl_keysw_n;
+static fixed_t *rl_keysw_kx, *rl_keysw_ky;   // [line]: its key's spot
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -3091,6 +3099,9 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
                && RL_HurtFloor(li->frontsector) != RL_HurtFloor(li->backsector);
       case RL_SPOT_FENCE:
         return RL_Fence((line_t *) li) && !RL_HurtFloor(li->frontsector);
+      case RL_SPOT_KEYSWITCH:
+        return rl_keysw != NULL && li - lines < rl_keysw_n && rl_keysw[li - lines] && RL_SwitchTexture(li)
+               && li->frontsector != NULL && !RL_HurtFloor(li->frontsector);
     }
     return false;
 }
@@ -3137,6 +3148,117 @@ static int RL_KeysReset(player_t *p, mobj_t **put_mo, int max)
     }
     W_ReleaseLumpNum(lump + ML_THINGS);
     return put;
+}
+
+// Key switches (2026-12-18, the user's: simple obstacles): a line whose special (the
+// map's own, from LINEDEFS) lowers a floor or runs a lift, by switch (S1/SR), tagged to a
+// sector holding one of the map's keys (this skill, single player) on a floor more than
+// 24 above the switch's front side, at most RL_KEYSW_NEAR from the line's middle.
+#define RL_KEYSW_NEAR 384
+
+static boolean RL_KeySwitchSpecial(int s)
+{
+    // S1: lower floor 23, 102, 71 (fast); lift 21, 122. SR: lower 45, 60, 70; lift 62, 123.
+    return s == 23 || s == 102 || s == 71 || s == 21 || s == 122
+           || s == 45 || s == 60 || s == 70 || s == 62 || s == 123;
+}
+
+// Each key switch put back as the map has it: its special and its front side's
+// textures (a used switch's swapped back, its button timer dropped), its tagged
+// sectors' floors (any mover on them stopped). Marks them in rl_keysw.
+static void RL_KeySwitchReset(void)
+{
+    const maplinedef_t *ml;
+    const mapsidedef_t *ms;
+    const mapsector_t *msec;
+    const mapthing_t *mt;
+    int lump, nl, nt, i, j, k, bit;
+
+    free(rl_keysw);
+    free(rl_keysw_kx);
+    free(rl_keysw_ky);
+    rl_keysw = NULL;
+    rl_keysw_kx = rl_keysw_ky = NULL;
+    rl_keysw_n = 0;
+    if (maplumpinfo == NULL || (lump = W_CheckNumForName(maplumpinfo->name)) < 0)
+        return;
+    nl = W_LumpLength(lump + ML_LINEDEFS) / sizeof(maplinedef_t);
+    if (nl != numlines)
+        return;
+    rl_keysw = calloc(numlines, 1);
+    rl_keysw_kx = calloc(numlines, sizeof(fixed_t));
+    rl_keysw_ky = calloc(numlines, sizeof(fixed_t));
+    rl_keysw_n = numlines;
+    ml = W_CacheLumpNum(lump + ML_LINEDEFS, PU_STATIC);
+    ms = W_CacheLumpNum(lump + ML_SIDEDEFS, PU_STATIC);
+    msec = W_CacheLumpNum(lump + ML_SECTORS, PU_STATIC);
+    mt = W_CacheLumpNum(lump + ML_THINGS, PU_STATIC);
+    nt = W_LumpLength(lump + ML_THINGS) / sizeof(mapthing_t);
+    bit = gameskill == sk_baby ? 1 : gameskill == sk_nightmare ? 4 : 1 << (gameskill - 1);
+    for (i = 0; i < numlines; i++)
+    {
+        line_t *li = &lines[i];
+        int special = SHORT(ml[i].special), tag = SHORT(ml[i].tag);
+        double mx = (li->v1->x + li->v2->x) / 2.0 / FRACUNIT, my = (li->v1->y + li->v2->y) / 2.0 / FRACUNIT;
+        boolean found = false;
+        if (!RL_KeySwitchSpecial(special) || tag == 0 || li->frontsector == NULL)
+            continue;
+        for (k = 0; k < nt && !found; k++)
+        {
+            int type = SHORT(mt[k].type), opt = SHORT(mt[k].options);
+            fixed_t x = SHORT(mt[k].x) << FRACBITS, y = SHORT(mt[k].y) << FRACBITS;
+            sector_t *ks;
+            double dx, dy;
+            for (j = 0; j < NUMMOBJTYPES; j++)
+                if (mobjinfo[j].doomednum == type)
+                    break;
+            if (j == NUMMOBJTYPES || !RL_IsKey(j) || !(opt & bit) || (opt & 16))
+                continue;
+            ks = R_PointInSubsector(x, y)->sector;
+            dx = x / (double) FRACUNIT - mx;
+            dy = y / (double) FRACUNIT - my;
+            if (ks->tag != tag || dx * dx + dy * dy > (double) RL_KEYSW_NEAR * RL_KEYSW_NEAR
+                || (SHORT(msec[ks - sectors].floorheight) << FRACBITS) - li->frontsector->floorheight <= 24 * FRACUNIT)
+                continue;
+            found = true;
+            rl_keysw_kx[i] = x;
+            rl_keysw_ky[i] = y;
+        }
+        if (!found)
+            continue;
+        rl_keysw[i] = 1;
+        li->special = special;
+        if (li->sidenum[0] >= 0 && li->sidenum[0] < numsides)
+        {
+            side_t *sd = &sides[li->sidenum[0]];
+            const mapsidedef_t *m = &ms[li->sidenum[0]];
+            int tt = R_CheckTextureNumForName(m->toptexture), bt = R_CheckTextureNumForName(m->bottomtexture),
+                mt2 = R_CheckTextureNumForName(m->midtexture);   // as P_LoadSideDefs; a name not found left as is
+            if (tt >= 0) sd->toptexture = tt;
+            if (bt >= 0) sd->bottomtexture = bt;
+            if (mt2 >= 0) sd->midtexture = mt2;
+        }
+        for (j = 0; j < MAXBUTTONS; j++)
+            if (buttonlist[j].line == li)
+                memset(&buttonlist[j], 0, sizeof(buttonlist[j]));
+        for (j = 0; j < numsectors; j++)
+        {
+            sector_t *s = &sectors[j];
+            if (s->tag != tag)
+                continue;
+            if (s->specialdata != NULL)
+            {
+                P_RemoveThinker((thinker_t *) s->specialdata);
+                s->specialdata = NULL;
+            }
+            s->floorheight = SHORT(msec[j].floorheight) << FRACBITS;
+            P_ChangeSector(s, false);
+        }
+    }
+    W_ReleaseLumpNum(lump + ML_LINEDEFS);
+    W_ReleaseLumpNum(lump + ML_SIDEDEFS);
+    W_ReleaseLumpNum(lump + ML_SECTORS);
+    W_ReleaseLumpNum(lump + ML_THINGS);
 }
 
 static boolean RL_SpotDecorOk(const mobj_t *th)
@@ -3187,6 +3309,22 @@ static boolean RL_SpotPlace(player_t *p, double bx, double by, double nx, double
     return false;
 }
 
+#if 0   // KEYSWITCH's key-in-sight rule, dropped 2026-12-18 (the pillar hides its key from the switch)
+// KEYSWITCH: a key lying at (x, y) in sight of mo.
+static boolean RL_KeyInSight(mobj_t *mo, fixed_t x, fixed_t y)
+{
+    thinker_t *th;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *k = (mobj_t *) th;
+        if (th->function.acp1 == (actionf_p1) P_MobjThinker && RL_IsKey(k->type)
+            && abs(k->x - x) < 8 * FRACUNIT && abs(k->y - y) < 8 * FRACUNIT)
+            return P_CheckSight(mo, k);
+    }
+    return false;
+}
+#endif
+
 boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
 {
     player_t *p = &players[consoleplayer];
@@ -3199,7 +3337,10 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     // if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_FENCE)   (before KEY)
     if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind >= RL_SPOT_KINDS)
         return false;
-    if (kind == RL_SPOT_KEY)
+    // if (kind == RL_SPOT_KEY)   (before KEYSWITCH, 2026-12-18)
+    if (kind == RL_SPOT_KEYSWITCH)
+        RL_KeySwitchReset();        // the floors up first, so the keys put back sit on them
+    if (kind == RL_SPOT_KEY || kind == RL_SPOT_KEYSWITCH)
         nput = RL_KeysReset(p, put, 16);
     // The spot checks (P_CheckPosition) touch what they cross: no pickups while
     // they run (2026-12-18, the key scenes; a pickup on the way was taken before).
@@ -3294,12 +3435,17 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             if (!RL_SpotPlace(p, mx, my, nx, ny, tx, ty, len / 4 < 24 ? len / 4 : 24, mx + nx * 20, my + ny * 20, mx, my,
                               min_dist, max_dist, jitter, &r, &dist))
                 continue;
+            // if (kind == RL_SPOT_KEYSWITCH && !RL_KeyInSight(...)) continue;   (dropped 2026-12-18: the key
+            // on its pillar is hidden by the pillar's own edge from in front of the switch)
             if (kind == RL_SPOT_DOOROPEN)
                 EV_VerticalDoor(li, mo);    // opening, as the player's own USE would
+            // (kx, ky: KEYSWITCH's key, 2026-12-18; 0 for the other kinds)
             RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":%d,\"thing\":-1,"
-                    "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
+                    "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d,\"kx\":%d,\"ky\":%d}",
                     rl_spot_names[kind], cand[i], mo->x >> FRACBITS, mo->y >> FRACBITS,
-                    (int) mx, (int) my, dist, count);
+                    (int) mx, (int) my, dist, count,
+                    kind == RL_SPOT_KEYSWITCH ? rl_keysw_kx[cand[i]] >> FRACBITS : 0,
+                    kind == RL_SPOT_KEYSWITCH ? rl_keysw_ky[cand[i]] >> FRACBITS : 0);
             done = true;
         }
         free(cand);

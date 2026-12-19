@@ -1497,6 +1497,52 @@ def test_eval_drill_frontier_slot():
 
 
 @pytest.mark.game
+def test_id_keyswitch_scene():
+    """Key-switch scenes (2026-12-18): SPOT KEYSWITCH puts the player in front of a
+    switch that lowers a key raised out of reach (Freedoom E1M2 has two); every scene
+    first puts the switch, its floor and the keys back, so pressing pays mechanism in
+    each scene, and walking to the key once it came down pays key and ends the scene."""
+    import math
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    cfg = EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000, id_mix="keyswitch=1")
+    e = DiabloDoomEnv(cfg)
+    cur = {}
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        for x in ev:
+            if x.get("event") == "spot" and x.get("ok"):
+                cur.clear()
+                cur.update(x, t0=e._tics)
+        return d, ev
+    e.engine.command = logged
+    try:
+        _, info = e.reset(options={"seed": 5, "type": "id"})
+        mech = key = 0.0
+        for _ in range(4 * cfg.id_keyswitch_tics):
+            s, k = info.get("state", {}), e._tics - cur.get("t0", 10 ** 9)
+            if not cur or k < 0 or 2 <= k < 50:
+                a = "PRESS"
+            elif k < 2:
+                a = "USE"
+            else:     # steer to the key (the spot event's kx, ky)
+                rel = (math.degrees(math.atan2(cur["ky"] - s["y"], cur["kx"] - s["x"])) - s["angle"] + 180) % 360 - 180
+                a = "PRESS L" if rel > 12 else "PRESS R" if rel < -12 else "PRESS W"
+            _, _, _, _, info = e.step(ACTIONS.index(a))
+            mech += info["terms"].get("mechanism", 0)
+            key += info["terms"].get("key", 0)
+        n, used, _, got = info["scenes"]["keyswitch"]
+        assert n >= 3 and used == n
+        assert mech == pytest.approx(cfg.rewards.mechanism * n), "each scene's switch works again"
+        assert got >= n - 1 and key == pytest.approx(cfg.rewards.key * got)
+    finally:
+        e.close()
+
+@pytest.mark.game
 def test_aim_drill_group():
     """Groups (2026-12-18): an aim drill rollout drawn for a group keeps that many drill
     monsters at once (DRILL ON AIM ... GROUP; near_foes counts two or more within 512),

@@ -818,7 +818,8 @@ class EnvConfig:
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,mesh=1"   (mesh scenes, id_mesh_monster 0.25 of them
     #                                                                   with a monster behind; to the fence drill later 2026-12-09)
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"   (before key scenes, 2026-12-18)
-    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2"
+    # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2"   (before keyswitch scenes, 2026-12-18)
+    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2,keyswitch=1"
     id_monster: float = 0.1
     # id_decor_dist: tuple = (64, 256)
     # id_line_dist: tuple = (32, 96)
@@ -840,6 +841,12 @@ class EnvConfig:
     # to it, the scene ending at the pickup. A map without keys draws another kind.
     id_key_dist: tuple = (64, 256)
     id_key_tics: int = 70
+    # Key-switch scenes (2026-12-18, the user's: simple obstacles): in front of a switch
+    # that lowers a key raised out of reach (the engine's SPOT KEYSWITCH: within 384 units,
+    # in sight; switch, floor and keys put back first), id_line_dist off as the switch
+    # scenes; id_keyswitch_tics to press it, watch the key come down and take it, the scene
+    # ending at the pickup. Only maps with one (Freedoom E1M2, E1M3 among the training maps).
+    id_keyswitch_tics: int = 210
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
@@ -1341,7 +1348,8 @@ class DiabloDoomEnv(gym.Env):
         if self._scene is not None and sent:
             self._scene_act[0] += a in USES
             self._scene_act[1] += a in FIRES
-            if self._scene == "key" and d.get("keys", 0):   # picked up: the scene ends (2026-12-18)
+            # if self._scene == "key" and d.get("keys", 0):   (before keyswitch scenes, 2026-12-18)
+            if self._scene in ("key", "keyswitch") and d.get("keys", 0):   # picked up: the scene ends (2026-12-18)
                 self._scene_act[2] += 1
                 self._scene_next = self._tics + tics
         jump, self._jump = self._jump, False      # a SPOT teleport this step
@@ -1937,8 +1945,9 @@ class DiabloDoomEnv(gym.Env):
         kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]
         # lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_line_dist   (before key scenes, 2026-12-18)
         lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_key_dist if kind == "key" else cfg.id_line_dist
-        if kind == "key":
-            self._keys = 0                # SPOT KEY takes the player's keys: a pickup pays key again
+        # if kind == "key":   (before keyswitch scenes, 2026-12-18)
+        if kind in ("key", "keyswitch"):
+            self._keys = 0                # SPOT KEY / KEYSWITCH take the player's keys: a pickup pays key again
         cmd = f"DRILL OFF;SPOT {kind.upper()} {int(rng.integers(0, 2 ** 31))} {lo} {hi} {cfg.id_jitter}"
         monster = kind == "decor" and rng.random() < cfg.id_monster
         if monster:
@@ -1951,7 +1960,8 @@ class DiabloDoomEnv(gym.Env):
         # self._scene_next = self._tics + cfg.id_scene_tics   (one length for every kind, before 2026-11-30)
         # self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen") else cfg.id_scene_tics)   (before key scenes)
         self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen")
-                                         else cfg.id_key_tics if kind == "key" else cfg.id_scene_tics)
+                                         else cfg.id_key_tics if kind == "key"
+                                         else cfg.id_keyswitch_tics if kind == "keyswitch" else cfg.id_scene_tics)
         self._jump = True
         return cmd
 
