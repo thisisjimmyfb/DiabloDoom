@@ -51,7 +51,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     cur_gun = [get_gun_label(i) for i in infos]
     cur_threat = [get_threat_label(i) for i in infos]
     h = policy.initial_state(n, device)
-    recs = [{"obs": [], "priv": [], "gun_t": [], "threat_t": [], "h0": [], "act": [], "keys": [], "logp": [], "rew": [], "rew_immediate": [], "tics": [],
+    recs = [{"obs": [], "priv": [], "gun_t": [], "threat_t": [], "h0": [], "act": [], "keys": [], "logp": [], "logits": [], "rew": [], "rew_immediate": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -65,9 +65,14 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             if starts:
                 for i, hi in zip(starts, h[starts].cpu().numpy()):
                     recs[i]["h0"].append(hi)
-            keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature)   # drive.py
+            # keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature)   (before 2026-12-19)
+            # The keys' logits too (2026-12-19): the learner's exact KL to the policy that played.
+            lo = []
+            keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature,
+                                      logits_out=lo)   # drive.py
             h[active] = h_next
             a_np, lp_np, k_np = a.cpu().numpy(), lp.cpu().numpy(), pack_keys(keys).cpu().numpy()   # waits for the GPU
+            lo_np = lo[0].float().cpu().numpy()
         t1 = time.perf_counter()
         with nvtx("env_step"):
             nobs, rew, term, trunc, ninfo = vec.step(active, a_np)
@@ -82,6 +87,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             r["act"].append(int(a_np[k]))
             r["keys"].append(int(k_np[k]))
             r["logp"].append(float(lp_np[k]))
+            r["logits"].append(lo_np[k].copy())
             r["rew"].append(float(rew[k]))
             r["rew_immediate"].append(float(ninfo[k].get("reward_now", 0.0)))   # its one-off part
             r["tics"].append(int(ninfo[k]["tics"]))

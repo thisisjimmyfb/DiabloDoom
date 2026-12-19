@@ -443,7 +443,11 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   the clip is centred on the weights at the update's start (one extra no-grad
   pass over the batch), and the playing-to-current importance weight, capped
   at `learn.IW_MAX` (2), scales the policy loss; `lag_kl` is how far apart
-  the two policies are.
+  the two policies are. Both `lag_kl` and the update's `approx_kl` are exact
+  (2026-12-19, the user's): the rollouts keep every step's key logits, and
+  each step's KL is the sum of its 8 keys' Bernoulli KLs (`model.key_kl`),
+  not a sampled estimate, where one rare action's ratio could make it read
+  114 for a single update.
 - **Health checks:** every update is checked before it's saved, and an
   unhealthy one stops training with exit code 1: that update isn't saved,
   there's no end-of-run eval, and nothing more is uploaded. The metrics row

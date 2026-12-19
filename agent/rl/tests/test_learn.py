@@ -222,32 +222,38 @@ def test_decoupled_ppo(rng, make_rollout):
     lag) it is plain PPO; on an older batch the clip is centred on the current
     weights (nothing clipped before they move, where plain PPO clips), the
     playing-to-proximal weight scales the policy loss, capped at IW_MAX, and
-    lag_kl reports how far apart the two are."""
-    from learn import IW_MAX, proximal_logp
+    lag_kl reports how far apart the two are (exactly, from the logits, 2026-12-19)."""
+    from learn import IW_MAX, proximal_logits
+    from model import key_logp
     batch = _health_batch(rng, make_rollout)
     torch.manual_seed(0)
     fresh = Policy()
     seqs = tuple(torch.as_tensor(batch[k]) for k in ("seq_idx", "seq_mask", "h0"))
     args0 = types.SimpleNamespace(**HEALTH_ARGS)
-    prox = proximal_logp(fresh, seqs, torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"]),
-                         torch.as_tensor(batch["keys"]), args0, torch.device("cpu")).numpy()
+    keys = torch.as_tensor(batch["keys"])
+    prox_logits = proximal_logits(fresh, seqs, torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"]),
+                                  len(keys), args0, torch.device("cpu"))
+    prox = key_logp(prox_logits, keys).numpy()
 
-    def after(logp, overlap, lr=1e-3):
+    def after(logp, overlap, lr=1e-3, logits=prox_logits):
         torch.manual_seed(0)
         policy = Policy()
         torch.manual_seed(1)
         args = types.SimpleNamespace(**{**HEALTH_ARGS, "overlap": overlap})
         upd = policy_update(policy, torch.optim.Adam(policy.parameters(), lr=lr), None,
-                            {**batch, "logp": logp}, args, torch.device("cpu"))
+                            {**batch, "logp": logp, "logits": logits.numpy()}, args, torch.device("cpu"))
         return [q.detach() for q in policy.parameters()], upd
 
     plain_w, plain = after(prox, False)
     dec_w, dec = after(prox, True)
     assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(plain_w, dec_w)), "no lag: plain PPO"
     assert dec["lag_kl"] == pytest.approx(0.0, abs=1e-7) and "lag_kl" not in plain
-    stale = prox - 0.3                       # played by weights that gave these actions less probability
-    _, plain = after(stale, False, lr=0.0)
-    _, dec = after(stale, True, lr=0.0)
+    # played by weights that gave the picked keys less probability: each picked key's logit
+    # moved 0.3 away from it
+    stale_logits = prox_logits - 0.3 * (2 * keys.float() - 1)
+    stale = key_logp(stale_logits, keys).numpy()
+    _, plain = after(stale, False, lr=0.0, logits=stale_logits)
+    _, dec = after(stale, True, lr=0.0, logits=stale_logits)
     assert plain["clipfrac"] == 1.0 and dec["clipfrac"] == 0.0
     assert dec["lag_kl"] > 0
     _, base = after(prox, True, lr=0.0)

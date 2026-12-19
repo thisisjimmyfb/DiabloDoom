@@ -45,6 +45,7 @@ def make_rollout(rng):
                 "act": rng.integers(0, len(ACTIONS), n_steps).tolist(),
                 "keys": rng.integers(0, 2 ** len(KEYS), n_steps).tolist(),
                 "logp": (-rng.random(n_steps)).tolist(), "rew": rew,
+                "logits": [rng.normal(0, 1, len(KEYS)).astype(np.float32) for _ in range(n_steps)],   # 2026-12-19
                 # the GRU's state at each SEQ_LEN-th step (2026-12-13), as run_rollouts keeps it
                 "h0": [rng.normal(0, 0.3, CORE).astype(np.float32) for _ in range(0, n_steps, SEQ_LEN)],
                 "tics": rng.integers(1, 40, n_steps).tolist(), "len": n_steps, "ret": float(sum(rew)),

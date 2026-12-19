@@ -21,7 +21,7 @@ from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_GRAY, DEFAULT_OBS_MAP
                    checkpoint_map_fine, DEFAULT_MAP_FINE, checkpoint_map_norm, DEFAULT_MAP_NORM, MAP_NORM_PREFIX, N_THREAT,
                    checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
                    convert_stack_weights, DEFAULT_OBS_OFFSETS,
-                   MAX_ENT, key_dist, key_entropy, key_logp, load_latest_checkpoint, load_optimizer_state,
+                   MAX_ENT, N_KEYS, key_dist, key_entropy, key_kl, key_logp, load_latest_checkpoint, load_optimizer_state,
                    load_policy_weights, unpack_keys,
                    load_weights, make_optimizer, restore_rng, CORE, SEQ_LEN)
 from env.env import GUN_NAMES  # noqa: E402  (model.py put env on sys.path)
@@ -252,6 +252,8 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
             "keys": np.concatenate([unpack_keys(torch.as_tensor(np.asarray(r["keys"], dtype=np.int64))).numpy()
                                     for r, _ in keep]),
             "logp": np.concatenate([np.asarray(r["logp"], dtype=np.float32) for r, _ in keep]),
+            # the keys' logits as the playing policy had them (2026-12-19): the exact KLs
+            "logits": np.concatenate([np.asarray(r["logits"], dtype=np.float32).reshape(-1, N_KEYS) for r, _ in keep]),
             "adv": np.concatenate([a for _, a in keep]).astype(np.float32),
             # chained rewards only: one-off ones are credited on their own step
             "ret": np.concatenate([value_targets(np.array(r["rew"]) - _rollout_return_oneoff(r), r["tics"], gamma_tic)
@@ -265,8 +267,15 @@ def proximal_logp(policy: Policy, seqs, obs, priv, act, args, device) -> torch.T
     """Decoupled PPO (2026-12-13, --overlap): the batch's log-probs under the
     weights at the update's start, the proximal policy its clip is centred on,
     through forward_seq as the epochs run it (the same precision)."""
+    return key_logp(proximal_logits(policy, seqs, obs, priv, len(act), args, device), act)
+
+
+def proximal_logits(policy: Policy, seqs, obs, priv, n: int, args, device) -> torch.Tensor:
+    """The batch's key logits [n, N_KEYS] under the weights at the update's start
+    (2026-12-19: proximal_logp's pass, its logits kept for the exact KLs)."""
     seq_idx, seq_mask, h0 = seqs
-    out = torch.empty(len(act), device=device)
+    # out = torch.empty(len(act), device=device)   (log-probs alone, before 2026-12-19)
+    out = torch.empty(n, N_KEYS, device=device)
     per_micro = max(1, (getattr(args, "micro_batch", 0) or args.minibatch) // SEQ_LEN)
     with torch.no_grad():
         for m0 in range(0, len(seq_idx), per_micro):
@@ -274,7 +283,8 @@ def proximal_logp(policy: Policy, seqs, obs, priv, act, args, device) -> torch.T
             sub = rows[mask]
             logits = policy.forward_seq(obs[rows].to(device, non_blocking=True), priv[rows].to(device, non_blocking=True),
                                         h0[m0:m0 + per_micro].to(device, non_blocking=True))[0][mask.to(device)]
-            out[sub.to(device)] = key_logp(logits, act[sub.to(device)])
+            # out[sub.to(device)] = key_logp(logits, act[sub.to(device)])   (before 2026-12-19)
+            out[sub.to(device)] = logits.float()
     return out
 
 
@@ -288,6 +298,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     threat = torch.as_tensor(batch["threat"], device=device) if "threat" in batch else None   # [n, N_THREAT] (2026-12-16)
     act = torch.as_tensor(batch["keys"], device=device)       # the keys (2026-11-28; ACTIONS indices before)
     old_lp = torch.as_tensor(batch["logp"], device=device)
+    old_logits = torch.as_tensor(batch["logits"], device=device)   # the playing policy's (2026-12-19)
     adv = torch.as_tensor(batch["adv"], device=device)
     ret = torch.as_tensor(batch["ret"], device=device)
     # --norm-adv: scale the batch's advantages to a standard deviation of 1
@@ -318,14 +329,21 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
         # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
         #                            old_lp, adv, ret, stats, gun)   (before decoupled PPO, 2026-12-13)
         prox_lp = None
+        center = old_logits                 # the distribution the clip is centred on, for approx_kl
         if getattr(args, "overlap", False):
-            prox_lp = proximal_logp(policy, seqs, obs, priv, act, args, device)
-            lr = prox_lp - old_lp
-            stats["lag_kl"] = [((lr.exp() - 1) - lr).mean().item()]
+            # prox_lp = proximal_logp(policy, seqs, obs, priv, act, args, device)
+            # lr = prox_lp - old_lp
+            # stats["lag_kl"] = [((lr.exp() - 1) - lr).mean().item()]   (a sampled estimate, before 2026-12-19)
+            center = proximal_logits(policy, seqs, obs, priv, n, args, device)
+            prox_lp = key_logp(center, act)
+            # KL(playing || proximal), exactly: every key's distribution, not the sampled action's ratio
+            stats["lag_kl"] = [key_kl(old_logits, center).mean().item()]
         # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
         #                            old_lp, adv, ret, stats, gun, prox_lp)   (before the threat head, 2026-12-16)
+        # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
+        #                            old_lp, adv, ret, stats, gun, prox_lp, threat)   (before the exact KL, 2026-12-19)
         nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
-                                   old_lp, adv, ret, stats, gun, prox_lp, threat)
+                                   old_lp, adv, ret, stats, gun, prox_lp, threat, center)
     finally:
         hook.remove()
     out = {k: float(np.mean(v)) for k, v in stats.items() if v}
@@ -386,7 +404,7 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
 
 
 def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, old_lp, adv, ret,
-                   stats, gun=None, prox_lp=None, threat=None) -> int:
+                   stats, gun=None, prox_lp=None, threat=None, center=None) -> int:
     """The epochs of policy_update(); returns the optimizer steps skipped for
     a non-finite loss or gradient norm (so a blow-up never reaches the
     weights). seqs: the batch's training sequences (seq_idx, seq_mask, h0;
@@ -394,7 +412,9 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
     --minibatch and --micro-batch count steps, SEQ_LEN a sequence.
     prox_lp (decoupled PPO, --overlap): the clip is centred on the proximal
     policy instead of the one that played, and the playing-to-proximal
-    importance weight (capped at IW_MAX) corrects for the batch being older."""
+    importance weight (capped at IW_MAX) corrects for the batch being older.
+    center: the logits [N, N_KEYS] the clip is centred on (the proximal policy's, or the
+    playing one's), for approx_kl, KL(center || current) exactly (2026-12-19)."""
     nonfinite = 0
     if prox_lp is not None:
         iw = (prox_lp - old_lp).exp().clamp(max=IW_MAX)
@@ -483,7 +503,8 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                 (w * loss).backward()
                 with torch.no_grad():
                     log_ratio = lp - old_lp[sub_idx]
-                    sums["kl"] += w * ((log_ratio.exp() - 1) - log_ratio).mean().item()
+                    # sums["kl"] += w * ((log_ratio.exp() - 1) - log_ratio).mean().item()   (sampled, before 2026-12-19)
+                    sums["kl"] += w * key_kl(center[sub_idx], logits).mean().item()
                     sums["clip"] += w * ((ratio - 1).abs() > args.clip).float().mean().item()
                 sums["pg"] += w * pg.item()
                 sums["v"] += w * v_loss.item()

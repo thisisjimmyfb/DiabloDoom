@@ -916,3 +916,22 @@ def test_convert_stack_weights_gray():
     still = torch.cat([frame[:, 1:]] * 4 + [frame], 1)        # depth 64, 16, 4, 1, then the current gray and depth
     b = new(torch.cat([still, mp], 1) if new.obs_map else still, priv)[0]
     assert torch.allclose(a, b, atol=1e-4)
+
+
+def test_key_kl_exact():
+    """key_kl (2026-12-19): KL(old || new) between per-key distributions, exactly -- the sum
+    over every key combination of p_old (log p_old - log p_new) -- zero for the same logits,
+    finite at extreme ones."""
+    import itertools
+
+    from model import N_KEYS, key_kl, key_logp
+    g = torch.Generator().manual_seed(0)
+    old, new = torch.randn(5, N_KEYS, generator=g) * 2, torch.randn(5, N_KEYS, generator=g) * 2
+    combos = torch.tensor(list(itertools.product((0.0, 1.0), repeat=N_KEYS)))
+    lo = torch.stack([key_logp(old[i].expand(len(combos), -1), combos) for i in range(5)])
+    ln = torch.stack([key_logp(new[i].expand(len(combos), -1), combos) for i in range(5)])
+    brute = (lo.exp() * (lo - ln)).sum(-1)
+    assert torch.allclose(key_kl(old, new), brute, atol=1e-5)
+    assert torch.allclose(key_kl(old, old), torch.zeros(5), atol=1e-7)
+    big = torch.full((1, N_KEYS), 40.0)
+    assert torch.isfinite(key_kl(big, -big)).all() and torch.isfinite(key_kl(-big, big)).all()

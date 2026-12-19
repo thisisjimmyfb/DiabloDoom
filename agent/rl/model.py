@@ -312,6 +312,16 @@ def key_entropy(logits: torch.Tensor) -> torch.Tensor:
     return key_dist(logits).entropy().sum(-1)
 
 
+def key_kl(old: torch.Tensor, new: torch.Tensor) -> torch.Tensor:
+    """KL(old || new) between two per-key distributions, exactly (2026-12-19, the user's: not a
+    sampled estimate): the keys are independent, so the sum of each key's Bernoulli KL, from
+    the logits (log-sigmoids: no overflow at large logits). [..., N_KEYS] -> [...]."""
+    old, new = old.float(), new.float()
+    ls = nn.functional.logsigmoid
+    p = torch.sigmoid(old)
+    return (p * (ls(old) - ls(new)) + (1 - p) * (ls(-old) - ls(-new))).sum(-1)
+
+
 def pack_keys(keys: torch.Tensor) -> torch.Tensor:
     """[N, N_KEYS] 0/1 -> one int a sample, bit i key i (rollout records)."""
     return (keys.long() << torch.arange(N_KEYS, device=keys.device)).sum(-1)

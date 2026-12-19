@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from env import ACTIONS
+from env import ACTIONS, KEYS
 from rollout import eval_delta_lines, sample_group_options
 from model import DEFAULT_OBS_FRAMES, WARMUP_ACTIONS
 
@@ -87,6 +87,7 @@ def test_reward_back():
     assert r["len"] == 4 and r["rew"] == [7.0, 1.0, 1.0, 1.0], r["rew"]
     assert r["rew_immediate"] == [6.0, 0.0, 0.0, 0.0] and r["step_terms"][0] == {"proj": 6.0}
     assert r["terms"] == {"proj": 6.0} and r["ret"] == 10.0
+    assert len(r["logits"]) == r["len"] and len(r["logits"][0]) == len(KEYS)   # the exact KLs' (2026-12-19)
 
 
 def test_keys_to_actions():
