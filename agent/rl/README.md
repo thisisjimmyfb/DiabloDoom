@@ -175,7 +175,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     `proj_miss_near` 0.25 of it; 2026-12-14): a near miss costs a quarter, a
     shot into a wall or the sky far from any monster all of it. `track` (+5 a step, one-off) pays
     each step before a shot that lands that kept the crosshair on the same
-    monster (the engine's `aim_streak`), credited back to those steps.
+    monster (the engine's `aim_streak`), credited back to those steps, at
+    most `track_tics` (6) of them a shot (2026-12-18: uncapped, a monster
+    held alive on the crosshair paid +5 a tic, and the policy held fire).
   - *The miss ramp* (2026-11-30, `train.py --miss-ramp` 100, `--miss-start`
     0.2): `aim_off` and `proj_miss` are paid at 0.2 of their value at update
     0, rising in a straight line to full at update 100

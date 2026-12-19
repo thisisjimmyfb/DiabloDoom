@@ -573,7 +573,11 @@ class RewardConfig:
     # paid for turning toward a monster behind before: only what followed (aim, kills).
     face: float = 0.015               # a 180-degree turn about 2.7
     face_reach: int = 1024            # EnvConfig.threat_dist's distance
-    track_tics: int = 0               # 0: no limit (late 2026-11-22); 10, then 6, earlier that day
+    # track_tics: int = 0               # 0: no limit (late 2026-11-22); 10, then 6, earlier that day   (until 2026-12-18)
+    # 6 again (2026-12-18, the user's): uncapped, a monster held alive on the crosshair paid
+    # +5 a tic (aim drill ~490-600 a rollout, ~20x a kill's scaled credit), so the policy
+    # held fire on real monsters, which die in a few hits, and fired in bursts.
+    track_tics: int = 6
     # Projectiles (2026-11-21): when a rocket, plasma bolt or BFG ball the
     # player fired is gone (the engine's proj_end), proj_hit for each monster
     # it damaged (direct or splash, once each: a rocket into 5 monsters pays
