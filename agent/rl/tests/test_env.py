@@ -1406,7 +1406,8 @@ def test_id_drill():
     if not wad.exists():
         pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000,
-                                id_scene_tics=10, id_door_tics=10))
+                                # id_scene_tics=10, id_door_tics=10))   (before key scenes, 2026-12-18)
+                                id_scene_tics=10, id_door_tics=10, id_key_tics=10))
     spots = []
     command = e.engine.command
 
@@ -1552,6 +1553,42 @@ def test_drill_high():
             assert info["high"] is None and "drill_high" not in info["state"]
         finally:
             e.close()
+
+
+@pytest.mark.game
+def test_id_key_scene():
+    """The id drill's key scenes (2026-12-18): SPOT KEY puts the player in sight of
+    one of the map's keys, id_key_dist off; walking straight on picks it up, which
+    pays key each time (the keys taken and put back every scene), ends the scene
+    early and counts in scenes; no key is paid without a scene's pickup."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    cfg = EnvConfig(engine=EngineConfig(warp="1 3", iwad=str(wad)), max_tics=100000, id_mix="key=1")
+    e = DiabloDoomEnv(cfg)
+    spots = []
+    command = e.engine.command
+
+    def logged(line):
+        d, ev = command(line)
+        spots.extend(x for x in ev if x.get("event") == "spot")
+        return d, ev
+    e.engine.command = logged
+    try:
+        e.reset(options={"seed": 5, "type": "id"})
+        pay, steps = 0.0, 4 * cfg.id_key_tics
+        for _ in range(steps):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS W"))
+            pay += info["terms"].get("key", 0)
+        ok = [s for s in spots if s.get("ok")]
+        assert ok and all(s["kind"] == "key" for s in ok)
+        assert all(cfg.id_key_dist[0] <= s["dist"] <= cfg.id_key_dist[1] for s in ok)
+        n, _, _, got = info["scenes"]["key"]
+        assert n == len(ok) and n > steps // cfg.id_key_tics, "a pickup ends the scene early"
+        assert got >= n - 1 and pay == pytest.approx(cfg.rewards.key * got)
+    finally:
+        e.close()
 
 
 @pytest.mark.game

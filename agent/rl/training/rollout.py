@@ -127,7 +127,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
         r["waypoints"] = list(r["end_info"].get("waypoints", [0, 0]))   # [set, reached]
         r["door_wp"] = list(r["end_info"].get("door_waypoints", [0, 0]))   # of them past a door (2026-11-24)
         r["shuts"] = int(r["end_info"].get("shuts", 0))   # steps whose USE shut a door (2026-12-01)
-        r["scenes"] = dict(r["end_info"].get("scenes") or {})   # the id drill: kind -> [scenes, USE, fire] (2026-11-30)
+        r["scenes"] = dict(r["end_info"].get("scenes") or {})   # the id drill: kind -> [scenes, USE, fire, key picked up] (2026-11-30; the last 2026-12-18)
         r["combat"] = list(r["end_info"].get("combat", [0, 0, 0, 0, 0]))   # [on, shots, hits, kills, damage]
         r["drill"] = bool(r["end_info"].get("drill"))     # the combat drill: the action mask
         r["type"] = r["end_info"].get("type")              # env.TYPES, None untyped

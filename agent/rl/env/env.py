@@ -124,7 +124,8 @@ DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 #             decoration (not to be shot; id_monster of them with the aim
 #             drill's monster too), a closed door (to be opened), an opening one (to
 #             be left), a switch (to be pressed), a plain wall (not to be used). The
-#             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss)
+#             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss);
+#             one of the map's keys (2026-12-18, to be picked up: key, each time).
 # TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")   (before the id drill, 2026-11-30)
 # DRILLS = ("aim", "proj", "melee", "waypoint")
 #   eval:     the eval drill (2026-12-18, the user's): eval.py's world as a drill -- the
@@ -816,7 +817,8 @@ class EnvConfig:
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"   (before mesh, 2026-12-09)
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,mesh=1"   (mesh scenes, id_mesh_monster 0.25 of them
     #                                                                   with a monster behind; to the fence drill later 2026-12-09)
-    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"
+    # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"   (before key scenes, 2026-12-18)
+    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2"
     id_monster: float = 0.1
     # id_decor_dist: tuple = (64, 256)
     # id_line_dist: tuple = (32, 96)
@@ -832,6 +834,12 @@ class EnvConfig:
     # (a door opens at 2 units a tic: about 30 tics before the player fits).
     id_door_past: float = 64.0
     id_door_tics: int = 105
+    # Key scenes (2026-12-18, the user's): one of the map's own keys id_key_dist
+    # units off, in sight, the player's keys taken and the map's put back first
+    # (the engine's SPOT KEY), so each pickup pays key again; id_key_tics to run
+    # to it, the scene ending at the pickup. A map without keys draws another kind.
+    id_key_dist: tuple = (64, 256)
+    id_key_tics: int = 70
     # The melee drill's (2026-11-24): the same, for fists and the chainsaw.
     # melee_drill_damage: int = 10
     melee_drill_damage: int = 100     # full damage (2026-11-25): at 10 % nothing died in 30 s, one approach a rollout
@@ -955,7 +963,7 @@ class DiabloDoomEnv(gym.Env):
         self._type, self._drill = None, False
         self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False   # the id drill
         self._scene_wp = None             # a door scene's waypoint, sent with the next action
-        self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, 0
+        self._scene_act, self._scene_stats, self._rseed = [0, 0, 0], {}, 0
         self._wp_clear = False
         self._wp_on, self._wp, self._wp_tic, self._wp_stats = False, None, -10 ** 9, [0, 0]   # waypoints (reset sets them)
         self._drill_wp = False               # an aim, proj or melee drill rollout with waypoints (EnvConfig.*_waypoint_share)
@@ -1187,7 +1195,7 @@ class DiabloDoomEnv(gym.Env):
         # damaging floors), 1x otherwise; the monster drills' own PLAYERHP wins.
         d, _ = self.engine.command(f"PLAYERHP {self.cfg.drill_player_hp if self._type == 'waypoint' else 1}")
         self._scene, self._scene_next, self._scene_i, self._jump = None, 0, 0, False
-        self._scene_act, self._scene_stats, self._rseed = [0, 0], {}, int(rng_seed)
+        self._scene_act, self._scene_stats, self._rseed = [0, 0, 0], {}, int(rng_seed)
         self._scene_wp = None
         self._combat_stats = [0, 0, 0, 0.0]   # shots, hits, kills, damage dealt (HP)
         self._dmg_share = 0.0                  # monster HP shares removed (paid at the end)
@@ -1333,6 +1341,9 @@ class DiabloDoomEnv(gym.Env):
         if self._scene is not None and sent:
             self._scene_act[0] += a in USES
             self._scene_act[1] += a in FIRES
+            if self._scene == "key" and d.get("keys", 0):   # picked up: the scene ends (2026-12-18)
+                self._scene_act[2] += 1
+                self._scene_next = self._tics + tics
         jump, self._jump = self._jump, False      # a SPOT teleport this step
         # (the door drill's DOORSPOT event handling, until 2026-11-29)
         if self._wp_pending:            # WAYPOINT RANDOM: the point the engine picked, if any
@@ -1889,21 +1900,24 @@ class DiabloDoomEnv(gym.Env):
     def _scene_close(self) -> None:
         """The id drill: the scene ending into its kind's stats."""
         if self._scene is not None:
-            st = self._scene_stats.setdefault(self._scene, [0, 0, 0])
+            # st = self._scene_stats.setdefault(self._scene, [0, 0, 0])   (before key scenes, 2026-12-18)
+            st = self._scene_stats.setdefault(self._scene, [0, 0, 0, 0])
             st[0] += 1
             st[1] += self._scene_act[0] > 0
             st[2] += self._scene_act[1] > 0
-        self._scene, self._scene_act = None, [0, 0]
+            st[3] += self._scene_act[2] > 0
+        self._scene, self._scene_act = None, [0, 0, 0]
 
     def _scene_summary(self) -> dict:
         """The scenes so far, the current one counted: kind -> [scenes, with a
-        USE, with a fire press]."""
+        USE, with a fire press, with the key picked up (key scenes, 2026-12-18)]."""
         out = {k: list(v) for k, v in self._scene_stats.items()}
         if self._scene is not None:
-            st = out.setdefault(self._scene, [0, 0, 0])
+            st = out.setdefault(self._scene, [0, 0, 0, 0])
             st[0] += 1
             st[1] += self._scene_act[0] > 0
             st[2] += self._scene_act[1] > 0
+            st[3] += self._scene_act[2] > 0
         return out
 
     def _scene_due(self) -> str | None:
@@ -1921,7 +1935,10 @@ class DiabloDoomEnv(gym.Env):
         mix = [(k, float(w)) for k, _, w in (p.partition("=") for p in cfg.id_mix.split(",") if p.strip())]
         kinds, weights = [k.strip() for k, _ in mix], np.array([w for _, w in mix])
         kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]
-        lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_line_dist
+        # lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_line_dist   (before key scenes, 2026-12-18)
+        lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_key_dist if kind == "key" else cfg.id_line_dist
+        if kind == "key":
+            self._keys = 0                # SPOT KEY takes the player's keys: a pickup pays key again
         cmd = f"DRILL OFF;SPOT {kind.upper()} {int(rng.integers(0, 2 ** 31))} {lo} {hi} {cfg.id_jitter}"
         monster = kind == "decor" and rng.random() < cfg.id_monster
         if monster:
@@ -1932,7 +1949,9 @@ class DiabloDoomEnv(gym.Env):
         # self._scene = "monster" if monster else "meshmonster" if mesh_monster else kind   (mesh scenes, 2026-12-09)
         self._scene = "monster" if monster else kind
         # self._scene_next = self._tics + cfg.id_scene_tics   (one length for every kind, before 2026-11-30)
-        self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen") else cfg.id_scene_tics)
+        # self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen") else cfg.id_scene_tics)   (before key scenes)
+        self._scene_next = self._tics + (cfg.id_door_tics if kind in ("door", "dooropen")
+                                         else cfg.id_key_tics if kind == "key" else cfg.id_scene_tics)
         self._jump = True
         return cmd
 

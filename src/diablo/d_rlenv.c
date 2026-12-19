@@ -37,6 +37,9 @@
 #include "d_waypoint.h"
 #include "am_map.h"
 #include "w_wad.h"
+#include "doomdata.h"
+#include "p_setup.h"
+#include "i_swap.h"
 #include "z_zone.h"
 
 boolean rlenv = false;
@@ -2951,14 +2954,22 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 //   HURT      the edge of a damaging floor (2026-12-04, the waypoint drill's):
 //             a two-sided line with a damaging floor on one side only, the spot
 //             on the safe side facing it -- to be walked around;
-//   FENCE     a see-through fence (RL_Fence; 2026-12-13, the fence-depth probe).
+//   FENCE     a see-through fence (RL_Fence; 2026-12-13, the fence-depth probe);
+//   KEY       one of the map's keys (2026-12-18), min..max units from it, in sight,
+//             a straight walk to it -- to be picked up. The player's keys are taken
+//             and every key of the map picked up put back first (RL_KeysReset).
 // Lines: min..max out along the front normal (up to a quarter of the length,
 // at most 24, to the side). Each spot standable, off damaging floors, a straight walk to
 // the object (no step up or drop of more than 24). A spot event: kind, ok,
 // line or thing (type), where, the distance, the candidates. False when none
 // has a spot.
-enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE };
-static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "fence" };
+// enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE };
+// static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "fence" };   (before KEY, 2026-12-18)
+enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE,
+       RL_SPOT_KEY };
+#define RL_SPOT_KINDS 8
+static const char *const rl_spot_names[RL_SPOT_KINDS] = { "decor", "door", "dooropen", "switch", "wall", "hurt",
+                                                          "fence", "key" };
 
 static unsigned RL_SpotRand(unsigned *r)
 {
@@ -3084,6 +3095,50 @@ static boolean RL_SpotLineOk(const line_t *li, int kind)
     return false;
 }
 
+static boolean RL_IsKey(mobjtype_t type)
+{
+    return type == MT_MISC4 || type == MT_MISC5 || type == MT_MISC6 || type == MT_MISC7 || type == MT_MISC8
+           || type == MT_MISC9;
+}
+
+// The key scenes' reset (2026-12-18): the player's keys taken, and each key the
+// map's THINGS lump places at this skill (single player) and no longer lying
+// there put back, so every key scene finds its keys and every pickup is a new one.
+// The keys put back in put[] (up to max), for RL_Spot to take away again when no
+// spot is found: the player may stand where one lies.
+static int RL_KeysReset(player_t *p, mobj_t **put_mo, int max)
+{
+    const mapthing_t *mt;
+    int lump, n, i, j, bit, put = 0;
+
+    for (i = 0; i < NUMCARDS; i++)
+        p->cards[i] = false;
+    if (maplumpinfo == NULL || (lump = W_CheckNumForName(maplumpinfo->name)) < 0)
+        return 0;
+    mt = W_CacheLumpNum(lump + ML_THINGS, PU_STATIC);
+    n = W_LumpLength(lump + ML_THINGS) / sizeof(mapthing_t);
+    bit = gameskill == sk_baby ? 1 : gameskill == sk_nightmare ? 4 : 1 << (gameskill - 1);
+    for (i = 0; i < n; i++)
+    {
+        int type = SHORT(mt[i].type), opt = SHORT(mt[i].options);
+        fixed_t x = SHORT(mt[i].x) << FRACBITS, y = SHORT(mt[i].y) << FRACBITS;
+        thinker_t *th;
+        boolean there = false;
+        for (j = 0; j < NUMMOBJTYPES; j++)
+            if (mobjinfo[j].doomednum == type)
+                break;
+        if (j == NUMMOBJTYPES || !RL_IsKey(j) || !(opt & bit) || (opt & 16))
+            continue;
+        for (th = thinkercap.next; th != &thinkercap && !there; th = th->next)
+            there = th->function.acp1 == (actionf_p1) P_MobjThinker && ((mobj_t *) th)->type == (mobjtype_t) j
+                    && abs(((mobj_t *) th)->x - x) < 8 * FRACUNIT && abs(((mobj_t *) th)->y - y) < 8 * FRACUNIT;
+        if (!there && put < max)
+            put_mo[put++] = P_SpawnMobj(x, y, ONFLOORZ, j);
+    }
+    W_ReleaseLumpNum(lump + ML_THINGS);
+    return put;
+}
+
 static boolean RL_SpotDecorOk(const mobj_t *th)
 {
     return (th->flags & MF_SOLID) && !(th->flags & (MF_SHOOTABLE | MF_SPECIAL | MF_COUNTKILL | MF_NOSECTOR
@@ -3137,12 +3192,21 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     player_t *p = &players[consoleplayer];
     mobj_t *mo = p->mo;
     unsigned r = seed * 2654435761u + 1;
-    int count = 0, i, dist = 0, n;
+    int count = 0, i, dist = 0, n, pickup, nput = 0;
+    mobj_t *put[16];
     boolean done = false;
 
-    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_FENCE)
+    // if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_FENCE)   (before KEY)
+    if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind >= RL_SPOT_KINDS)
         return false;
-    if (kind == RL_SPOT_DECOR)
+    if (kind == RL_SPOT_KEY)
+        nput = RL_KeysReset(p, put, 16);
+    // The spot checks (P_CheckPosition) touch what they cross: no pickups while
+    // they run (2026-12-18, the key scenes; a pickup on the way was taken before).
+    pickup = mo->flags & MF_PICKUP;
+    mo->flags &= ~MF_PICKUP;
+    // if (kind == RL_SPOT_DECOR)   (before KEY, 2026-12-18)
+    if (kind == RL_SPOT_DECOR || kind == RL_SPOT_KEY)
     {
         thinker_t *th;
         mobj_t **cand;
@@ -3151,7 +3215,10 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             n++;
         cand = malloc((n > 0 ? n : 1) * sizeof(mobj_t *));
         for (th = thinkercap.next; th != &thinkercap; th = th->next)
-            if (th->function.acp1 == (actionf_p1) P_MobjThinker && RL_SpotDecorOk((mobj_t *) th))
+            // if (th->function.acp1 == (actionf_p1) P_MobjThinker && RL_SpotDecorOk((mobj_t *) th))   (before KEY)
+            if (th->function.acp1 == (actionf_p1) P_MobjThinker
+                && (kind == RL_SPOT_KEY ? RL_IsKey(((mobj_t *) th)->type) && (((mobj_t *) th)->flags & MF_SPECIAL)
+                                        : RL_SpotDecorOk((mobj_t *) th)))
                 cand[count++] = (mobj_t *) th;
         for (i = count - 1; i > 0; i--)
         {
@@ -3164,7 +3231,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
         {
             mobj_t *t = cand[i];
             double cx = t->x / (double) FRACUNIT, cy = t->y / (double) FRACUNIT;
-            double rad = (t->radius + mo->radius) / (double) FRACUNIT + 4;
+            // double rad = (t->radius + mo->radius) / (double) FRACUNIT + 4;   (before KEY)
+            double rad = kind == RL_SPOT_KEY ? 0 : (t->radius + mo->radius) / (double) FRACUNIT + 4;   // a key: from its middle
             int a;
             for (a = 0; a < 4 && !done; a++)
             {
@@ -3236,6 +3304,10 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
         }
         free(cand);
     }
+    mo->flags |= pickup;
+    if (!done)
+        for (i = 0; i < nput; i++)
+            P_RemoveMobj(put[i]);       // no spot: not left where the player may stand
     if (!done)
         RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":0,\"n\":%d}", rl_spot_names[kind], count);
     return done;
@@ -3244,7 +3316,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
 int RL_SpotKind(const char *name)
 {
     int k;
-    for (k = 0; k < 7; k++)
+    // for (k = 0; k < 7; k++)   (before KEY)
+    for (k = 0; k < RL_SPOT_KINDS; k++)
         if (!strcasecmp(name, rl_spot_names[k]))
             return k;
     return -1;

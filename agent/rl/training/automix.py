@@ -15,7 +15,7 @@ their own best.
   shows); waypoint the
   share of waypoints reached; id the share of correct scene actions (USE at
   doors and switches, no USE at opening doors, walls and decorations, no fire
-  at decorations); eval (2026-12-18, the user's: navigation
+  at decorations; key scenes picked up); eval (2026-12-18, the user's: navigation
   and the player's HP) the share of route waypoints reached and the HP left at
   the end as a share of max HP, a rollout with a death scoring 0. A key's best decays by `decay` an update, so one lucky
   window doesn't set a bar that can never be met again. A best counts as at
@@ -69,8 +69,11 @@ FLOOR = {"hits": 1.0, "reach": 0.1, "rocket_range": 0.1, "plasma_range": 0.1, "b
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("decor", "use", False), ("decor", "fire", False),
 #             ("mesh", "fire", False))    (mesh scenes, 2026-12-09; to the fence drill later that day)
+# ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
+#             ("decor", "use", False), ("decor", "fire", False))    (until the key scenes, 2026-12-18)
 ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
-            ("decor", "use", False), ("decor", "fire", False))    # USE on a plain wall is free since 2026-12-04
+            ("decor", "use", False), ("decor", "fire", False),    # USE on a plain wall is free since 2026-12-04
+            ("key", "got", True))
 
 
 def env_key(r: dict) -> str:
@@ -118,6 +121,7 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
                 c[f"{kind}_n"] = c.get(f"{kind}_n", 0) + v[0]
                 c[f"{kind}_use"] = c.get(f"{kind}_use", 0) + v[1]
                 c[f"{kind}_fire"] = c.get(f"{kind}_fire", 0) + v[2]
+                c[f"{kind}_got"] = c.get(f"{kind}_got", 0) + (v[3] if len(v) > 3 else 0)   # key scenes (2026-12-18)
     return out
 
 

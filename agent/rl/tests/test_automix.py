@@ -41,6 +41,9 @@ def test_key_values():
     (right, n), = key_values("id", one["id"]).values()
     # assert right == pytest.approx((1.0 + 0.75 + 1.0 + 0.5) / 4) and n == 1   (wall USE counted until 2026-12-04)
     assert right == pytest.approx((1.0 + 1.0 + 0.5) / 3) and n == 1   # a plain wall's USE is free: not counted
+    key = drill_counts(recs("id", n=1, scenes={"door": [4, 4, 0, 0], "key": [4, 0, 0, 1]}))["id"]
+    (right, _), = key_values("id", next(iter(key.values()))).values()
+    assert right == pytest.approx((1.0 + 0.25) / 2)   # key scenes (2026-12-18): right when the key was picked up
 
 
 def test_eval_drill_keys():

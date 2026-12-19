@@ -334,8 +334,9 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     straight on from the spot (`id_door_past`, touch only), so going through
     pays `waypoint` and the approach terms. A group's rollouts get
     the same scenes; the log's `scenes` counts them by kind [scenes, with a USE,
-    with a fire press], and `shuts` (every rollout) the steps whose USE shut a
-    door (paid into `mechanism`).
+    with a fire press, with the key taken], and `shuts` (every rollout) the steps whose USE shut a
+    door (paid into `mechanism`). Key scenes (2026-12-18): one of the map's own
+    keys 64-256 units off, 2 s to take it.
   - `mixed` (rotating maps, monsters and waypoints).
   - Removed: `maze` (2026-12-18: rotating maps, monsters hidden, no
     waypoints), `combat` (2026-11-24) and `door` (2026-11-29: the policy opened
