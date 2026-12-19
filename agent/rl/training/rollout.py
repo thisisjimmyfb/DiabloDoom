@@ -189,12 +189,16 @@ def write_rollout_log(f, recs: list[dict], options: list[dict], labels: list[str
     frontier did for each row's map ("frontier": saved / exit / stale /
     kept, and "picked" on the rollout it saved or that exited)."""
     rows = rollout_log_rows(recs, options, labels, **common)
-    if frontier is not None:
-        for row, lab in zip(rows, frontier.labels):
-            last = frontier.last.get(lab)
+    # if frontier is not None:   (one Frontier over the first rows, before the eval drill's, 2026-12-18)
+    #     for row, lab in zip(rows, frontier.labels):
+    # frontier: a Frontier over the first rows, or [(Frontier, the row its env 0 is)].
+    fronts = [] if frontier is None else frontier if isinstance(frontier, list) else [(frontier, 0)]
+    for front, base in fronts:
+        for k, (row, lab) in enumerate(zip(rows[base:], front.labels)):
+            last = front.last.get(lab) if lab is not None else None
             if last:
                 row["frontier"] = last["result"]
-                if last.get("env") == row["env"]:
+                if last.get("env") == k:
                     row["picked"] = True
                 if "stale" in last:
                     row["stale"] = last["stale"]
@@ -239,7 +243,7 @@ EVAL_SEED_STRIDE = 6
 
 
 def heldout_eval(vec: GroupVecEnv, labels: list[str], policy: Policy, device: torch.device,
-                 eval_type: str = "maze") -> dict:
+                 eval_type: str = "mixed") -> dict:   # "maze" before 2026-12-18 (the type removed)
     # Fixed starts (env i seed EVAL_SEED_STRIDE * i, no warm-up) and a fixed action-sampling seed,
     # so evals are comparable over time: the same weights play the same
     # games. The RNG is forked, so training's own RNG stream is untouched.

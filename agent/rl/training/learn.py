@@ -649,6 +649,8 @@ def train_metrics(recs: list[dict], n_groups: int, collapsed: int) -> dict:
         m["frontier_share"] = float(np.mean([bool(r.get("frontier")) for r in recs]))
     if recs and recs[0].get("frontier_saved"):
         m["frontier_saved"] = recs[0]["frontier_saved"]
+    if recs and recs[0].get("eval_frontier_saved"):      # the eval drill's (2026-12-18)
+        m["eval_frontier_saved"] = recs[0]["eval_frontier_saved"]
     if recs and recs[0].get("groups"):
         m["groups"] = recs[0]["groups"]       # the maps the groups played (MapRotation)
     labels = sorted({r["iwad"] for r in recs if "iwad" in r})

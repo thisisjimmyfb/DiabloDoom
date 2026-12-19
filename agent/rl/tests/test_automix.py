@@ -38,6 +38,17 @@ def test_key_values():
     assert right == pytest.approx((1.0 + 1.0 + 0.5) / 3) and n == 1   # a plain wall's USE is free: not counted
 
 
+def test_eval_drill_keys():
+    """The eval drill (2026-12-18): reach (route waypoints reached / set) and hp (the
+    HP left at the end over max HP, a rollout with a death scoring 0)."""
+    def rec(hp, deaths, wp):
+        return {"type": "eval", "map": "DOOM:1 1", "gun": 1, "waypoints": list(wp), "deaths": deaths,
+                "end_info": {"state": {"hp": hp, "hp_max": 200}}}
+    c = drill_counts([rec(100, 0, (4, 3)), rec(200, 1, (6, 1))])["eval"]
+    vals = key_values("eval", next(iter(c.values())))
+    assert vals == {"reach": (pytest.approx(0.4), 2), "hp": (pytest.approx(0.25), 2)}
+
+
 def make(**kw):
     kw = {"window": 2, "every": 1, "decay": 1.0, "min_rollouts": 1, **kw}
     return AutoMix({"aim": 1, "proj": 1, "melee": 1}, 5, **kw)

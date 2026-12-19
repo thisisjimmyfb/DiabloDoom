@@ -1437,6 +1437,65 @@ def test_id_drill():
 
 
 @pytest.mark.game
+def test_eval_drill():
+    """The eval drill (2026-12-18): the map's own monsters shown, no drill monster,
+    no sector marked visited, a gun, and a route of waypoints (eval's WAYPOINTS ROUTE)."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=525, waypoints=True))
+    sent = []
+    command = e.engine.command
+
+    def logged(line):
+        sent.extend(c.strip() for c in line.split(";"))
+        return command(line)
+    e.engine.command = logged
+    try:
+        _, info = e.reset(options={"type": "eval", "seed": 4})
+        assert "MONSTERS SHOW" in sent and not any(c.startswith(("DRILL ON", "VISIT ")) for c in sent)
+        assert any(c.startswith("GIVEGUN") for c in sent)
+        for _ in range(70):
+            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS W"))
+        assert any(c.startswith("WAYPOINTS ROUTE") for c in sent) and info["waypoints"][0] >= 1
+        assert info["type"] == "eval" and info["combat"][0] == 1
+    finally:
+        e.close()
+
+
+@pytest.mark.game
+def test_eval_drill_frontier_slot():
+    """The eval drill's frontier slot (2026-12-18, model.EVAL_FRONTIER_SLOT): a progress
+    save installed there is where a reset from it starts, its visited list replayed;
+    slot 4 still loads the map start."""
+    from pathlib import Path
+
+    from model import EVAL_FRONTIER_SLOT, SAVE_SLOT
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=525, waypoints=True))
+    try:
+        _, info = e.reset(options={"type": "eval", "seed": 4})
+        x0 = (info["state"]["x"], info["state"]["y"])
+        for _ in range(60):
+            _, _, _, _, info = e.step(ACTIONS.index("PRESS W"))
+        here = (info["state"]["x"], info["state"]["y"])
+        assert np.hypot(here[0] - x0[0], here[1] - x0[1]) > 64, "walked off the start"
+        data, vis = e.save_state(SAVE_SLOT), e.visited()
+        assert data is not None
+        e.install_state(EVAL_FRONTIER_SLOT, data, vis)
+        _, info = e.reset(options={"type": "eval", "seed": 4, "slot": EVAL_FRONTIER_SLOT})
+        assert np.hypot(info["state"]["x"] - here[0], info["state"]["y"] - here[1]) < 2
+        assert info["state"]["sectors"] >= bin(int(vis, 16)).count("1") > 0
+        _, info = e.reset(options={"type": "eval", "seed": 4})
+        assert (info["state"]["x"], info["state"]["y"]) == x0, "slot 4: the map start"
+    finally:
+        e.close()
+
+
+@pytest.mark.game
 def test_id_door_waypoint():
     """The id drill's door scenes (2026-11-30): a waypoint id_door_past units past
     the door's line, straight on from the spot, drawn with the next action; USE
@@ -2276,7 +2335,8 @@ def test_waypoint_drill_hurt():
             got.append((spots[-1]["x"], spots[-1]["y"]))
             hp_wp = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
         assert got[0] == got[1], "one seed, one spot"
-        e.reset(options={"seed": 5, "type": "maze"})
+        # e.reset(options={"seed": 5, "type": "maze"})   (the maze type removed 2026-12-18)
+        e.reset(options={"seed": 5, "type": "mixed"})
         hp_maze = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
         assert hp_wp == hp_maze * e.cfg.drill_player_hp, (hp_wp, hp_maze)
         e.cfg.drill_hurt_share = 0.0

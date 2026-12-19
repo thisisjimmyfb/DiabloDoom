@@ -127,8 +127,16 @@ DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 #             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss)
 # TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")   (before the id drill, 2026-11-30)
 # DRILLS = ("aim", "proj", "melee", "waypoint")
-TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")
-DRILLS = ("aim", "proj", "melee", "waypoint", "id")
+#   eval:     the eval drill (2026-12-18, the user's): eval.py's world as a drill -- the
+#             map's own monsters from the map start or its frontier (train.py, slot 3), any gun, a route of waypoints
+#             (eval's WAYPOINTS ROUTE) to the rooms not yet visited (none marked visited);
+#             a death respawns, no goal ends it.
+# TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")   (before the eval drill, 2026-12-18)
+# TYPES = ("aim", "proj", "melee", "waypoint", "id", "eval", "maze", "mixed")   (maze removed later 2026-12-18, the user's:
+#                                                                               the eval drill's frontier covers its ground)
+TYPES = ("aim", "proj", "melee", "waypoint", "id", "eval", "mixed")
+# DRILLS = ("aim", "proj", "melee", "waypoint", "id")   (before the eval drill, 2026-12-18)
+DRILLS = ("aim", "proj", "melee", "waypoint", "id", "eval")
 
 
 def replay_dir_name(iwad: str | None, warp: str) -> str:
@@ -1073,7 +1081,8 @@ class DiabloDoomEnv(gym.Env):
         if self._type is None:
             self._combat_on = (int(rng_seed) * 40503 + 7919) % 1000 / 1000.0 < self.cfg.combat
         else:
-            self._combat_on = self._type == "mixed"
+            # self._combat_on = self._type == "mixed"   (before the eval drill, 2026-12-18)
+            self._combat_on = self._type in ("mixed", "eval")
         d, _ = self.engine.command("MONSTERS SHOW" if self._combat_on else "MONSTERS HIDE")
         if self.cfg.give_gun:
             # A random gun equipped (2026-11-18; the engine's GIVEGUN), the
@@ -1217,12 +1226,13 @@ class DiabloDoomEnv(gym.Env):
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "door", "mixed")   (the door drill, until 2026-11-29)
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")   (before the proj drill's, 2026-12-05)
-            self._wp_on = self.cfg.waypoints and (self._type in ("waypoint", "mixed") or self._drill_wp)
+            # self._wp_on = self.cfg.waypoints and (self._type in ("waypoint", "mixed") or self._drill_wp)   (before the eval drill)
+            self._wp_on = self.cfg.waypoints and (self._type in ("waypoint", "mixed", "eval") or self._drill_wp)
         # The waypoint drill: no limit, the next one at once.
         # endless = self._type in ("waypoint", "door")
         endless = self._type == "waypoint" or (   # "door" too until 2026-11-29
             self._type == "mixed" and self.cfg.mixed_waypoint_place == "frontier") or (
-            self._type is None and self.cfg.waypoint_place == "corner") or self._drill_wp
+            self._type is None and self.cfg.waypoint_place == "corner") or self._drill_wp or self._type == "eval"
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
@@ -1995,9 +2005,10 @@ class DiabloDoomEnv(gym.Env):
 
     def _route_mode(self) -> bool:
         """This rollout's waypoints are an engine route (WAYPOINTS ROUTE, 2026-11-29):
-        untyped with waypoint_place "corner" (eval's), or the waypoint drill with
+        untyped with waypoint_place "corner" (eval's), the eval drill (2026-12-18), or the waypoint drill with
         drill_waypoint_place "route"."""
-        return ((self._type is None and self.cfg.waypoint_place == "corner")
+        # (before the eval drill, 2026-12-18: untyped or the waypoint drill only)
+        return ((self._type is None and self.cfg.waypoint_place == "corner") or self._type == "eval"
                 or (self._type == "waypoint" and self.cfg.drill_waypoint_place == "route"))
 
     @staticmethod

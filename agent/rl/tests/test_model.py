@@ -123,6 +123,24 @@ def _end(ret, mode="EXPLORE", death=False, exit=False, gained=1, key=False, hp=1
                                                  "hurt_trapped": trapped}}}
 
 
+def test_frontier_start_slot():
+    """The eval drill's frontier (2026-12-18): starts kept in and loaded from its own
+    slot (EVAL_FRONTIER_SLOT), never slot 4 (the map start the other drills load);
+    envs given as None (another drill's groups) neither save nor start from it; a
+    group come to a map with a frontier (assign) gets it installed."""
+    from model import EVAL_FRONTIER_SLOT
+    vec = _FakeVec(4)
+    f = Frontier(True, [(None, "1 1")] * 2 + [None] * 2, start_slot=EVAL_FRONTIER_SLOT)
+    saved = f.update(vec, [_end(1), _end(3), _end(9), _end(9)])
+    assert saved == {"default_1_1": 3}
+    assert [s.get(EVAL_FRONTIER_SLOT, (None,))[0] for s in vec.store] == [b"save-of-env1"] * 2 + [None] * 2
+    assert all(FRONTIER_SLOT not in s for s in vec.store), "slot 4 stays the map start"
+    opts = f.options([{"seed": 0} for _ in range(4)], 2)
+    assert [o.get("slot") for o in opts] == [EVAL_FRONTIER_SLOT] * 2 + [None] * 2
+    f.assign(vec, [(None, "1 1")] * 4, [2, 3])            # the second group turns eval drill on that map
+    assert [s.get(EVAL_FRONTIER_SLOT, (None,))[0] for s in vec.store] == [b"save-of-env1"] * 4
+
+
 def test_frontier(tmp_path):
     """Frontier starts: each map's best live, exploring, non-exit rollout
     is saved and copied to that map's instances (never to disk: a new run
@@ -495,7 +513,10 @@ def test_parse_mix():
     from model import parse_mix
     from env.env import TYPES
     # (the full dicts, before the id drill joined TYPES, 2026-11-30: every type, from TYPES)
-    assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == dict(dict.fromkeys(TYPES + ("auto",), 0), aim=2, waypoint=2, maze=2, mixed=2)
+    # assert parse_mix("aim=2,waypoint=2,maze=2,mixed=2") == ...   (the maze type removed 2026-12-18)
+    assert parse_mix("aim=2,waypoint=2,mixed=2") == dict(dict.fromkeys(TYPES + ("auto",), 0), aim=2, waypoint=2, mixed=2)
+    with pytest.raises(SystemExit):
+        parse_mix("maze=2")
     assert parse_mix("waypoint=8") == dict(dict.fromkeys(TYPES + ("auto",), 0), waypoint=8)
     assert parse_mix("melee=4,aim=4")["aim"] == 4
     assert parse_mix("proj=8")["proj"] == 8

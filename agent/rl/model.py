@@ -641,7 +641,7 @@ def load_optimizer_state(opt: torch.optim.Optimizer, state: dict) -> None:
 
 
 def parse_mix(text: str) -> dict[str, int]:
-    """--mix "aim=2,waypoint=2,maze=2,mixed=2" -> {type: groups}, every
+    """--mix "aim=2,waypoint=2,mixed=2" -> {type: groups}, every
     type of env.TYPES present (0 when left out), and "auto" (2026-12-01): the
     drill groups train.py's automix moves between the drills in the mix."""
     from env.env import TYPES
@@ -1028,7 +1028,7 @@ def add_env_args(p) -> None:
     # p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=2,maze=1,mixed=2",   # the combat drill's 3 groups to aim, proj, melee (2026-11-24)
     # p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=1,maze=2,mixed=2",   # late 2026-11-24
     p.add_argument("--mix", default="aim=1,proj=1,melee=1,waypoint=1,mixed=4",   # 2026-11-29: no maze (its 2 groups to mixed)
-                   help="groups per rollout type (2026-11-20; env.TYPES), adding up to --groups (whose default becomes their sum): aim (2026-11-22: the aim drill: one monster ahead at a time, every sector visited from the start, a hitscan gun (pistol, shotgun, chaingun or super shotgun) and a monster that never attacks and takes EnvConfig.aim_drill_damage (10) %% damage; it rotates over the training maps, --maps ('all' for every map), not the drill maps), proj (2026-11-23: the proj drill: a rocket launcher, plasma gun or BFG, 10 monsters 384-1280 units off in any direction that never attack but chase, EnvConfig.proj_drill_damage (10) %% damage, the player's own splash too; it rotates over PROJ_MAPS, the maps with open space at the start, minus the eval maps), waypoint (the waypoint drill: every map, endless waypoints in view, frequent practice items), melee (2026-11-24: the melee drill: the aim drill's world and maps with fists or the chainsaw), id (2026-11-30: scenes in front of map objects), maze (the rotating maps, monsters hidden, no waypoints), mixed (the rotating maps, monsters and waypoints). The drills (the combat drill removed 2026-11-24) rotate over their maps every --rotate-every batches, always start at the map start and end only on the exit or --drill-tics (a death respawns at once at the map start with the same gun, 2026-11-22; it ended them before); maze and mixed rotate over the maps with the frontier and tic budget. Every type has the same reward function. auto=N (2026-12-01, automix.py): N more drill groups moved update by update to the drills (those in --mix) furthest below their own best. E.g. waypoint=8: the waypoint drill alone")
+                   help="groups per rollout type (2026-11-20; env.TYPES), adding up to --groups (whose default becomes their sum): aim (2026-11-22: the aim drill: one monster ahead at a time, every sector visited from the start, a hitscan gun (pistol, shotgun, chaingun or super shotgun) and a monster that never attacks and takes EnvConfig.aim_drill_damage (10) %% damage; it rotates over the training maps, --maps ('all' for every map), not the drill maps), proj (2026-11-23: the proj drill: a rocket launcher, plasma gun or BFG, 10 monsters 384-1280 units off in any direction that never attack but chase, EnvConfig.proj_drill_damage (10) %% damage, the player's own splash too; it rotates over PROJ_MAPS, the maps with open space at the start, minus the eval maps), waypoint (the waypoint drill: every map, endless waypoints in view, frequent practice items), melee (2026-11-24: the melee drill: the aim drill's world and maps with fists or the chainsaw), id (2026-11-30: scenes in front of map objects), eval (2026-12-18: eval.py's world as a drill: the training maps from their start with their own monsters, any gun, a route of waypoints), mixed (the rotating maps, monsters and waypoints; maze, the rotating maps with monsters hidden and no waypoints, removed 2026-12-18). The drills (the combat drill removed 2026-11-24) rotate over their maps every --rotate-every batches, always start at the map start and end only on the exit or --drill-tics (a death respawns at once at the map start with the same gun, 2026-11-22; it ended them before); mixed rotates over the maps with the frontier and tic budget, and the eval drill keeps a frontier of its own (2026-12-18). Every type has the same reward function. auto=N (2026-12-01, automix.py): N more drill groups moved update by update to the drills (those in --mix) furthest below their own best. E.g. waypoint=8: the waypoint drill alone")
     # p.add_argument("--drill-tics", type=int, default=1050,   (30 s, before 2026-11-26)
     p.add_argument("--drill-tics", type=int, default=525,
                    help="a drill rollout's limit in game tics (combat, aim, proj, melee, waypoint and door; default 15 s; 30 s before 2026-11-26)")
@@ -1088,6 +1088,10 @@ def add_env_args(p) -> None:
 FRONTIER_SLOT = 4
 SAVE_SLOT = 5
 FRONTIER_HP = 0.8   # a progress save needs this share of max HP (2026-11-19)
+# The eval drill's frontier (2026-12-18): its starts in slot 3, the one manual slot
+# left (0-2 are the Diablo autosaves), so slot 4 stays the map start every other
+# drill on the same game loads; its progress saves go through slot 5 like the rest.
+EVAL_FRONTIER_SLOT = 3
 
 
 class Frontier:
@@ -1114,17 +1118,27 @@ class Frontier:
     dead end) clear the map's frontier, and so does a rollout reaching
     the exit (the level is done): slot 4 holds the map start again for
     the next batch. Every rollout of the batch still runs to its own
-    end; an exit stops none of the others."""
+    end; an exit stops none of the others.
 
-    def __init__(self, enabled: bool, env_pairs: list, tag: str = "train", patience: int = 5):
-        self.enabled, self.tag, self.patience = enabled, tag, patience
-        self.labels = [f"{iwad_label(w)}_{m.replace(' ', '_')}" for w, m in env_pairs]
+    start_slot (2026-12-18): the slot the starts are kept in and loaded from (the
+    eval drill's EVAL_FRONTIER_SLOT); an env_pairs entry None (a drill group of
+    another type) is no part of it."""
+
+    # def __init__(self, enabled: bool, env_pairs: list, tag: str = "train", patience: int = 5):   (before start_slot)
+    def __init__(self, enabled: bool, env_pairs: list, tag: str = "train", patience: int = 5,
+                 start_slot: int = FRONTIER_SLOT):
+        self.enabled, self.tag, self.patience, self.start_slot = enabled, tag, patience, start_slot
+        self.labels = self._labels(env_pairs)
         self.data: dict[str, bytes] = {}
         self.visited: dict[str, str | None] = {}
         self.stale: dict[str, int] = {}
         # What the last update did per map, for the rollout log:
         # {label: {"result": saved|exit|stale|kept, "env": i, "stale": n}}.
         self.last: dict[str, dict] = {}
+
+    @staticmethod
+    def _labels(env_pairs: list) -> list[str | None]:
+        return [f"{iwad_label(p[0])}_{p[1].replace(' ', '_')}" if p is not None else None for p in env_pairs]
 
     def _envs(self, label: str) -> list[int]:
         return [i for i, l in enumerate(self.labels) if l == label]
@@ -1133,11 +1147,11 @@ class Frontier:
         """The envs now play env_pairs (MapRotation): the moved envs get
         their new map's frontier (kept per map while other maps have their
         turn, so a map picks up where it was left)."""
-        self.labels = [f"{iwad_label(w)}_{m.replace(' ', '_')}" for w, m in env_pairs]
-        for label in set(self.labels[i] for i in moved):
+        self.labels = self._labels(env_pairs)
+        for label in set(self.labels[i] for i in moved) - {None}:
             idx = [i for i in moved if self.labels[i] == label]
             if label in self.data:
-                vec.call(idx, "install_state", (FRONTIER_SLOT, self.data[label], self.visited.get(label)))
+                vec.call(idx, "install_state", (self.start_slot, self.data[label], self.visited.get(label)))
 
     def options(self, options: list[dict], G: int) -> list[dict]:
         """Start every group (all G members alike) on a map with a
@@ -1146,7 +1160,7 @@ class Frontier:
         for g in range(len(options) // G):
             if self.enabled and self.labels[g * G] in self.data:
                 for o in options[g * G:(g + 1) * G]:
-                    o["slot"] = FRONTIER_SLOT
+                    o["slot"] = self.start_slot
                     o["frontier"] = True
         return options
 
@@ -1160,7 +1174,7 @@ class Frontier:
         if not self.enabled:
             return {}
         saved = {}
-        for label in sorted(set(self.labels)):
+        for label in sorted(set(self.labels) - {None}):
             idx = self._envs(label)
             if any(recs[i]["exit"] for i in idx):
                 self._clear(vec, label, idx)
@@ -1196,7 +1210,7 @@ class Frontier:
             self.data[label], self.visited[label], self.stale[label] = data, visited, 0
             self.last[label] = {"result": "saved", "env": best}
             vec.call(idx, "install_state", (SAVE_SLOT, data, visited))   # the new progress in 5...
-            vec.call(idx, "swap_slots", (FRONTIER_SLOT, SAVE_SLOT))     # ...becomes the start in 4
+            vec.call(idx, "swap_slots", (self.start_slot, SAVE_SLOT))   # ...becomes the start in 4 (start_slot)
             saved[label] = round(recs[best]["ret"], 2)
         return saved
 
@@ -1217,7 +1231,7 @@ class Frontier:
         self.visited.pop(label, None)
         if label in self.data:
             del self.data[label]
-            vec.call(idx, "install_state", (FRONTIER_SLOT, None))
+            vec.call(idx, "install_state", (self.start_slot, None))
 
 
 class TicBudget:

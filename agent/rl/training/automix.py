@@ -14,7 +14,9 @@ their own best.
   shows); waypoint the
   share of waypoints reached; id the share of correct scene actions (USE at
   doors and switches, no USE at opening doors, walls and decorations, no fire
-  at decorations). A key's best decays by `decay` an update, so one lucky
+  at decorations); eval (2026-12-18, the user's: navigation
+  and the player's HP) the share of route waypoints reached and the HP left at
+  the end as a share of max HP, a rollout with a death scoring 0. A key's best decays by `decay` an update, so one lucky
   window doesn't set a bar that can never be met again. A best counts as at
   least the key's `FLOOR` (2026-12-01), so a value near zero reads as
   collapsed, not as noise against a best near zero (id's right
@@ -47,8 +49,10 @@ PROJ_GUNS = ("rocket", "plasma", "bfg")
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1}   (until 2026-12-04)
 # FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
 #          "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1}   (until 2026-12-10)
+# FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
+#        "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0}   (before the eval drill's hp, 2026-12-18)
 FLOOR = {"hits": 1.0, "rocket": 1.0, "plasma": 1.0, "bfg": 1.0, "reach": 0.1,
-         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0}
+         "rocket_range": 0.1, "plasma_range": 0.1, "bfg_range": 0.1, "right": 1.0, "hp": 0.1}
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
 #             ("wall", "use", False), ("decor", "use", False), ("decor", "fire", False))   (until 2026-12-04)
 # ID_RIGHT = (("door", "use", True), ("switch", "use", True), ("dooropen", "use", False),
@@ -85,10 +89,15 @@ def drill_counts(recs: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
                 band = r.get("band_stats") or [0, 0]
                 c[f"{g}_seen"] = c.get(f"{g}_seen", 0) + band[0]
                 c[f"{g}_band"] = c.get(f"{g}_band", 0) + band[1]
-        elif t == "waypoint":
+        # elif t == "waypoint":   (before the eval drill, 2026-12-18)
+        elif t in ("waypoint", "eval"):
             wp = r.get("waypoints") or [0, 0]
             c["set"] = c.get("set", 0) + wp[0]
             c["reached"] = c.get("reached", 0) + wp[1]
+            if t == "eval":
+                s = (r.get("end_info") or {}).get("state") or {}
+                hp = 0.0 if r.get("deaths") else max(s.get("hp", 0), 0) / max(s.get("hp_max") or 100, 1)
+                c["hp"] = c.get("hp", 0) + min(hp, 1.0)
         elif t == "id":
             for kind, v in (r.get("scenes") or {}).items():
                 c[f"{kind}_n"] = c.get(f"{kind}_n", 0) + v[0]
@@ -110,6 +119,10 @@ def key_values(t: str, c: dict[str, float]) -> dict[str, tuple[float, float]]:
         return out
     if t == "waypoint":
         return {"reach": (c.get("reached", 0) / c["set"], n)} if c.get("set") else {}
+    if t == "eval":
+        out = {"reach": (c.get("reached", 0) / c["set"], n)} if c.get("set") else {}
+        out.update({"hp": (c.get("hp", 0) / n, n)} if n else {})
+        return out
     if t == "id":
         parts = []
         for kind, act, want in ID_RIGHT:

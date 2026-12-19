@@ -128,7 +128,7 @@ def test_iwads(tmp_path):
     if not all(w.exists() for w in iwads):
         pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD and wad/UltimateDoom/DOOM.WAD")
     run_dir = tmp_path / "run"
-    o = train(run_dir, "--iwads", *map(str, iwads), "--groups", "2", "--mix", "maze=1,mixed=1", "--maps", "1 1",
+    o = train(run_dir, "--iwads", *map(str, iwads), "--groups", "2", "--mix", "mixed=2", "--maps", "1 1",
               "--iterations", "1", "--eval-every", "1", "--capture-envs", "0")
     assert "FREEDOOM1:1 1" in o and "DOOM:1 1" in o, "each IWAD gets a group"
     (m,) = metrics(run_dir, "train")

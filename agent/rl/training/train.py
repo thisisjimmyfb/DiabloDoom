@@ -42,7 +42,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
-from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, capture_dirs, capture_group_dirs, check_slots, proj_pairs, waypoint_pairs,
+from model import (Frontier, MapRotation, TicBudget, add_env_args, all_pairs, EVAL_FRONTIER_SLOT, capture_dirs, capture_group_dirs, check_slots, proj_pairs, waypoint_pairs,
                    load_policy_weights, parse_mix, CORE, SEQ_LEN, SEQ_BF16,
                    FREE_CORES, available_cores, default_groups, env_label, miss_scale, move_groups,
                    pick_eval_maps, resolve_maps,
@@ -86,10 +86,11 @@ def parse_args():
                    help="comma-separated rollout types (e.g. waypoint,id) whose first group records instead: "
                         "--capture-envs of its envs (1 when 0) into <run-dir>/replays/<type>/<IWAD>_<map>/ "
                         "(2026-12-03; --capture-envs alone takes the first envs of each IWAD, the first groups)")
-    p.add_argument("--eval-type", choices=("maze", "mixed"), default="mixed",
+    # p.add_argument("--eval-type", choices=("maze", "mixed"), default="mixed", ...)   (maze removed 2026-12-18)
+    p.add_argument("--eval-type", choices=("mixed",), default="mixed",
                    help="the held-out eval's rollout type (2026-12-03): mixed, the map's monsters and waypoints "
-                        "(the mixed rollouts' frontier placement), or maze, monsters hidden and no waypoints "
-                        "(every eval before 2026-12-03)")
+                        "(the mixed rollouts' frontier placement); maze, monsters hidden and no waypoints, every "
+                        "eval before 2026-12-03, went with the maze type (2026-12-18)")
     p.add_argument("--onnx", action=argparse.BooleanOptionalAction, default=True,
                    help="write the policy as doom-runner.onnx beside the checkpoint with each Hub push and at the "
                         "end, uploaded with it (export_onnx.py; skipped with a warning without the export extra)")
@@ -106,7 +107,8 @@ def parse_args():
     return p.parse_args()
 
 
-DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id")   # the drill groups' order after maze and mixed
+# DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id")   (before the eval drill, 2026-12-18)
+DRILL_ORDER = ("aim", "proj", "melee", "waypoint", "id", "eval")   # the drill groups' order after mixed
 DEFAULT_GROUPS = 8      # --groups' default (2026-11-26; 16 earlier that day; the --mix sum before)
 
 
@@ -132,6 +134,17 @@ def labels_of(env_pairs: list, iwads: list, n_reg: int) -> list[str]:
     """Each env's label for the logs: its IWAD and map, with "DRILL:" in
     front for the drill groups' envs (from n_reg on)."""
     return [("" if i < n_reg else "DRILL:") + env_label(w, m, iwads) for i, (w, m) in enumerate(env_pairs)]
+
+
+class OffsetVec:
+    """vec.call on envs counted from `base` (2026-12-18: the drill envs, for the eval
+    drill's Frontier, which counts its envs from 0)."""
+
+    def __init__(self, vec, base: int):
+        self.vec, self.base = vec, base
+
+    def call(self, idx, name, args=()):
+        return self.vec.call([i + self.base for i in idx], name, args)
 
 
 def format_duration(seconds: float) -> str:
@@ -178,7 +191,10 @@ def main():
     G, groups = args.group_size, args.groups
     n_envs = G * groups
     check_slots(iwads, slots)
-    rot_types = [t for t in ("maze", "mixed") for _ in range(mix[t])]
+    if mix["eval"] and EVAL_FRONTIER_SLOT in slots:
+        raise SystemExit(f"--slots can't use slot {EVAL_FRONTIER_SLOT} with the eval drill: its frontier starts load from it")
+    # rot_types = [t for t in ("maze", "mixed") for _ in range(mix[t])]   (maze removed 2026-12-18)
+    rot_types = [t for t in ("mixed",) for _ in range(mix[t])]
     # drill_types = [t for t in ("combat", "aim", "proj", "waypoint") for _ in range(mix[t])]
     # drill_types = [t for t in ("combat", "aim", "proj", "waypoint", "door") for _ in range(mix[t])]   (before melee)
     # drill_types = [t for t in ("combat", "aim", "proj", "melee", "waypoint", "door") for _ in range(mix[t])]   (the combat drill removed 2026-11-24)
@@ -190,7 +206,7 @@ def main():
     automix = None
     if mix["auto"]:
         if not drill_types:
-            raise SystemExit(f"--mix {args.mix}: auto groups need a drill (aim, proj, melee, waypoint, id) to go to")
+            raise SystemExit(f"--mix {args.mix}: auto groups need a drill ({', '.join(DRILL_ORDER)}) to go to")
         automix = AutoMix({t: mix[t] for t in DRILL_ORDER if mix[t]}, mix["auto"], window=args.auto_mix_window,
                           every=args.auto_mix_every, deadzone=args.auto_mix_deadzone, cap=args.auto_mix_cap)
         drill_types = [t for t, n in automix.start().items() for _ in range(n)]
@@ -223,7 +239,11 @@ def main():
     rpairs = all_pairs(iwads, resolve_maps("all", iwads, args.stage, eval_maps)) if "id" in drill_types else []
     rpairs = [rpairs[i] for i in np.random.default_rng(args.map_seed + 6).permutation(len(rpairs))]
     # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs}   (before the id drill)
-    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}
+    # The eval drill (2026-12-18): the training maps (--maps), from their start as eval's, its own shuffle.
+    epairs = all_pairs(iwads, maps)
+    epairs = [epairs[i] for i in np.random.default_rng(args.map_seed + 7).permutation(len(epairs))]
+    # pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs}   (before the eval drill)
+    pairs_of = {"waypoint": wpairs, "aim": apairs, "proj": ppairs, "melee": mpairs, "id": rpairs, "eval": epairs}
     if "proj" in drill_types and not ppairs:
         raise SystemExit(f"--mix {args.mix}: the proj drill needs an IWAD with PROJ_MAPS in --iwads (DOOM, FREEDOOM1)")
     if "waypoint" in drill_types and not wpairs:
@@ -347,6 +367,14 @@ def main():
     # Frontier starts: each map's best rollout end state so far.
     frontier = Frontier(args.frontier, env_pairs[:n_reg], patience=args.frontier_patience)
     budget = TicBudget(env_pairs[:n_reg], args.max_tics, args.max_tics_cap, args.tics_growth)
+    # The eval drill's frontier (2026-12-18, the user's): its groups go on from where an
+    # earlier eval drill rollout on the map got to, as the rotating groups do, kept in
+    # slot 3 so every other drill on the game still loads the map start from slot 4.
+    # Its envs are the drill envs; a group of another type is None.
+    dvec = OffsetVec(vec, n_reg)
+    efront = Frontier(args.frontier, [None] * (n_envs - n_reg), tag="eval drill",
+                      patience=args.frontier_patience, start_slot=EVAL_FRONTIER_SLOT)
+    eval_now: list = [None] * (n_envs - n_reg)       # each drill env's eval drill map, None in another drill
     if n_reg:
         print(f"[train] rollout limit {args.max_tics} tics per map, growing x{args.tics_growth} after a batch "
               f"without progress, up to {budget.cap}")
@@ -355,7 +383,7 @@ def main():
 
     def play(it: int) -> tuple[list[dict], float]:
         """The batch for update `it`."""
-        nonlocal group_pairs, env_pairs, env_labels, drill_now, miss_now, drill_types, group_types, drill_r
+        nonlocal group_pairs, env_pairs, env_labels, drill_now, miss_now, drill_types, group_types, drill_r, eval_now
         t = time.time()
         alloc = None
         if automix is not None:             # --mix auto=N: this batch's drill groups by type
@@ -390,11 +418,19 @@ def main():
             env_labels = labels_of(env_pairs, iwads, n_reg)
             print(f"[train] rotation {rotation.rotation}: groups now play "
                   f"{[env_label(w, m, iwads) for w, m in group_pairs]} ({len(moved)} envs restart)")
+        # The eval drill's groups: their map's frontier installed where a group has just
+        # come to it (a new map, or another type before; set_map drops installed saves).
+        now = [env_pairs[n_reg + i] if drill_types[i // G] == "eval" else None for i in range(n_envs - n_reg)]
+        efront.assign(dvec, now, [i for i, (a, b) in enumerate(zip(eval_now, now)) if b is not None and a != b])
+        eval_now = now
         options = frontier.options(sample_group_options(sampler, n_reg_groups, G, slots, args.warmup_max),
                                    G)
-        for d in range(D):                  # the drills: the map start, every time
+        dopts = []
+        # for d in range(D):                  # the drills: the map start, every time   (before the eval drill's frontier)
+        for d in range(D):                  # the drills: the map start (the eval drill: its frontier, if any)
             seed = int(sampler.integers(256))
-            options += [{"seed": seed, "group": n_reg_groups + d} for _ in range(G)]
+            dopts += [{"seed": seed, "group": n_reg_groups + d} for _ in range(G)]
+        options += efront.options(dopts, G)
         for i, o in enumerate(options):
             o["type"] = group_types[i // G]
         budget.apply(vec)
@@ -411,6 +447,7 @@ def main():
         # Before the next reset: every game is still where its rollout ended.
         saved = frontier.update(vec, recs[:n_reg], hold=budget.growing())
         recs[0]["frontier_saved"] = saved
+        recs[0]["eval_frontier_saved"] = efront.update(dvec, recs[n_reg:])   # the eval drill's (2026-12-18)
         if rotation.every:
             recs[0]["groups"] = [env_label(w, m, iwads) for w, m in group_pairs]
         if alloc is not None:
@@ -418,7 +455,8 @@ def main():
         changed = budget.update(recs[:n_reg], cleared={k for k, v in saved.items() if v is None})
         if changed:
             print(f"[train] rollout limit (tics): {changed}")
-        write_rollout_log(rollouts_f, recs, options, env_labels, frontier, iteration=it)
+        # write_rollout_log(rollouts_f, recs, options, env_labels, frontier, iteration=it)   (before the eval drill's frontier)
+        write_rollout_log(rollouts_f, recs, options, env_labels, [(frontier, 0), (efront, n_reg)], iteration=it)
         return recs, time.time() - t
 
     # Held-out evals: one at the start of the run and one at the end, whose

@@ -305,6 +305,12 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     the sectors marked visited (`drill_wp_random_visit`), so their routes lead
     to random rooms: from the start alone the policy learned the paths, not
     the waypoint. `rollouts.jsonl` marks these rollouts `wp_random`.
+  - `eval`, the eval drill (2026-12-18): eval.py's world as a drill -- the
+    training maps from their start with their own monsters, any gun, a route
+    of waypoints to unvisited rooms; a death respawns. Automix health: route
+    waypoints reached and the HP left at the end (a death scores 0).
+    Frontier starts (2026-12-18): each map's best rollout that made progress
+    is the next start there, as the mixed groups', kept in save slot 3.
   - `id`, the id drill (2026-11-30): every map, monsters
     hidden, no waypoints or items, every sector visited; a 1-second scene after
     another (`id_scene_tics`), the player teleported in front of one
@@ -320,9 +326,9 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
     the same scenes; the log's `scenes` counts them by kind [scenes, with a USE,
     with a fire press], and `shuts` (every rollout) the steps whose USE shut a
     door (paid into `mechanism`).
-  - `maze` (rotating maps, monsters hidden, no waypoints) and `mixed`
-    (rotating maps, monsters and waypoints).
-  - Removed: `combat` (2026-11-24) and `door` (2026-11-29: the policy opened
+  - `mixed` (rotating maps, monsters and waypoints).
+  - Removed: `maze` (2026-12-18: rotating maps, monsters hidden, no
+    waypoints), `combat` (2026-11-24) and `door` (2026-11-29: the policy opened
     doors without it).
 
   Every type has the same reward function; the drills rotate over their maps
@@ -405,7 +411,7 @@ uv pip install --python .venv/bin/python torch --index-url https://download.pyto
   skips it. `--eval-type mixed` (the default, 2026-12-03) plays the map's
   monsters and the mixed rollouts' waypoints (the eval line adds waypoints
   reached / set, deaths and kills); `--eval-type maze`, every eval before,
-  hides the monsters and sets no waypoints. `--eval-maps ''` turns evals off. The default `--eval-maps
+  hid the monsters and set no waypoints (removed with the maze type, 2026-12-18). `--eval-maps ''` turns evals off. The default `--eval-maps
   random` draws `--eval-count` (2) held-out maps fresh each session (from the
   map seed); a comma-separated list fixes them instead. Each eval plays
   `--eval-episodes` rollouts on each eval map from a fixed start, scored with
