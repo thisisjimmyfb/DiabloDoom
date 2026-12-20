@@ -2978,3 +2978,28 @@ def test_untyped_exit_route():
         e._type, e._wp_on, e._wp_count, e._wp, e._drill_wp = None, True, 0, None, False
         e._tics = e._wp_tic = e._route_retry = 0
         assert e._route_mode() and e._waypoint_due({"mode": "EXPLORE"}).startswith(want), place
+
+
+@pytest.mark.game
+def test_spot_corpse():
+    """SPOT CORPSE (2026-12-19, the id drill's corpse scenes): a body of one of the map's
+    own monster kinds in sight, not a live monster (no monstervis)."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = make_env(engine=EngineConfig(warp="1 2", iwad=str(wad)), max_tics=100000)
+    try:
+        e.reset(options={"seed": 1})
+        e.engine.command("MONSTERS HIDE")
+        kinds = set()
+        for s in range(6):
+            d, ev = e.engine.command(f"SPOT CORPSE {s} 64 256 10")
+            (spot,) = [x for x in ev if x.get("event") == "spot"]
+            assert spot["ok"] == 1 and spot["kind"] == "corpse", spot
+            kinds.add(spot["thing"])
+            d, _ = e.engine.command("PRESS")
+            assert not d.get("monstervis"), "a corpse is no live monster"
+        assert kinds, kinds
+    finally:
+        e.close()

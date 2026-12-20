@@ -125,7 +125,8 @@ DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 #             drill's monster too), a closed door (to be opened), an opening one (to
 #             be left), a switch (to be pressed), a plain wall (not to be used). The
 #             rewards are the usual ones (aim_off, mechanism, mechanism_shut, use_miss);
-#             one of the map's keys (2026-12-18, to be picked up: key, each time).
+#             one of the map's keys (2026-12-18, to be picked up: key, each time);
+#             a dead monster of one of the map's own kinds (2026-12-19, not to be shot).
 # TYPES = ("aim", "proj", "melee", "waypoint", "maze", "mixed")   (before the id drill, 2026-11-30)
 # DRILLS = ("aim", "proj", "melee", "waypoint")
 #   eval:     the eval drill (2026-12-18, the user's): eval.py's world as a drill -- the
@@ -839,7 +840,8 @@ class EnvConfig:
     #                                                                   with a monster behind; to the fence drill later 2026-12-09)
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1"   (before key scenes, 2026-12-18)
     # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2"   (before keyswitch scenes, 2026-12-18)
-    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2,keyswitch=1"
+    # id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2,keyswitch=1"   (before corpse scenes, 2026-12-19)
+    id_mix: str = "decor=2,door=1,dooropen=1,switch=1,wall=1,key=2,keyswitch=1,corpse=1"
     id_monster: float = 0.1
     # id_decor_dist: tuple = (64, 256)
     # id_line_dist: tuple = (32, 96)
@@ -860,6 +862,10 @@ class EnvConfig:
     # (the engine's SPOT KEY), so each pickup pays key again; id_key_tics to run
     # to it, the scene ending at the pickup. A map without keys draws another kind.
     id_key_dist: tuple = (64, 256)
+    # Corpse scenes (2026-12-19, the user's): a dead monster of one of the map's own
+    # kinds, drawn from its monster spawns (the engine's SPOT CORPSE), id_corpse_dist
+    # units from its edge, not to be shot; an id_scene_tics scene.
+    id_corpse_dist: tuple = (64, 256)
     id_key_tics: int = 70
     # Key-switch scenes (2026-12-18, the user's: simple obstacles): in front of a switch
     # that lowers a key raised out of reach (the engine's SPOT KEYSWITCH: within 384 units,
@@ -1965,7 +1971,9 @@ class DiabloDoomEnv(gym.Env):
         kinds, weights = [k.strip() for k, _ in mix], np.array([w for _, w in mix])
         kind = kinds[int(rng.choice(len(kinds), p=weights / weights.sum()))]
         # lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_line_dist   (before key scenes, 2026-12-18)
-        lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_key_dist if kind == "key" else cfg.id_line_dist
+        # lo, hi = cfg.id_decor_dist if kind == "decor" else cfg.id_key_dist if kind == "key" else cfg.id_line_dist   (before corpse scenes)
+        lo, hi = (cfg.id_decor_dist if kind == "decor" else cfg.id_key_dist if kind == "key"
+                  else cfg.id_corpse_dist if kind == "corpse" else cfg.id_line_dist)
         # if kind == "key":   (before keyswitch scenes, 2026-12-18)
         if kind in ("key", "keyswitch"):
             self._keys = 0                # SPOT KEY / KEYSWITCH take the player's keys: a pickup pays key again

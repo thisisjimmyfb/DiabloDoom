@@ -44,6 +44,9 @@ def test_key_values():
     key = drill_counts(recs("id", n=1, scenes={"door": [4, 4, 0, 0], "key": [4, 0, 0, 1]}))["id"]
     (right, _), = key_values("id", next(iter(key.values()))).values()
     assert right == pytest.approx((1.0 + 0.25) / 2)   # key scenes (2026-12-18): right when the key was picked up
+    corpse = drill_counts(recs("id", n=1, scenes={"door": [4, 4, 0, 0], "corpse": [4, 0, 1, 0]}))["id"]
+    (right, _), = key_values("id", next(iter(corpse.values()))).values()
+    assert right == pytest.approx((1.0 + 0.75) / 2)   # corpse scenes (2026-12-19): right when not fired at
 
 
 def test_eval_drill_keys():

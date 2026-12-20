@@ -3192,11 +3192,12 @@ boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)
 // enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE };
 // static const char *const rl_spot_names[7] = { "decor", "door", "dooropen", "switch", "wall", "hurt", "fence" };   (before KEY, 2026-12-18)
 // enum { ..., RL_SPOT_FENCE, RL_SPOT_KEY }; RL_SPOT_KINDS 8, names up to "key"   (before KEYSWITCH, 2026-12-18)
+// enum { ..., RL_SPOT_KEY, RL_SPOT_KEYSWITCH }; RL_SPOT_KINDS 9, names up to "keyswitch"   (before CORPSE, 2026-12-19)
 enum { RL_SPOT_DECOR, RL_SPOT_DOOR, RL_SPOT_DOOROPEN, RL_SPOT_SWITCH, RL_SPOT_WALL, RL_SPOT_HURT, RL_SPOT_FENCE,
-       RL_SPOT_KEY, RL_SPOT_KEYSWITCH };
-#define RL_SPOT_KINDS 9
+       RL_SPOT_KEY, RL_SPOT_KEYSWITCH, RL_SPOT_CORPSE };
+#define RL_SPOT_KINDS 10
 static const char *const rl_spot_names[RL_SPOT_KINDS] = { "decor", "door", "dooropen", "switch", "wall", "hurt",
-                                                          "fence", "key", "keyswitch" };
+                                                          "fence", "key", "keyswitch", "corpse" };
 static byte *rl_keysw;          // [line]: a key switch (RL_KeySwitchReset's), for RL_SpotLineOk
 static int rl_keysw_n;
 static fixed_t *rl_keysw_kx, *rl_keysw_ky;   // [line]: its key's spot
@@ -3490,6 +3491,60 @@ static boolean RL_SpotDecorOk(const mobj_t *th)
            && th->player == NULL && th->height >= 16 * FRACUNIT;
 }
 
+// Corpse scenes (2026-12-19, the user's: dead monsters of the map's own kinds, not
+// to be shot): SPOT CORPSE draws one of the map's monster spawns (each spawn alike,
+// so a kind by how many the map has; kinds that leave no corpse -- lost souls, pain
+// elementals -- skipped) and lays that kind's corpse where it stands, in its last
+// death frame, as P_KillMobj leaves a body: no kill counted, no loot dropped. The
+// corpse is a practice thing, removed by the next SPOT of any kind.
+static mobj_t *rl_corpse;
+
+// A kind's last death frame (tics -1), S_NULL when its death ends in nothing.
+static statenum_t RL_CorpseState(mobjtype_t type)
+{
+    statenum_t s = mobjinfo[type].deathstate;
+    int k;
+    for (k = 0; k < 64 && s != S_NULL; k++)
+    {
+        if (states[s].tics == -1)
+            return s;
+        s = states[s].nextstate;
+    }
+    return S_NULL;
+}
+
+static boolean RL_SpotCorpseOk(const mobj_t *th)
+{
+    return (mobjinfo[th->type].flags & MF_COUNTKILL) && !(th->flags & MF_RLPRACTICE) && th->player == NULL
+           && RL_CorpseState(th->type) != S_NULL;
+}
+
+static void RL_CorpseClear(void)
+{
+    thinker_t *th;
+    if (rl_corpse == NULL)
+        return;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+        if ((mobj_t *) th == rl_corpse && th->function.acp1 == (actionf_p1) P_MobjThinker
+            && (rl_corpse->flags & MF_RLPRACTICE))
+        {
+            P_RemoveMobj(rl_corpse);
+            break;
+        }
+    rl_corpse = NULL;
+}
+
+static mobj_t *RL_CorpseSpawn(mobjtype_t type, fixed_t x, fixed_t y)
+{
+    mobj_t *c = P_SpawnMobj(x, y, ONFLOORZ, type);
+    c->flags &= ~(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY | MF_SOLID | MF_COUNTKILL);
+    c->flags |= MF_CORPSE | MF_DROPOFF | MF_RLPRACTICE;
+    c->height >>= 2;
+    c->health = 0;
+    P_SetMobjState(c, RL_CorpseState(type));
+    return c;
+}
+
 // Up to 8 spots base + n * d + t * side (d min..max, side within +-spread),
 // each walked straight to (ex, ey); the first that fits: teleported there,
 // facing (ax, ay) +- jitter. *dist the d.
@@ -3559,6 +3614,7 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     // if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind > RL_SPOT_FENCE)   (before KEY)
     if (mo == NULL || gamestate != GS_LEVEL || max_dist < min_dist || kind < 0 || kind >= RL_SPOT_KINDS)
         return false;
+    RL_CorpseClear();               // the last corpse scene's body (2026-12-19)
     // if (kind == RL_SPOT_KEY)   (before KEYSWITCH, 2026-12-18)
     if (kind == RL_SPOT_KEYSWITCH)
         RL_KeySwitchReset();        // the floors up first, so the keys put back sit on them
@@ -3569,7 +3625,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
     pickup = mo->flags & MF_PICKUP;
     mo->flags &= ~MF_PICKUP;
     // if (kind == RL_SPOT_DECOR)   (before KEY, 2026-12-18)
-    if (kind == RL_SPOT_DECOR || kind == RL_SPOT_KEY)
+    // if (kind == RL_SPOT_DECOR || kind == RL_SPOT_KEY)   (before CORPSE, 2026-12-19)
+    if (kind == RL_SPOT_DECOR || kind == RL_SPOT_KEY || kind == RL_SPOT_CORPSE)
     {
         thinker_t *th;
         mobj_t **cand;
@@ -3581,7 +3638,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
             // if (th->function.acp1 == (actionf_p1) P_MobjThinker && RL_SpotDecorOk((mobj_t *) th))   (before KEY)
             if (th->function.acp1 == (actionf_p1) P_MobjThinker
                 && (kind == RL_SPOT_KEY ? RL_IsKey(((mobj_t *) th)->type) && (((mobj_t *) th)->flags & MF_SPECIAL)
-                                        : RL_SpotDecorOk((mobj_t *) th)))
+                    : kind == RL_SPOT_CORPSE ? RL_SpotCorpseOk((mobj_t *) th)
+                    : RL_SpotDecorOk((mobj_t *) th)))
                 cand[count++] = (mobj_t *) th;
         for (i = count - 1; i > 0; i--)
         {
@@ -3605,6 +3663,8 @@ boolean RL_Spot(int kind, unsigned seed, int min_dist, int max_dist, int jitter)
                 {
                     if (!P_CheckSight(mo, t))
                         continue;           // moved, but out of sight: try on (the next spot moves again)
+                    if (kind == RL_SPOT_CORPSE)
+                        rl_corpse = RL_CorpseSpawn(t->type, t->x, t->y);
                     RL_Emit("{\"event\":\"spot\",\"kind\":\"%s\",\"ok\":1,\"line\":-1,\"thing\":%d,"
                             "\"x\":%d,\"y\":%d,\"tx\":%d,\"ty\":%d,\"dist\":%d,\"n\":%d}",
                             rl_spot_names[kind], (int) t->type, mo->x >> FRACBITS, mo->y >> FRACBITS,
