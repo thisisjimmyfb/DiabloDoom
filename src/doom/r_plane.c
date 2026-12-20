@@ -195,7 +195,12 @@ static visplane_t *R_NewVisplane(void)
         return NULL;
     if (visblocks[b] == NULL)
     {
-        visblocks[b] = malloc(MAXVISPLANES * sizeof(visplane_t));
+        // visblocks[b] = malloc(MAXVISPLANES * sizeof(visplane_t));   (until 2026-12-20)
+        // Zeroed, as the static first block is (2026-12-20): R_DrawPlanes reads
+        // bottom[minx-1] with top[minx-1] = 0xff, and a never-written bottom byte
+        // of 255 there drew a span at y 255 (R_MapPlane's RANGECHECK I_Error, in
+        // training on the first frame needing 512).
+        visblocks[b] = calloc(MAXVISPLANES, sizeof(visplane_t));
         if (visblocks[b] == NULL)
             return NULL;
         printf("R_NewVisplane: %d visplanes\n", (b + 1) * MAXVISPLANES);
