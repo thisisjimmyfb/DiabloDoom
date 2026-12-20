@@ -41,7 +41,7 @@ Nothing is trained, saved or uploaded. The policy: --checkpoint, else
 Usage (from agent/rl; ./eval.sh does the setup):
     .venv/bin/python training/eval.py --checkpoint runs/stage1/doom-runner.pt --iwads ../../wad/*/*.WAD
     .venv/bin/python training/eval.py --hub-repo user/name --max-tics 2100 --headless
-    .venv/bin/python training/eval.py --iwad ../../wad/UltimateDoom/DOOM.WAD --warp "1 2" --temperature 0.5
+    .venv/bin/python training/eval.py --iwad ../../wad/UltimateDoom/DOOM.WAD --maps "1 2" --temperature 0.5
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model, drive, env (training/, 2026-12-02)
 
 from model import (Policy, add_env_args, load_weights, THREAT_PREFIX, avatar_args, check_slots, default_groups, env_label,
-                   resolve_iwads, resolve_maps, run_env)
+                   parse_list, resolve_iwads, resolve_maps, run_env)
 from hub import add_hub_args, hub_fetch_checkpoint
 from env import ACTIONS, Engine, EngineConfig, cleanup_stale  # noqa: E402
 from env.env import USES, EnvConfig, action_fires, held_keys  # noqa: E402
@@ -74,6 +74,14 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_env_args(p)
     add_hub_args(p)
+    # --maps for both modes (2026-12-19, the user's; watching took --warp before): the training-style
+    # eval's levels, default 1 1..1 4, or the one level to watch, default 1 1.
+    p.set_defaults(maps=None)
+    for a in p._actions:
+        if a.dest == "maps":
+            a.help = ("levels as -warp args (\"1 3\": E1M3), comma-separated, or 'all': every map the IWADs share "
+                      "minus the boss-exit maps; the training-style eval plays each on every IWAD (default "
+                      "1 1,1 2,1 3,1 4); watching (--iwad) plays one (default 1 1)")
     p.add_argument("--checkpoint", default=None, help="policy checkpoint (default: --hub-repo's, else the "
                                                       "newest local runs/*/doom-runner.pt)")
     p.add_argument("--seed", type=int, default=None,
@@ -101,7 +109,7 @@ def parse_args():
     w.add_argument("--iwad", default=None, metavar="PATH",
                    help="watch the policy play this IWAD file (map monsters on; --no-monsters) instead of the "
                         "training-style eval")
-    w.add_argument("--warp", default="1 1", help="level, as -warp args (default: E1M1)")
+    # w.add_argument("--warp", default="1 1", help="level, as -warp args (default: E1M1)")   (2026-12-19, the user's: --maps for both modes)
     w.add_argument("--monsters", action=argparse.BooleanOptionalAction, default=True,
                    help="the map's monsters (default; 2026-11-18, none before: the policy fights "
                         "now), or none (--no-monsters: --eval)")
@@ -178,7 +186,8 @@ def rollouts(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
     slots = [int(s) for s in args.slots.split(",") if s.strip()]
     iwads = resolve_iwads(args.iwads)
     check_slots(iwads, slots)
-    maps = resolve_maps(args.maps, iwads, args.stage, [])
+    # maps = resolve_maps(args.maps, iwads, args.stage, [])   (before --maps' per-mode default, 2026-12-19)
+    maps = resolve_maps(args.maps or "1 1,1 2,1 3,1 4", iwads, args.stage, [])
     pairs = [(w, m) for m in maps for w in iwads]
     groups = args.groups or default_groups(iwads, maps)
     G = args.group_size
@@ -299,6 +308,10 @@ class ThreatLog:
 
 
 def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
+    levels = parse_list(args.maps or "1 1")    # one level, by --maps (2026-12-19; --warp before)
+    if len(levels) != 1 or levels[0].lower() == "all":
+        raise SystemExit(f"--maps {args.maps!r}: watching (--iwad) plays one level, e.g. --maps \"1 3\"")
+    warp = levels[0]
     spawns = []      # the practice monsters and items, as in training (2026-11-17)
     if args.spawn_tics > 0:
         spawns += ["-rlspawn", str(args.spawn_tics)]
@@ -306,14 +319,14 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
         spawns += ["-rlitems", str(args.item_tics)]
     window = ([] if args.headless else ["-fullscreen"] if args.fullscreen
               else ["-window"] if args.lockstep else [])   # -rlenv: a window, as make_env does
-    cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
+    cfg = EngineConfig(warp=warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
                        extra_args=([] if args.monsters else ["--eval"]) + spawns + avatar_args() + window,
                        step_timeout=120.0)
     if not Path(args.iwad).is_file():
         raise SystemExit(f"--iwad {args.iwad}: no such file (it takes an IWAD path)")
     cfg.iwad = str(Path(args.iwad).resolve())
     engine = Engine(cfg, tag="play")
-    print(f"[watch] {ckpt} driving {Path(cfg.iwad).stem} {args.warp} "
+    print(f"[watch] {ckpt} driving {Path(cfg.iwad).stem} {warp} "
           f"({'map monsters' if args.monsters else 'no monsters'}), "
           f"actions at temperature {args.temperature:g}")
     d = engine.start()
@@ -335,7 +348,7 @@ def watch(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
         log=lambda s: print(s.replace("[drive]", "[watch]")))
     print(f"[watch] stopped after {res.n} decisions: {res.why}" + (f", {res.deaths} deaths" if res.deaths else "")
           + (f" (waypoints set {res.wp_stats[0]}, reached {res.wp_stats[1]})" if args.waypoints else ""))
-    print("\n".join(drive_summary(ckpt, f"{Path(cfg.iwad).stem} {args.warp}", res.why, res.n, res.counts, res.tics,
+    print("\n".join(drive_summary(ckpt, f"{Path(cfg.iwad).stem} {warp}", res.why, res.n, res.counts, res.tics,
                                    res.dist, res.first, res.last,
                                    res.practice if args.spawn_tics > 0 or args.item_tics > 0 else None)))
     if args.quit_at_end or res.why == "game error" or args.lockstep:   # -rlenv waits for commands: no playing on

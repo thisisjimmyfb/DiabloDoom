@@ -11,7 +11,7 @@
 # pair and an overall one. Other arguments pass through to eval.py.
 #
 # With --iwad <path>, watch it play instead: launch DiabloDoom locally on
-# that IWAD file, in a window with sound, with the policy driving it
+# that IWAD file at the one level --maps names (default 1 1; --warp until 2026-12-19), in a window with sound, with the policy driving it
 # (eval.py --iwad; the game runs with -rldrive, in real time), and print the
 # drive's stats at the end (sectors gained, exit, death, health, keys,
 # distance, game time, action use). With the map's monsters since
@@ -31,7 +31,7 @@
 #   ./eval.sh --temperature 0.5                 # sample more decisively, key by key (0: each key's most likely; default 1, as trained)
 #   ./eval.sh --group-size 2 --groups 2         # 4 windows at a time instead of 64
 #   ./eval.sh --iwad ../../wad/UltimateDoom/DOOM.WAD                  # watch it play Ultimate Doom E1M1
-#   ./eval.sh --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --warp "1 2" --temperature 0.5 --delay 0.3
+#   ./eval.sh --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --maps "1 2" --temperature 0.5 --delay 0.3
 #
 # The policy (both modes): --checkpoint if given; else the Hugging Face
 # repo's doom-runner.pt (--hub-repo, default thisisjimmy/DoomRunner;
