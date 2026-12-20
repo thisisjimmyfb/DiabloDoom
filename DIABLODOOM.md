@@ -194,6 +194,10 @@ one. The driver command is `WAYPOINT NEIGHBOR`. A policy driving the game
 (`agent/doom_loop.sh` with `HEADLESS=0`, e.g. `CONSULT=0`) follows it like
 any other waypoint.
 
+**Use** (2026-12-20) has a 1-second cooldown: a use within 35 tics of the last
+one is ignored, so spamming it can't open and shut a door before you see it move.
+Demos and netgames keep vanilla's every-press use.
+
 With `-turnbased`, the game is not always turn-based. **Explore** freely with WASD + arrows
 (real-time movement); walking over loot picks it up. When an enemy
 **spots you**, the game switches to **turn-based combat**: queue actions

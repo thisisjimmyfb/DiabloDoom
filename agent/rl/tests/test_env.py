@@ -3003,3 +3003,30 @@ def test_spot_corpse():
         assert kinds, kinds
     finally:
         e.close()
+
+
+@pytest.mark.game
+def test_use_cooldown():
+    """The USE cooldown (2026-12-20): a USE right after one that ran is silently
+    ignored, so a door just opened isn't shut by the next press; a USE well after it
+    runs again (here it shuts the open door)."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = make_env(engine=EngineConfig(warp="1 1", iwad=str(wad)), max_tics=100000)
+    try:
+        e.reset(options={"seed": 1})
+        e.engine.command("MONSTERS HIDE")
+        e.engine.command("SPOT DOOR 0 20 44 10")
+        uses = []
+        for c in ["USE", "PRESS", "PRESS", "USE"] + ["PRESS"] * 70 + ["USE"]:
+            _, ev = e.engine.command(c)
+            if c == "USE":
+                uses.append([x for x in ev if x.get("event") == "use"])
+        opened, spam, later = uses
+        assert opened and opened[0]["closed"], opened
+        assert spam == [], "the press right after is ignored"
+        assert later and later[0]["shut"], "a press after the cooldown runs"
+    finally:
+        e.close()

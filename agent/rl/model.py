@@ -134,7 +134,7 @@ def impala_out(n: int) -> int:
     return n
 
 
-class ResBlock(nn.Module):
+class ResNetBlock(nn.Module):
     """x + conv(relu(conv(relu(x)))), 3x3 convs at x's channels."""
 
     def __init__(self, c: int):
@@ -153,7 +153,7 @@ class ImpalaStage(nn.Module):
         super().__init__()
         self.conv = layer_init(nn.Conv2d(cin, cout, 3, padding=1))
         self.pool = nn.MaxPool2d(3, stride=2, padding=1)
-        self.res0, self.res1 = ResBlock(cout), ResBlock(cout)
+        self.res0, self.res1 = ResNetBlock(cout), ResNetBlock(cout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.res1(self.res0(self.pool(self.conv(x))))

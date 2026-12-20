@@ -149,7 +149,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     cost nothing; -10 from 2026-11-29; paid into `mechanism`): the policy kept opening and closing doors. The `door` reward (+10 each time a shut
     door was opened, 2026-11-24) was removed 2026-11-29: the policy opened
     doors without it, and on the USE key it pulled against `use_miss` until
-    the conflict check stopped the run.
+    the conflict check stopped the run. A USE within 35 tics of the last one that ran is silently ignored
+    (the engine's `P_UseLines`, 2026-12-20, the user's; every player, not in demos or netgames):
+    presses can't be spammed, so a door just opened isn't shut by the next press.
   - *Combat.* Every game has its map monsters; a share of untyped groups
     fight them (`--combat`, 0.5; stage 2: all) and the env hides them
     (`MONSTERS HIDE`) for the rest. Every rollout starts with a random gun

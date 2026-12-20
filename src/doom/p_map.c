@@ -1189,13 +1189,29 @@ boolean	PTR_UseTraverse (intercept_t* in)
 // P_UseLines
 // Looks for special lines in front of the player to activate.
 //
+// The USE cooldown (2026-12-20, the user's): a use within USE_COOLDOWN tics of the
+// last one that ran is silently ignored, so USE can't be spammed -- by hand no one
+// presses it that fast; the policy did, shutting a door it had just opened before
+// the door could be seen to move. Not in demos or netgames (vanilla sync).
+#define USE_COOLDOWN 35
+
 void P_UseLines (player_t*	player) 
 {
+    static int	next_use[MAXPLAYERS];
     int		angle;
     fixed_t	x1;
     fixed_t	y1;
     fixed_t	x2;
     fixed_t	y2;
+    int		pn = player - players;
+
+    if (!demoplayback && !demorecording && !netgame && pn >= 0 && pn < MAXPLAYERS)
+    {
+	int left = next_use[pn] - gametic;
+	if (left > 0 && left <= USE_COOLDOWN)
+	    return;
+	next_use[pn] = gametic + USE_COOLDOWN;
+    }
 	
     usething = player->mo;
 		
