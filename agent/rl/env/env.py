@@ -211,7 +211,10 @@ class RewardConfig:
     # mechanism_shut: float = -10.0   (until 2026-12-19)
     # -15 (2026-12-19, the user's): at -10 a shut door reopened (+10) cost nothing, and
     # the id drill's USE shut 62% of its opening doors (1.33 shuts a scene).
-    mechanism_shut: float = -15.0
+    # mechanism_shut: float = -15.0   (2026-12-19 to 2026-12-20)
+    # -20 (2026-12-20, the user's): at -15 shuts levelled off at ~1 a rollout and USE at
+    # an opening door at ~55%; a shut door left to close and opened again (+10) netted -5.
+    mechanism_shut: float = -20.0
     # A USE that hits nothing (2026-11-24, with the door drill): no use event and
     # no switch or closed door in reach (the engine's wall_use) at the step's
     # start; else USE every tic costs nothing. One-off.

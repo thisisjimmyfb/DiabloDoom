@@ -144,8 +144,9 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     crosshair while backing off. `turn`, `turn_waste` and `fast` are off.
   - *USE.* A USE at nothing (no use event, no switch or closed door in reach)
     costs `use_miss` (-4, one-off; -2 from 2026-11-30, -1 before). A USE that sends an opening or open door
-    closing (the engine's `use` event `shut`) costs `mechanism_shut` (-15 since 2026-12-19, the user's: at -10 a
-    shut door reopened for +10 cost nothing; -10 from 2026-11-29; paid into `mechanism`): the policy kept opening and closing doors. The `door` reward (+10 each time a shut
+    closing (the engine's `use` event `shut`) costs `mechanism_shut` (-20 since 2026-12-20, the user's: at -15
+    shuts levelled off at about one a rollout; -15 from 2026-12-19: at -10 a shut door reopened for +10
+    cost nothing; -10 from 2026-11-29; paid into `mechanism`): the policy kept opening and closing doors. The `door` reward (+10 each time a shut
     door was opened, 2026-11-24) was removed 2026-11-29: the policy opened
     doors without it, and on the USE key it pulled against `use_miss` until
     the conflict check stopped the run.
