@@ -109,7 +109,7 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     `WAYPOINT VIEW`, before, `drill_waypoint_place` "view", removed 2026-12-03); mixed
     rollouts down the walking path to the nearest unvisited room, just past
     the first door on it (`WAYPOINT FRONTIER`, 2026-11-25, endless). `eval.py`
-    (2026-11-29, `--waypoint-mode corner`, the default; `random` the old
+    (2026-11-29, `--waypoint-mode corner`, the default until 2026-12-19; `random` the old
     neighbouring-sector point): a route (`WAYPOINTS ROUTE`) -- the turns of the
     walking path to the nearest unvisited room, at most 384 units apart, past a
     closed door blocking it, the current one drawn on the map as a dark green
@@ -122,7 +122,12 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
     switches to the nearest point still reachable by walking distance when the
     player falls off course, skips ahead to a later point nearer by walking,
     builds the route again when another room has become nearer (2026-11-30), and ends the route once its room is visited; a new
-    one follows, for every group. Reaching one pays `waypoint` (10 since 2026-12-16, as a door's mechanism; 5 from 2026-11-30; 15, then 7.5, earlier that day), nothing under a threat (a monster in view within 1024 or the red flash of monster damage; near a damaging floor, less, down to nothing on it over `hurt_ramp`, 128 units; `waypoint_threat` 0, 2026-12-16; it cost -5 with a monster on screen before); with a monster on screen ground closed toward it costs instead (`waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.06 since 2026-12-15; 0.015 before) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
+    one follows, for every group. Since 2026-12-19 (the user's) `eval.py`'s
+    default, `--waypoint-mode exit`, and the eval drill (`eval_route` "exit")
+    route to the level's exit instead (`WAYPOINTS ROUTE EXIT`): there when the
+    player can walk to it, else first to a key it lacks that opens the way,
+    else to the nearest unvisited room as above; picking the key up plans the
+    route again. Reaching one pays `waypoint` (10 since 2026-12-16, as a door's mechanism; 5 from 2026-11-30; 15, then 7.5, earlier that day), nothing under a threat (a monster in view within 1024 or the red flash of monster damage; near a damaging floor, less, down to nothing on it over `hurt_ramp`, 128 units; `waypoint_threat` 0, 2026-12-16; it cost -5 with a monster on screen before); with a monster on screen ground closed toward it costs instead (`waypoint_foe` -1, 2026-12-01); each unit closed toward the current one, facing it, pays `waypoint_look_approach` (0.06 since 2026-12-15; 0.015 before) (toward the next one drawn, `waypoint_next_approach`, 0.015, 2026-11-30 to 12-03); the log counts `waypoints` [set, reached] (the
     console's `wp` is reached / set). `eval.py` sets them too
     (`--no-waypoints` for neither), through `training/autowaypoint.py`
     (2026-12-03): automatic waypoints are training's alone. The farm's

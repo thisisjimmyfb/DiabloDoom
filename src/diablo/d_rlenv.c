@@ -943,21 +943,28 @@ static unsigned RL_PathSignature(void)
     return sig;
 }
 
-// The field: Dijkstra from the targets, over the edges into each cell
-// (a binary heap of cells keyed by distance).
-static void RL_PathField(void)
+// Doors the player can pass: open now, or a manual door it can open (in
+// RL_PathField until 2026-12-19; WAYPOINTS ROUTE EXIT tries keys with it).
+static void RL_DoorsOk(void)
 {
-    int n = rl_gw * rl_gh, i, c, d, hn = 0;
-    int *heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
-    int *hkey = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
-
-    // Doors the player can pass: open now, or a manual door it can open.
+    int i;
     for (i = 0; i < numsectors; i++)
         rl_doorok[i] = sectors[i].ceilingheight - sectors[i].floorheight >= 56 * FRACUNIT;
     for (i = 0; i < numlines; i++)
         if (RL_PassageSpecial(lines[i].special) == 1 && lines[i].backsector != NULL
             && RL_HasKeyFor(lines[i].special))
             rl_doorok[lines[i].backsector - sectors] = 1;
+}
+
+// The field: Dijkstra from the targets, over the edges into each cell
+// (a binary heap of cells keyed by distance).
+static void RL_PathField(void)
+{
+    int n = rl_gw * rl_gh, c, d, hn = 0;
+    int *heap = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
+    int *hkey = malloc((size_t) n * 8 * sizeof(int) + sizeof(int));
+
+    RL_DoorsOk();
 
 #define RL_HPUSH(cell, key) do { \
         int at_ = hn++; \
@@ -1535,6 +1542,19 @@ static int rl_gfwd_n;
 // route to the nearest reachable spot is done (a trial keeps pressing at it).
 static boolean rl_route_goal_on, rl_route_tail_on, rl_route_noroom;
 static int rl_route_goal_x, rl_route_goal_y, rl_route_tail_x, rl_route_tail_y;
+// WAYPOINTS ROUTE EXIT (2026-12-19): the route is its (to the exit or a key), and
+// the key colours held when it was built -- one picked up ends it, to plan again.
+static boolean rl_route_exit;       // the route is WAYPOINTS ROUTE EXIT's
+static int rl_route_cards;          // the key colours held when it was built
+
+static int RL_KeyColours(void)
+{
+    player_t *p = &players[consoleplayer];
+    return ((p->cards[it_bluecard] || p->cards[it_blueskull]) ? 1 : 0)
+           | ((p->cards[it_yellowcard] || p->cards[it_yellowskull]) ? 2 : 0)
+           | ((p->cards[it_redcard] || p->cards[it_redskull]) ? 4 : 0);
+}
+
 
 // A route event; "set" lists every point too, [x, y, swing] (2026-11-30).
 static void RL_RouteEvent(const char *why)
@@ -1560,6 +1580,7 @@ void RL_RouteClear(void)
     rl_route_n = rl_route_i = 0;
     rl_route_target = -1;
     rl_route_goal_on = rl_route_tail_on = false;
+    rl_route_exit = false;
     D_WaypointClearNext();
 }
 
@@ -2106,6 +2127,192 @@ int RL_RouteTo(int tx, int ty)
     return rl_route_n;
 }
 
+// WAYPOINTS ROUTE EXIT [max] (2026-12-19, the user's: eval's route to the
+// level's end, through the keys on the way): by the walking path (RL_RouteTo)
+// to the exit when the player can walk there -- the reachable cell nearest an
+// exit line, the nearest such line by walk; secret exits only when the map has
+// no other -- else to the nearest key it lacks that lets it walk to the exit,
+// else to the nearest one that opens more of the map, else WAYPOINTS ROUTE
+// [max] (the nearest unvisited room). A key picked up ends the route, and a
+// new one is asked for. A routeexit event: goal exit, key, room, at (standing
+// at the exit: a switch to press, no route) or none. The point count.
+#define RL_EXIT_NEAR 48             // an exit line's cells: this near it
+#define RL_EXIT_AT 40               // the player this near: at the exit
+#define RL_IMIN(a, b) ((a) < (b) ? (a) : (b))
+#define RL_IMAX(a, b) ((a) > (b) ? (a) : (b))
+static boolean RL_IsKey(mobjtype_t type);
+
+// The reachable cell (rl_gfwd) for the nearest exit by walk; *ld_out its line. -1 none.
+static int RL_ExitCell(const line_t **ld_out)
+{
+    int pass, i, best = -1;
+    for (pass = 0; pass < 2 && best < 0; pass++)
+        for (i = 0; i < numlines; i++)
+        {
+            const line_t *ld = &lines[i];
+            int x0, x1, y0, y1, cx, cy, cell = -1;
+            double cd = 0;
+            if (pass == 0 ? (ld->special != 11 && ld->special != 52) : (ld->special != 51 && ld->special != 124))
+                continue;
+            x0 = ((RL_IMIN(ld->v1->x, ld->v2->x) >> FRACBITS) - RL_EXIT_NEAR - rl_gx0) / RL_CELL;
+            x1 = ((RL_IMAX(ld->v1->x, ld->v2->x) >> FRACBITS) + RL_EXIT_NEAR - rl_gx0) / RL_CELL;
+            y0 = ((RL_IMIN(ld->v1->y, ld->v2->y) >> FRACBITS) - RL_EXIT_NEAR - rl_gy0) / RL_CELL;
+            y1 = ((RL_IMAX(ld->v1->y, ld->v2->y) >> FRACBITS) + RL_EXIT_NEAR - rl_gy0) / RL_CELL;
+            for (cy = RL_IMAX(y0, 0); cy <= RL_IMIN(y1, rl_gh - 1); cy++)
+                for (cx = RL_IMAX(x0, 0); cx <= RL_IMIN(x1, rl_gw - 1); cx++)
+                {
+                    int c = cy * rl_gw + cx;
+                    double sd;
+                    if (rl_gfwd[c] < 0)
+                        continue;
+                    sd = RL_SegDist(RL_CellX(c) / (double) FRACUNIT, RL_CellY(c) / (double) FRACUNIT, ld);
+                    if (sd <= RL_EXIT_NEAR && (cell < 0 || sd < cd || (sd == cd && rl_gfwd[c] < rl_gfwd[cell])))
+                    {
+                        cell = c;
+                        cd = sd;
+                    }
+                }
+            if (cell >= 0 && (best < 0 || rl_gfwd[cell] < rl_gfwd[best]))
+            {
+                best = cell;
+                if (ld_out != NULL)
+                    *ld_out = ld;
+            }
+        }
+    return best;
+}
+
+// The cells the player can walk to (rl_gfwd).
+static int RL_FlowCount(void)
+{
+    int c, k = 0;
+    for (c = 0; c < rl_gw * rl_gh; c++)
+        k += rl_gfwd[c] >= 0;
+    return k;
+}
+
+// A key's card slot (keycard or skull key) and colour bit.
+static int RL_KeyCard(mobjtype_t type, int *colour)
+{
+    switch (type)
+    {
+      case MT_MISC4: *colour = 1; return it_bluecard;
+      case MT_MISC9: *colour = 1; return it_blueskull;
+      case MT_MISC6: *colour = 2; return it_yellowcard;
+      case MT_MISC7: *colour = 2; return it_yellowskull;
+      case MT_MISC5: *colour = 4; return it_redcard;
+      default:       *colour = 4; return it_redskull;
+    }
+}
+
+// The walking distance to a key lying at (x, y): the nearest reachable cell
+// within RL_CELL of it (*cell_out, when given); -1 none.
+static int RL_KeyDist(fixed_t x, fixed_t y, int *cell_out)
+{
+    int gx = ((x >> FRACBITS) - rl_gx0) / RL_CELL, gy = ((y >> FRACBITS) - rl_gy0) / RL_CELL, k, best = -1;
+    for (k = 0; k < 9; k++)
+    {
+        int cx = gx + k % 3 - 1, cy = gy + k / 3 - 1, c;
+        double ex, ey;
+        if (cx < 0 || cy < 0 || cx >= rl_gw || cy >= rl_gh)
+            continue;
+        c = cy * rl_gw + cx;
+        ex = (RL_CellX(c) - x) / (double) FRACUNIT;
+        ey = (RL_CellY(c) - y) / (double) FRACUNIT;
+        if (rl_gfwd[c] >= 0 && sqrt(ex * ex + ey * ey) <= RL_CELL && (best < 0 || rl_gfwd[c] < best))
+        {
+            best = rl_gfwd[c];
+            if (cell_out != NULL)
+                *cell_out = c;
+        }
+    }
+    return best;
+}
+
+int RL_RouteExit(int max_dist)
+{
+    mobj_t *mo = players[consoleplayer].mo, *key = NULL;
+    player_t *p = &players[consoleplayer];
+    const line_t *ld = NULL;
+    double best = -1;
+    int c, n, held, kbest = -1, kopens = 0, reach0, kcell = -1;
+    thinker_t *th;
+    const char *goal;
+
+    RL_RouteClear();
+    rl_route_max = max_dist;
+    if (mo == NULL || gamestate != GS_LEVEL)
+        return 0;
+    RL_PathStart(mo, &best);            // the grid and the doors the player can pass, current
+    if (rl_gsec == NULL)
+        return 0;
+    RL_RouteFlow(mo);
+    held = RL_KeyColours();
+    c = RL_ExitCell(&ld);
+    if (c >= 0)
+    {
+        if (RL_SegDist(mo->x / (double) FRACUNIT, mo->y / (double) FRACUNIT, ld) <= RL_EXIT_AT)
+        {
+            RL_Emit("{\"event\":\"routeexit\",\"goal\":\"at\",\"n\":0,\"gametic\":%d}", gametic);
+            return 0;
+        }
+        n = RL_RouteTo(RL_CellX(c) >> FRACBITS, RL_CellY(c) >> FRACBITS);
+        goal = "exit";
+    }
+    else
+    {
+        // Each key lying in reach that the player lacks, tried: held, can it walk to the exit (2), or to more of the map (1)?
+        reach0 = RL_FlowCount();
+        for (th = thinkercap.next; th != &thinkercap; th = th->next)
+        {
+            mobj_t *k;
+            int slot, colour, dist, opens, cell = -1;
+            boolean had;
+            if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+                continue;
+            k = (mobj_t *) th;
+            if (!RL_IsKey(k->type))
+                continue;
+            slot = RL_KeyCard(k->type, &colour);
+            if ((held & colour) || (dist = RL_KeyDist(k->x, k->y, &cell)) < 0)
+                continue;
+            had = p->cards[slot];
+            p->cards[slot] = true;
+            RL_DoorsOk();
+            RL_RouteFlow(mo);
+            opens = RL_ExitCell(NULL) >= 0 ? 2 : RL_FlowCount() > reach0 ? 1 : 0;
+            p->cards[slot] = had;
+            RL_DoorsOk();
+            RL_RouteFlow(mo);
+            if (opens > 0 && (opens > kopens || (opens == kopens && dist < kbest)))
+            {
+                key = k;
+                kcell = cell;
+                kbest = dist;
+                kopens = opens;
+            }
+        }
+        if (key != NULL)
+        {
+            n = RL_RouteTo(RL_CellX(kcell) >> FRACBITS, RL_CellY(kcell) >> FRACBITS);   // the reachable cell beside it
+            goal = "key";
+        }
+        else
+        {
+            n = RL_RouteBuild(max_dist);
+            goal = "room";
+        }
+    }
+    if (n > 0 && strcmp(goal, "room") != 0)
+    {
+        rl_route_exit = true;
+        rl_route_cards = held;
+    }
+    printf("[WAYPOINTS] route exit: %s, %d points\n", n > 0 ? goal : "none", n);
+    RL_Emit("{\"event\":\"routeexit\",\"goal\":\"%s\",\"n\":%d,\"gametic\":%d}", n > 0 ? goal : "none", n, gametic);
+    return n;
+}
+
 // WAYPOINT NEIGHBOR (2026-12-17, the user's: a key that routes the policy to the
 // next sector over, the farm with CONSULT=0): a route (RL_RouteTo) to a sector
 // that shares a line with the player's, through door sectors and trims too thin
@@ -2341,9 +2548,16 @@ static void RL_RouteCheck(mobj_t *mo)
         && !RL_Reach(mo, rl_route_x[rl_route_i] << FRACBITS, rl_route_y[rl_route_i] << FRACBITS))
     {
         int gx = rl_route_goal_x, gy = rl_route_goal_y;
+        boolean exit = rl_route_exit;
         RL_RouteEvent("rebuild");
         D_WaypointClear();
-        if (RL_RouteTo(gx, gy) == 0)
+        // WAYPOINTS ROUTE EXIT's (2026-12-19): planned again from here (its key may be out of reach now).
+        if (exit)
+        {
+            if (RL_RouteExit(rl_route_max) == 0)
+                RL_RouteEvent("none");
+        }
+        else if (RL_RouteTo(gx, gy) == 0)
             D_WaypointSet(gx, gy);
         return;
     }
@@ -2386,12 +2600,17 @@ static void RL_RouteCheck(mobj_t *mo)
     }
     if (pick < 0)
     {
-        boolean goal = rl_route_goal_on;
+        boolean goal = rl_route_goal_on, exit = rl_route_exit;
         int gx = rl_route_goal_x, gy = rl_route_goal_y;
         D_WaypointClear();
         RL_RouteEvent("lost");
         RL_RouteClear();
-        if (goal && RL_RouteTo(gx, gy) == 0)   // WAYPOINT TO: a new route to the asked point from here
+        if (exit)                            // WAYPOINTS ROUTE EXIT's: planned again (2026-12-19)
+        {
+            if (RL_RouteExit(rl_route_max) == 0)
+                RL_RouteEvent("none");
+        }
+        else if (goal && RL_RouteTo(gx, gy) == 0)   // WAYPOINT TO: a new route to the asked point from here
             D_WaypointSet(gx, gy);
         return;
     }
@@ -2411,7 +2630,10 @@ void RL_RouteTick(void)
         return;
     // Its room reached (another way too): done, a new route from here. On the
     // last point, kept until touched, the room entered or not.
-    if (rl_route_target >= 0 && T_SectorVisited(rl_route_target) && rl_route_i < rl_route_n - 1)
+    // if (rl_route_target >= 0 && T_SectorVisited(rl_route_target) && rl_route_i < rl_route_n - 1)   (before 2026-12-19)
+    // A WAYPOINTS ROUTE EXIT route's key picked up (2026-12-19): done too, to plan again.
+    if ((rl_route_target >= 0 && T_SectorVisited(rl_route_target) && rl_route_i < rl_route_n - 1)
+        || (rl_route_exit && RL_KeyColours() != rl_route_cards))
     {
         D_WaypointClear();
         rl_route_i = rl_route_n;

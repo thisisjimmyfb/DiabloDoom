@@ -2524,9 +2524,18 @@ static void cmd_dispatch_one(const char *cmd)
         // the next on reaching it, the nearest reachable one when off course
         // (RL_RouteTick); WAYPOINTS ROUTE [max]: the engine's own to the nearest
         // unvisited room, corners at most max apart (default 384; eval's);
-        // WAYPOINTS alone clears it. route events (why: set, next, switch, lost, done).
+        // WAYPOINTS ROUTE EXIT [max] (2026-12-19): to the exit, a key on the way first
+        // (RL_RouteExit); WAYPOINTS alone clears it. route events (why: set, next, switch, lost, done).
         T_EchoUnderRlenv(cmd);
-        if (!strncmp(cmd, "WAYPOINTS ROUTE", 15) && (cmd[15] == '\0' || cmd[15] == ' '))
+        if (!strncmp(cmd, "WAYPOINTS ROUTE EXIT", 20) && (cmd[20] == '\0' || cmd[20] == ' '))
+        {
+            int max = 384, n;
+            sscanf(cmd + 20, "%d", &max);
+            n = RL_RouteExit(max);
+            if (n == 0)
+                RL_Emit("{\"event\":\"route\",\"why\":\"none\",\"i\":0,\"n\":0,\"gametic\":%d}", gametic);
+        }
+        else if (!strncmp(cmd, "WAYPOINTS ROUTE", 15) && (cmd[15] == '\0' || cmd[15] == ' '))
         {
             int max = 384, n;
             sscanf(cmd + 15, "%d", &max);

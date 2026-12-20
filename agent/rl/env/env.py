@@ -130,7 +130,8 @@ DRILL_WP_VIEW = (1280 - 32, 800 - 24)       # (to the side, ahead or behind)
 # DRILLS = ("aim", "proj", "melee", "waypoint")
 #   eval:     the eval drill (2026-12-18, the user's): eval.py's world as a drill -- the
 #             map's own monsters from the map start or its frontier (train.py, slot 3), any gun, a route of waypoints
-#             (eval's WAYPOINTS ROUTE) to the rooms not yet visited (none marked visited);
+#             (eval's WAYPOINTS ROUTE EXIT since 2026-12-19: to the exit, keys on the way first;
+#             WAYPOINTS ROUTE, the rooms not yet visited, before) (none marked visited);
 #             a death respawns, no goal ends it.
 # TYPES = ("aim", "proj", "melee", "waypoint", "id", "maze", "mixed")   (before the eval drill, 2026-12-18)
 # TYPES = ("aim", "proj", "melee", "waypoint", "id", "eval", "maze", "mixed")   (maze removed later 2026-12-18, the user's:
@@ -737,7 +738,8 @@ class EnvConfig:
     # strength, an AD gun the most AD, an AP gun the most AP.
     gun_kit: bool = True
     waypoints: bool = False
-    waypoint_place: str = "sector"     # or "path", or "corner" (2026-11-29, eval's)
+    # waypoint_place: str = "sector"     # or "path", or "corner" (2026-11-29, eval's)
+    waypoint_place: str = "sector"     # or "path", "corner" (2026-11-29), or "exit" (2026-12-19, eval.py's default: corner's schedule, WAYPOINTS ROUTE EXIT)
     # "corner" (2026-11-29, eval.py's default, standing in for the VLM): a route, the
     # engine's WAYPOINTS ROUTE -- the corners of the walking path to the nearest
     # unvisited room (each the farthest path cell reachable in a straight line from
@@ -747,6 +749,11 @@ class EnvConfig:
     # nearest point still reachable by walking distance; the room visited, the route
     # is done and a new one is asked for. Every group, endless.
     waypoint_corner_max: int = 384
+    # The eval drill's route (2026-12-19, the user's): "exit", the engine's WAYPOINTS ROUTE
+    # EXIT -- to the level's exit by the walking path, first to a key the player lacks
+    # that opens the way, else to the nearest unvisited room; "room", WAYPOINTS ROUTE
+    # (the nearest unvisited room, before). The waypoint drill keeps room routes.
+    eval_route: str = "exit"
     waypoint_every: int = 0            # 0: kept until reached (175, 5 s, before 2026-11-18)
     waypoint_gap: int = 35             # 1 s
     waypoint_off: float = 0.3
@@ -1283,7 +1290,8 @@ class DiabloDoomEnv(gym.Env):
                  "melee": self.cfg.melee_waypoint_share}.get(self._type, 0.0)
         self._drill_wp = (int(rng_seed) * 3266489917 % 1000) / 1000.0 < share
         if self._type is None:
-            self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place == "corner" or
+            # self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place == "corner" or   ("exit" too since 2026-12-19)
+            self._wp_on = self.cfg.waypoints and (self.cfg.waypoint_place in ("corner", "exit") or
                                                   (int(rng_seed) * 2654435761 % 1000) / 1000.0 >= self.cfg.waypoint_off)
         else:
             # self._wp_on = self.cfg.waypoints and self._type in ("waypoint", "mixed")
@@ -1295,7 +1303,7 @@ class DiabloDoomEnv(gym.Env):
         # endless = self._type in ("waypoint", "door")
         endless = self._type == "waypoint" or (   # "door" too until 2026-11-29
             self._type == "mixed" and self.cfg.mixed_waypoint_place == "frontier") or (
-            self._type is None and self.cfg.waypoint_place == "corner") or self._drill_wp or self._type == "eval"
+            self._type is None and self.cfg.waypoint_place in ("corner", "exit")) or self._drill_wp or self._type == "eval"   # "exit" 2026-12-19
         self._wp_count = 0 if endless else self.cfg.waypoint_count
         self._wp_gap = 0 if endless else self.cfg.waypoint_gap
         self._wp, self._wp_tic, self._wp_stats, self._wp_pending = None, -10 ** 9, [0, 0], False
@@ -2007,7 +2015,10 @@ class DiabloDoomEnv(gym.Env):
             if self._wp is not None or d.get("route") is not None or self._tics < self._route_retry:
                 return None
             self._wp_tic, self._route_asked = self._tics, True
-            return f"WAYPOINTS ROUTE {int(cfg.waypoint_corner_max)}"
+            # return f"WAYPOINTS ROUTE {int(cfg.waypoint_corner_max)}"   (before 2026-12-19)
+            exit_ = " EXIT" if ((self._type == "eval" and cfg.eval_route == "exit")
+                                or (self._type is None and cfg.waypoint_place == "exit")) else ""
+            return f"WAYPOINTS ROUTE{exit_} {int(cfg.waypoint_corner_max)}"
         if (self._wp is not None and self._type == "mixed" and cfg.mixed_waypoint_place == "frontier"
                 and age >= 35 and self._frontier_strayed(d)):
             self._wp_reset, self._wp_resets = self._wp, self._wp_resets + 1
@@ -2089,7 +2100,8 @@ class DiabloDoomEnv(gym.Env):
         untyped with waypoint_place "corner" (eval's), the eval drill (2026-12-18), or the waypoint drill with
         drill_waypoint_place "route"."""
         # (before the eval drill, 2026-12-18: untyped or the waypoint drill only)
-        return ((self._type is None and self.cfg.waypoint_place == "corner") or self._type == "eval"
+        # return ((self._type is None and self.cfg.waypoint_place == "corner") or self._type == "eval"   ("exit" too since 2026-12-19)
+        return ((self._type is None and self.cfg.waypoint_place in ("corner", "exit")) or self._type == "eval"
                 or (self._type == "waypoint" and self.cfg.drill_waypoint_place == "route"))
 
     @staticmethod

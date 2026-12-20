@@ -28,6 +28,17 @@ def test_route_mode():
     assert aw({}, res).startswith("WAYPOINTS ROUTE"), "it ended: the next at once"
 
 
+def test_exit_mode():
+    """exit (2026-12-19, eval's default): WAYPOINTS ROUTE EXIT, on corner's schedule."""
+    cfg = EnvConfig()
+    aw = AutoWaypoints("exit", cfg=cfg)
+    res = SimpleNamespace(tics=0)
+    assert aw({}, res).startswith("WAYPOINTS ROUTE EXIT ")
+    res.tics = 1
+    assert aw({}, res) is None, "none built: wait"
+    assert not AutoWaypoints("corner", cfg=cfg)({}, res).startswith("WAYPOINTS ROUTE EXIT")
+
+
 def test_random_mode():
     """random: WAYPOINT RANDOM waypoint_gap tics after the last was reached."""
     cfg = EnvConfig()

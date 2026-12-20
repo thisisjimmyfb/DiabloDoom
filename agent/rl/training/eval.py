@@ -79,8 +79,12 @@ def parse_args():
     p.add_argument("--seed", type=int, default=None,
                    help="group starts, action sampling and the gun (default: from the clock, printed "
                         "so a run can be repeated; 0 before 2026-11-19)")
-    p.add_argument("--waypoint-mode", choices=("corner", "random"), default="corner",
-                   help="where --waypoints go (2026-11-29): corner (default), a route -- the engine's WAYPOINTS "
+    # p.add_argument("--waypoint-mode", choices=("corner", "random"), default="corner",   (before 2026-12-19)
+    p.add_argument("--waypoint-mode", choices=("exit", "corner", "random"), default="exit",
+                   help="where --waypoints go (2026-11-29): exit (default since 2026-12-19, the eval drill's), "
+                        "a route to the level's exit by the walking path, first to a key the player lacks "
+                        "that opens the way, else to the nearest unvisited room (WAYPOINTS ROUTE EXIT); "
+                        "corner, a route -- the engine's WAYPOINTS "
                         "ROUTE: the turns of the walking path to the nearest unvisited room, at most 384 units "
                         "apart and past a closed door blocking it, only the current one drawn, the nearest one "
                         "still reachable when the player falls off course, a new route once the room is "

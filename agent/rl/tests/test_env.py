@@ -2934,3 +2934,47 @@ def test_fence_look():
         assert all(l == -1 or l >= w for w, l in seen), seen
     finally:
         e.close()
+
+
+def test_eval_drill_exit_route():
+    """The eval drill's route (2026-12-19, eval_route): WAYPOINTS ROUTE EXIT, to the
+    exit through the keys on the way; "room" the nearest unvisited room's route;
+    the waypoint drill keeps its room route either way."""
+    for kind, route, want in (("eval", "exit", "WAYPOINTS ROUTE EXIT "), ("eval", "room", "WAYPOINTS ROUTE 3"),
+                              ("waypoint", "exit", "WAYPOINTS ROUTE 3")):
+        e = make_env(max_tics=100000, waypoints=True, eval_route=route)
+        e._type, e._wp_on, e._wp_count, e._wp, e._drill_wp = kind, True, 0, None, False
+        e._tics = e._wp_tic = e._route_retry = 0
+        assert e._waypoint_due({"mode": "EXPLORE"}).startswith(want), (kind, route)
+
+
+@pytest.mark.game
+def test_route_exit():
+    """WAYPOINTS ROUTE EXIT (2026-12-19): from Ultimate Doom E1M1's start the exit can
+    be walked to, so a route there; from E1M3's both exits are behind locked doors,
+    so a route to a key first; from Freedoom E1M1's neither, so the nearest room's."""
+    from pathlib import Path
+    wads = Path(__file__).resolve().parents[3] / "wad"
+    if not (wads / "UltimateDoom" / "DOOM.WAD").exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    for wad, warp, goal in (("UltimateDoom/DOOM.WAD", "1 1", "exit"), ("UltimateDoom/DOOM.WAD", "1 3", "key"),
+                            ("FreedoomPhase1/FREEDOOM1.WAD", "1 1", "room")):
+        e = make_env(engine=EngineConfig(warp=warp, iwad=str(wads / wad), extra_args=["--eval"]), max_tics=100000)
+        try:
+            e.reset(options={"seed": 1})
+            d, ev = e.engine.command("WAYPOINTS ROUTE EXIT 384")
+            got = [x["goal"] for x in ev if x.get("event") == "routeexit"]
+            assert got == [goal], (wad, warp, got)
+            assert d.get("waypoint") is not None and d.get("route") is not None, (wad, warp)
+        finally:
+            e.close()
+
+
+def test_untyped_exit_route():
+    """eval.py's training-style rollouts (untyped) with --waypoint-mode exit (2026-12-19):
+    waypoint_place "exit" runs corner's route schedule with WAYPOINTS ROUTE EXIT."""
+    for place, want in (("exit", "WAYPOINTS ROUTE EXIT "), ("corner", "WAYPOINTS ROUTE 3")):
+        e = make_env(max_tics=100000, waypoints=True, waypoint_place=place)
+        e._type, e._wp_on, e._wp_count, e._wp, e._drill_wp = None, True, 0, None, False
+        e._tics = e._wp_tic = e._route_retry = 0
+        assert e._route_mode() and e._waypoint_due({"mode": "EXPLORE"}).startswith(want), place
