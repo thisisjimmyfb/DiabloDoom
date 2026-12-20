@@ -31,7 +31,9 @@
   freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
   before it (headed ANSWER <id> since 2026-12-09: a batch for a request not open is
   dropped). An answer that SURVEYs or INSPECTs is followed at once by another
-  request with what the look showed (2026-12-03), still frozen. doom_loop.sh --subagent drive_loop hands requests to the VLM and
+  request with what the look showed (2026-12-03), still frozen. Once answered, the
+  automap is up for --consult-map game seconds (1 by default, 2026-12-20), the player
+  standing still, then the policy drives on. doom_loop.sh --subagent drive_loop hands requests to the VLM and
   its commands back.
 
 As a script it is the farm's driver: it launches the game under -rlenv (or
@@ -730,6 +732,7 @@ class DriveConfig:
     consult_loot: int | None = None   # a pickup of this tier or better asks (2 rare; None: never)
     consult_loot_rarity: bool = False  # 2026-12-09: each such pickup asks with Consult.loot_chance(tier)
     consult_full: bool = False        # 2026-12-11: a pickup failing on a full backpack asks
+    consult_map: float = 1.0          # 2026-12-20: game seconds of automap after each answered consult (0: none)
     verbose: bool = False             # a line a decision
     log_fire: bool = True             # [fire] lines at each run of fire presses (fire_log, 2026-12-17)
 
@@ -768,6 +771,24 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
         if ev.get("event") == "decision":
             d = ev
     return d, events
+
+
+def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float, pace: Callable[[], None] | None) -> dict:
+    """After a consult (2026-12-20, the user's): the automap up for `seconds` of game
+    time (MAP), the player standing still (PRESS) until the game closes it -- or combat,
+    a death or Tab does; `pace` holds each tic to game speed."""
+    tics = max(1, round(seconds * 35))
+    if d.get("automap") or d.get("mode") != EXPLORE or d.get("dead"):
+        return d
+    d, _ = _latest(engine, *engine.command(f"MAP {tics}"))
+    for _ in range(tics + 35):
+        if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
+            break
+        d, _ = _latest(engine, *engine.command("PRESS"))
+        res.tics += max(int(d.get("tics") or 0), 0)
+        if pace is not None:
+            pace()
+    return d
 
 
 INTERMISSION_MAX = 35 * 60   # tics: give up on getting past the intermission after a minute
@@ -817,6 +838,12 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
+
+    def hold_pace():                  # lockstep's hold to game speed, for _show_map's tics
+        hold = res.tics / 35.0 - (time.monotonic() - t_start)
+        if hold > 0:
+            time.sleep(hold)
+            res.timing["sleep"] += hold
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
@@ -863,6 +890,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                             if cfg.lockstep:
                                 t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
                         frozen_at = None
+                        if cfg.consult_map > 0:
+                            t0_map = res.tics
+                            d = _show_map(engine, d, res, cfg.consult_map, hold_pace if cfg.lockstep else None)
+                            log(f"[drive] the automap shown {res.tics - t0_map} tics")
+                            obs = obs_maker.push()
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
@@ -1106,6 +1138,9 @@ def parse_args(argv=None):
     p.add_argument("--consult-full", action="store_true",
                    help="ask when walking over an item fails because the backpack is full (once until the backpack "
                         "holds fewer items than at that request)")
+    p.add_argument("--consult-map", type=float, default=1.0,
+                   help="game seconds the automap is shown after each answered consult, the player standing "
+                        "still (default 1; 0: none)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
@@ -1174,7 +1209,7 @@ def main(argv=None) -> int:
                        seed=seed, inbox=args.inbox, save_hook=save_hook,
                        consult_dir=args.consult_dir, consult_every=args.consult_every, consult_stuck=args.consult_stuck,
                        consult_loot=args.consult_loot, consult_loot_rarity=args.consult_loot_rarity,
-                       consult_full=args.consult_full, verbose=args.verbose,
+                       consult_full=args.consult_full, consult_map=args.consult_map, verbose=args.verbose,
                        log_fire=args.log_fire)
     log = lambda s: print(s, flush=True)
     res = drive(engine, d, policy, device, dcfg, log=log, stop=lambda: bool(stopping))

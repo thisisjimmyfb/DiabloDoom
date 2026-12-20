@@ -791,6 +791,8 @@ Whatever doesn't fit **stays on the corpse**, which remains in the
 world ("Backpack full -- corpse keeps the rest.") so the player
 can junk something and come back; only a fully emptied corpse is
 removed.
+Keys are kept through a respawn (2026-12-20): the level isn't reloaded,
+so the key pickups already taken are gone from it.
 
 **Ammo conversion & monster drops** (the user's rules, 2026-10-21):
 there is no raw ammo pickup in the world, and no vanilla monster

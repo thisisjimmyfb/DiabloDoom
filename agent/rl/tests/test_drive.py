@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -306,6 +307,8 @@ def test_consult_freeze(tmp_path, checkpoint):
     assert p.returncode == 0 and "consult 2 answered with a look; consult 3 (survey)" in out, out[-3000:]
     assert "closing the inventory left open" in out and "consult 5 answered; driving on" in out, out[-3000:]
     assert "dropped an answer to request 4: request 5 is open" in out and "consult 6 (survey)" not in out, out[-3000:]
+    shown = [int(m) for m in re.findall(r"the automap shown (\d+) tics", out)]
+    assert shown and all(n > 0 for n in shown), "an answered consult shows the map, the game running (2026-12-20)"
 
 
 @pytest.mark.game

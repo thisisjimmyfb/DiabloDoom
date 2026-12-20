@@ -3030,3 +3030,36 @@ def test_use_cooldown():
         assert later and later[0]["shut"], "a press after the cooldown runs"
     finally:
         e.close()
+
+
+@pytest.mark.game
+def test_respawn_keeps_keys():
+    """RESPAWN keeps the level (2026-12-20), whose key pickups are gone once taken:
+    a key held at death is still held after it."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "UltimateDoom" / "DOOM.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/UltimateDoom/DOOM.WAD")
+    e = make_env(engine=EngineConfig(warp="1 3", iwad=str(wad)), max_tics=100000)
+    try:
+        e.reset(options={"seed": 5})
+        c = e.engine.command
+        c("MONSTERS HIDE")
+        c("SPOT KEY 5 64 128 0")
+        for _ in range(80):
+            d, _ = c("PRESS W")
+            if d.get("keys"):
+                break
+        keys = d.get("keys")
+        assert keys, "walked onto the key"
+        c("SPOT HURT 1 0 0 0")
+        for i in range(6000):
+            d, _ = c("PRESS W" if i < 20 else "PRESS")
+            if d.get("dead"):
+                break
+        assert d.get("dead"), "died on the damaging floor"
+        c("RESPAWN")
+        d, _ = c("PRESS")
+        assert not d.get("dead") and d.get("keys") == keys
+    finally:
+        e.close()

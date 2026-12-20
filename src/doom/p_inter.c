@@ -47,6 +47,7 @@ boolean P_DoCorpseRespawn(void)
     extern void P_SpawnPlayer(mapthing_t *mthing);
     int pnum;
     int i;
+    boolean cards[NUMCARDS];
     // If no pending corpse (e.g. loaded a save with a dead player),
     // still allow respawn if the player is actually dead.
     if (pending_corpse == NULL || pending_corpse_player < 0)
@@ -63,8 +64,12 @@ boolean P_DoCorpseRespawn(void)
     {
         pnum = pending_corpse_player;
     }
+    // The keys survive (2026-12-20): this respawn keeps the level, whose key
+    // pickups are gone, so G_PlayerReborn clearing them left it unwinnable.
+    memcpy(cards, players[pnum].cards, sizeof(cards));
     // G_PlayerReborn clears inventory (already saved to corpse)
     G_PlayerReborn(pnum);
+    memcpy(players[pnum].cards, cards, sizeof(cards));
     // Clear the preserved gear - it lives on the corpse now
     for (i = 0; i < 10; i++)
     {
