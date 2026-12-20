@@ -427,6 +427,10 @@ def write_png(path: Path, rgb: np.ndarray, scale: int = 1) -> None:
 MAP_VIEW_RULE = ("the map is turned so the player's facing points up. The mapshot is 320x200 pixels; for its "
                  "pixel (px, py) take u = x0 + px * upp - cx, v = y0 + (h - py) * upp - cy and r = -rot in "
                  "radians: the map point is (cx + u cos r - v sin r, cy + u sin r + v cos r)")
+OVERVIEW_RULE = ("the overview is the mapshot's map at the same scale and turn (the player's facing up), "
+                 "on a canvas of w x h pixels grown to every wall seen; for its pixel (px, py) take "
+                 "u = x0 + px * upp - cx, v = y0 + (h - py) * upp - cy and r = -rot in radians: the map "
+                 "point is (cx + u cos r - v sin r, cy + u sin r + v cos r)")
 
 
 class Struggle:
@@ -652,9 +656,18 @@ class Consult:
             shutil.move(str(engine.workdir / ev["file"]), mapshot)
             view = {k: ev[k] for k in ("x0", "y0", "upp", "w", "h", "rot", "cx", "cy")}
             view["rule"] = MAP_VIEW_RULE
+        # The overview (2026-12-20, the user's): the mapshot's scale and turn on a canvas
+        # grown to every seen wall; the same rule with its own x0, y0, w, h.
+        overview, oview = None, None
+        if ev is not None and ev.get("overview") and (engine.workdir / ev["overview"]).exists():
+            overview = self.dir / f"overview-{n}.png"
+            shutil.move(str(engine.workdir / ev["overview"]), overview)
+            oview = {"x0": ev["ox0"], "y0": ev["oy0"], "upp": ev["oupp"], "w": ev["ow"], "h": ev["oh"],
+                     "rot": ev["rot"], "cx": ev["cx"], "cy": ev["cy"], "rule": OVERVIEW_RULE}
         req = {
             "id": n, "why": why, "frozen": True,
             "mapshot": str(mapshot) if mapshot else None, "map_view": view,
+            "overview": str(overview) if overview else None, "overview_view": oview,
             "state": {"x": d2.get("x"), "y": d2.get("y"), "angle": d2.get("angle"), "hp": d2.get("hp"),
                       "sector": d2.get("sector"), "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
                       "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),

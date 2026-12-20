@@ -53,6 +53,7 @@ void AM_ZoomToSector(void);
 void AM_ViewInfo(double *x0, double *y0, double *upp, int *w, int *h);
 void AM_ViewRotation(double *rot, double *cx, double *cy);   // the egocentric turn (degrees, counterclockwise) and its centre
 void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp);   // the policy's map (RL_PublishFrame)
+pixel_t *AM_DrawOverview(double upp_in, int maxdim, int *w, int *h, double *x0, double *y0, double *upp);   // MAPSHOT's overview (2026-12-20)
 
 
 extern cheatseq_t cheat_amap;

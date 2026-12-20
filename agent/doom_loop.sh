@@ -97,7 +97,7 @@ FARM_SECONDS="${FARM_SECONDS:-300}"
 #                               (ANSWER <id> + them + RESUME) -> JSON {ok}; none
 #                               sent when that one is already answered
 #   --monitor_consult           wait for the next request -> JSON {id, why, recent,
-#                               mapshot, map_view, state}
+#                               mapshot, map_view, overview, overview_view, state}
 #   --subagent setup            the plain game's (the VLM driving it), unused with these
 # (--subagent drive_loop / monitor_consult work too.)
 # Subagent mode never pulls, rebuilds, or kills the game.
@@ -611,6 +611,8 @@ print(f"HELP: consult {r.get('id')} needs your decision: {' and '.join(why.get(w
 for p in r.get("recent") or []:
     print(f"  recent:     {p}")
 print(f"  mapshot:    {r.get('mapshot')}")
+if r.get("overview"):
+    print(f"  overview:   {r['overview']}")
 for p in r.get("replays") or []:
     print(f"  replay:     {p}")
 if r.get("survey"):

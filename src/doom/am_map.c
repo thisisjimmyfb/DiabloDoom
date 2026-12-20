@@ -1721,6 +1721,97 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     lightlev = old_light;
 }
 
+// MAPSHOT's overview (2026-12-20, the user's: the room mapshot showed a stuck consult
+// none of the frontier): the mapshot at its own scale (upp map units a pixel) and turn
+// (the facing up), on a canvas grown to every seen wall, the player and the waypoint,
+// with a 64-unit margin; past maxdim pixels a side, coarser to fit. A malloc'ed w x h
+// buffer (NULL without a player); x0, y0 and upp as AM_ViewInfo's, the turn AM_ViewRotation's.
+static void AM_overviewGrow(fixed_t x, fixed_t y, double *b)
+{
+    AM_rotatePoint(&x, &y);
+    if (x / 65536.0 < b[0]) b[0] = x / 65536.0;
+    if (y / 65536.0 < b[1]) b[1] = y / 65536.0;
+    if (x / 65536.0 > b[2]) b[2] = x / 65536.0;
+    if (y / 65536.0 > b[3]) b[3] = y / 65536.0;
+}
+
+pixel_t *AM_DrawOverview(double upp_in, int maxdim, int *w, int *h, double *x0, double *y0, double *upp)
+{
+    pixel_t *buf, *old_fb = fb;
+    player_t *old_plr = plr;
+    int old_f[4] = { f_x, f_y, f_w, f_h };
+    fixed_t old_m[6] = { m_x, m_y, m_w, m_h, m_x2, m_y2 };
+    fixed_t old_scale[2] = { scale_mtof, scale_ftom };
+    int old_light = lightlev, i, wx, wy;
+    double b[4], u = upp_in;
+    mobj_t *mo;
+
+    if (!playeringame[consoleplayer] || (mo = players[consoleplayer].mo) == NULL)
+        return NULL;
+    plr = &players[consoleplayer];
+    AM_setRotation();
+    b[0] = b[2] = mo->x / 65536.0;
+    b[1] = b[3] = mo->y / 65536.0;
+    if (D_WaypointGet(&wx, &wy))
+        AM_overviewGrow(wx << FRACBITS, wy << FRACBITS, b);
+    for (i = 0; i < numlines; i++)
+        if (cheating || ((lines[i].flags & ML_MAPPED) && !(lines[i].flags & LINE_NEVERSEE)))
+        {
+            AM_overviewGrow(lines[i].v1->x, lines[i].v1->y, b);
+            AM_overviewGrow(lines[i].v2->x, lines[i].v2->y, b);
+        }
+    b[0] -= 64; b[1] -= 64; b[2] += 64; b[3] += 64;
+    if (u < 1)
+        u = 1;
+    if ((b[2] - b[0]) / u > maxdim)
+        u = (b[2] - b[0]) / maxdim;
+    if ((b[3] - b[1]) / u > maxdim)
+        u = (b[3] - b[1]) / maxdim;
+    *w = (int) ((b[2] - b[0]) / u + 1);
+    *h = (int) ((b[3] - b[1]) / u + 1);
+    if (*w > maxdim) *w = maxdim;
+    if (*h > maxdim) *h = maxdim;
+    buf = malloc(*w * *h * sizeof(*buf));
+    if (buf == NULL)
+    {
+        plr = old_plr;
+        return NULL;
+    }
+
+    fb = buf;
+    f_x = f_y = 0;
+    f_w = *w;
+    f_h = *h;
+    lightlev = 0;
+    scale_ftom = (fixed_t) (u * FRACUNIT);
+    scale_mtof = FixedDiv(FRACUNIT, scale_ftom);
+    m_x = (fixed_t) (b[0] * FRACUNIT);
+    m_y = (fixed_t) (b[1] * FRACUNIT);
+    m_w = FTOM(f_w);
+    m_h = FTOM(f_h);
+    m_x2 = m_x + m_w;
+    m_y2 = m_y + m_h;
+    V_UseBuffer(buf);
+
+    AM_clearFB(BACKGROUND);
+    AM_drawHurtFloors();
+    AM_drawWalls();
+    AM_drawPlayers();
+    AM_drawWaypoint();
+    *x0 = (double) m_x / FRACUNIT;
+    *y0 = (double) m_y / FRACUNIT;
+    *upp = (double) scale_ftom / FRACUNIT;
+
+    V_RestoreBuffer();
+    fb = old_fb;
+    plr = old_plr;
+    f_x = old_f[0]; f_y = old_f[1]; f_w = old_f[2]; f_h = old_f[3];
+    m_x = old_m[0]; m_y = old_m[1]; m_w = old_m[2]; m_h = old_m[3]; m_x2 = old_m[4]; m_y2 = old_m[5];
+    scale_mtof = old_scale[0]; scale_ftom = old_scale[1];
+    lightlev = old_light;
+    return buf;
+}
+
 void AM_Drawer (void)
 {
     if (!automapactive) return;

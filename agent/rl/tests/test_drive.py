@@ -272,6 +272,10 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert req["why"] == "timer" and req["frozen"] and req["state"]["game_seconds"] >= 3
         assert Path(req["recent"][-1]).read_bytes()[:4] == b"\x89PNG" and Path(req["mapshot"]).exists()
         assert {"x0", "y0", "upp", "w", "h"} <= set(req["map_view"])
+        # the overview (2026-12-20): the mapshot's scale and turn
+        assert Path(req["overview"]).read_bytes()[:4] == b"\x89PNG"
+        ov, mv = req["overview_view"], req["map_view"]
+        assert ov["upp"] == pytest.approx(mv["upp"], rel=1e-3) and ov["rot"] == mv["rot"]
         assert "replays" in req and all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
         assert req["recent"] and all(Path(f).exists() for f in req["recent"]), "the last seconds as frames (FRAMEDUMP)"
         # inbox.write_text("SCREENSHOT\nRESUME\n")   (until 2026-12-03: a look is its own consult now)

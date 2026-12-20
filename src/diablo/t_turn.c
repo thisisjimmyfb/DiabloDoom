@@ -6,6 +6,7 @@
 // G_Ticker calls T_Ticker instead of P_Ticker unconditionally.
 
 #include <string.h>
+#include "config.h"     // HAVE_LIBPNG (MAPSHOT's overview)
 #include <stdio.h>
 #include <time.h>
 #include <sys/stat.h>
@@ -44,6 +45,7 @@
 #include "v_video.h"
 #include "i_video.h"
 #include "w_wad.h"
+#include "deh_str.h"
 #include "z_zone.h"
 
 // Declared here once (their definitions' headers aren't included).
@@ -2509,13 +2511,35 @@ static void cmd_dispatch_one(const char *cmd)
             if (!was_open)
                 AM_Stop();
             printf("[MAPSHOT] %s\n", name);
-            RL_Emit("{\"event\":\"mapshot\",\"file\":\"%s\",\"gametic\":%d,"
-                    "\"x0\":%.3f,\"y0\":%.3f,\"upp\":%.5f,\"w\":%d,\"h\":%d,"
-                    "\"rot\":%.3f,\"cx\":%.3f,\"cy\":%.3f,"
-                    "\"x\":%d,\"y\":%d,\"angle\":%d}",
-                    name, gametic, x0, y0, upp, w, h, rot, rcx, rcy,
-                    mo->x >> FRACBITS, mo->y >> FRACBITS,
-                    (int) ((double) mo->angle * 360.0 / 4294967296.0));
+            // The overview (2026-12-20, the user's): the mapshot's scale and turn on a
+            // canvas grown to every seen wall, at most 4096 pixels a side (AM_DrawOverview),
+            // written now; "overview" in the event.
+            {
+                char oname[160] = "";
+                double ox0 = 0, oy0 = 0, oupp = 0;
+                int ow = 0, oh = 0;
+#ifdef HAVE_LIBPNG
+                pixel_t *ob = AM_DrawOverview(upp, 4096, &ow, &oh, &ox0, &oy0, &oupp);
+                if (ob != NULL)
+                {
+                    snprintf(oname, sizeof(oname), "doomshots/overview_%04d%02d%02d_%02d%02d%02d_%d.png",
+                             tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                             tm->tm_hour, tm->tm_min, tm->tm_sec, gametic);
+                    if (V_WritePNG(oname, ob, ow, oh, W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE), 1, 1) != 0)
+                        oname[0] = '\0';
+                    free(ob);
+                }
+#endif
+                RL_Emit("{\"event\":\"mapshot\",\"file\":\"%s\",\"gametic\":%d,"
+                        "\"x0\":%.3f,\"y0\":%.3f,\"upp\":%.5f,\"w\":%d,\"h\":%d,"
+                        "\"rot\":%.3f,\"cx\":%.3f,\"cy\":%.3f,"
+                        "\"x\":%d,\"y\":%d,\"angle\":%d,"
+                        "\"overview\":\"%s\",\"ox0\":%.3f,\"oy0\":%.3f,\"oupp\":%.5f,\"ow\":%d,\"oh\":%d}",
+                        name, gametic, x0, y0, upp, w, h, rot, rcx, rcy,
+                        mo->x >> FRACBITS, mo->y >> FRACBITS,
+                        (int) ((double) mo->angle * 360.0 / 4294967296.0),
+                        oname, ox0, oy0, oupp, ow, oh);
+            }
         }
     }
     else if (!strcmp(cmd, "WAYPOINTS") || !strncmp(cmd, "WAYPOINTS ", 10))
