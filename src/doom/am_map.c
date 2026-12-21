@@ -1250,6 +1250,27 @@ void AM_drawGrid(int color)
 // Determines visible lines, draws them.
 // This is LineDef based, not LineSeg based.
 //
+// A switch (2026-12-20, the user's): a line whose front side has a switch texture
+// (p_switch.c's switchlist, pressed or not), as P_ChangeSwitchTexture finds it, and
+// still an action: a used one-shot switch has lost its special and draws as a wall.
+extern int switchlist[];
+extern int numswitches;
+static boolean AM_isSwitch(const line_t *li)
+{
+    const side_t *sd = &sides[li->sidenum[0]];
+    int i;
+    if (li->special == 0)
+        return false;
+    for (i = 0; i < numswitches * 2; i++)
+        if (switchlist[i] == sd->toptexture || switchlist[i] == sd->midtexture
+            || switchlist[i] == sd->bottomtexture)
+            return true;
+    return false;
+}
+
+// The policy's map draws switches as walls (AM_DrawOffscreen): it was trained on these colours.
+static boolean am_policy_map = false;
+
 void AM_drawWalls(void)
 {
     int i;
@@ -1265,6 +1286,11 @@ void AM_drawWalls(void)
 	{
 	    if ((lines[i].flags & LINE_NEVERSEE) && !cheating)
 		continue;
+	    if (!am_policy_map && AM_isSwitch(&lines[i]))
+	    {
+		AM_drawMline(&l, D_Color(DC_AM_SWITCH));
+		continue;
+	    }
 	    if (!lines[i].backsector)
 	    {
 		AM_drawMline(&l, WALLCOLORS+lightlev);
@@ -1696,7 +1722,9 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     AM_setRotation();
     AM_clearFB(BACKGROUND);
     AM_drawHurtFloors();
+    am_policy_map = true;
     AM_drawWalls();
+    am_policy_map = false;
     // AM_drawWaypoint();   (under the arrow, until 2026-12-09: hidden within ~40 units, where touch needs it)
     // No player marker (2026-12-09): the map is centred on the player and turned to
     // its facing, so a marker always sat at the centre pointing up and told the
