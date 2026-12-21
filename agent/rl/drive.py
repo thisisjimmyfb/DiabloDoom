@@ -773,21 +773,26 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
     return d, events
 
 
-def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float, pace: Callable[[], None] | None) -> dict:
-    """After a consult (2026-12-20, the user's): the automap up for `seconds` of game
-    time (MAP), the player standing still (PRESS) until the game closes it -- or combat,
-    a death or Tab does; `pace` holds each tic to game speed."""
+def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float) -> dict:
+    """After a consult (2026-12-20, the user's): the automap up for `seconds` (MAP),
+    the player standing still (PRESS) until the game closes it -- or combat, a death
+    or Tab does. The tics are paced by wall clock (2026-12-21): lockstep's hold only
+    sleeps when the run is ahead of game speed, and at ~0.7x it never is after spawn,
+    so the map flashed for a frame in the replay."""
     tics = max(1, round(seconds * 35))
     if d.get("automap") or d.get("mode") != EXPLORE or d.get("dead"):
         return d
     d, _ = _latest(engine, *engine.command(f"MAP {tics}"))
-    for _ in range(tics + 35):
+    start = time.monotonic()
+    for i in range(tics + 35):
         if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
             break
         d, _ = _latest(engine, *engine.command("PRESS"))
         res.tics += max(int(d.get("tics") or 0), 0)
-        if pace is not None:
-            pace()
+        hold = start + (i + 1) / 35.0 - time.monotonic()
+        if hold > 0:
+            time.sleep(hold)
+            res.timing["sleep"] += hold
     return d
 
 
@@ -839,11 +844,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
 
-    def hold_pace():                  # lockstep's hold to game speed, for _show_map's tics
-        hold = res.tics / 35.0 - (time.monotonic() - t_start)
-        if hold > 0:
-            time.sleep(hold)
-            res.timing["sleep"] += hold
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
         while not cfg.max_decisions or res.n < cfg.max_decisions:
@@ -892,7 +892,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                         frozen_at = None
                         if cfg.consult_map > 0:
                             t0_map = res.tics
-                            d = _show_map(engine, d, res, cfg.consult_map, hold_pace if cfg.lockstep else None)
+                            d = _show_map(engine, d, res, cfg.consult_map)
                             log(f"[drive] the automap shown {res.tics - t0_map} tics")
                             obs = obs_maker.push()
                     continue
