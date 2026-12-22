@@ -762,7 +762,8 @@ void G_DoLoadLevel (void)
 	memset (players[i].frags,0,sizeof(players[i].frags)); 
     } 
 		 
-    P_SetupLevel (gameepisode, gamemap, 0, gameskill);    
+    P_SetupLevel (gameepisode, gamemap, 0, gameskill);
+    AM_LogMappedSwitches ();   // mapped switches in the log for the VLM (2026-12-21)
     displayplayer = consoleplayer;		// view the guy you are playing    
     gameaction = ga_nothing; 
     Z_CheckHeap ();
@@ -1940,6 +1941,7 @@ void G_DoLoadGame (void)
     R_FillBackScreen ();
 
     T_OnLoad ();  // turn mode: land in PLANNING
+    AM_LogMappedSwitches ();   // mapped switches in the log for the VLM (2026-12-21)
     g_loading_savegame = false;
 
     // A driver-command LOAD restarts continuous capture: the

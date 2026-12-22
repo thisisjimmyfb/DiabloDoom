@@ -497,10 +497,13 @@ from explore), and the passive-damage planning entry
 (`T_EnterPassiveCombat`) all clear `automapactive`. The map is an
 explore-mode tool; combat planning needs the 3D view, not the map
 overlay.
-Switches (2026-12-20) are drawn in blue on the automap (Tab, the
-mapshot and its overview) once seen, while they still do something: a
-one-shot switch, once used, draws as a plain wall again (a repeatable
-one stays blue). The policy's own map keeps them as plain walls.
+Switch sightings are logged (2026-12-21): `[SWITCH] first seen` with
+the player's position (never the switch's own coordinates) the first
+time its line is rendered, and `[SWITCH] mapped` for every mapped
+switch on level/save load, so the VLM can record the stand and send a
+trial waypoint back to it. Switches draw as plain walls on every map; the
+blue automap line of 2026-12-20 was removed the next day, the log
+line making it unnecessary.
 
 **turn based combat mode** — exactly as described in Core loop below.
 Triggered the moment an enemy AI **acquires the player as its target via

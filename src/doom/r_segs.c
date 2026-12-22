@@ -32,6 +32,7 @@
 #include "r_local.h"
 #include "r_sky.h"
 #include "d_rlenv.h"
+#include "am_map.h"
 
 
 // OPTIMIZE: closed two sided lines as single sided
@@ -398,6 +399,8 @@ R_StoreWallRange
     linedef = curline->linedef;
 
     // mark the segment as visible for auto map
+    if (!(linedef->flags & ML_MAPPED))
+	AM_SwitchSeen(linedef);   // a switch's first sighting goes in the log (2026-12-21)
     linedef->flags |= ML_MAPPED;
     
     // calculate rw_distance for scale calculation

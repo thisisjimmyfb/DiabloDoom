@@ -68,6 +68,10 @@ class EngineConfig:
     drive: bool = False
     headless: bool = True
     sound: bool = False             # keep the game's sound, so replays get audio (drive.py's, 2026-12-06)
+    # Where the game's stdout goes (2026-12-21, the user's): its own file,
+    # not the driver log. drive.py sets /tmp/doom_game.log and includes it
+    # in every consult; training instances keep the temp workdir log.
+    game_log: str | None = None
 
 
 class Engine:
@@ -119,7 +123,8 @@ class Engine:
             env.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
         elif not self.cfg.drive and not self.cfg.sound:
             env.update(SDL_AUDIODRIVER="dummy")
-        self._log = open(self.workdir / "log.txt", "wb")
+        self.log_path = Path(self.cfg.game_log) if self.cfg.game_log else self.workdir / "log.txt"
+        self._log = open(self.log_path, "wb")
         self.proc = subprocess.Popen(args, cwd=self.workdir, env=env, stdout=self._log,
                                      stderr=subprocess.STDOUT, start_new_session=True)
         # Non-blocking read end: lets the engine's blocking open of the

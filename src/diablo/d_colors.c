@@ -25,7 +25,6 @@ static const byte dc_rgb[NUM_DCOLORS][3] =
     // [DC_WP_CORE]   = { 80, 255, 80 },   // white before 2026-11-18
     [DC_WP_CORE]   = { 63, 131, 47 },      // darker (2026-12-03): gray 101, apart from the map's red 76 and brown / gray 131+
     [DC_WP_EDGE]   = { 0, 0, 0 },
-    [DC_AM_SWITCH] = { 80, 140, 255 },     // bright blue: apart from the walls' red, brown and yellow, the hurt floors' orange and the waypoint's green
 };
 
 // Rarity colours: normal white, magic blue, rare yellow, set green,

@@ -591,7 +591,7 @@ class Consult:
     @staticmethod
     def _log_since(engine: Engine, log_from: int) -> list[str]:
         """The game log's lines from log_from on."""
-        with open(engine.workdir / "log.txt", "rb") as fh:
+        with open(engine.log_path, "rb") as fh:
             fh.seek(log_from)
             return fh.read().decode(errors="replace").splitlines()
 
@@ -644,7 +644,7 @@ class Consult:
             self.dump_recent(engine, n)
         d2, events = _latest(engine, *engine.command("MAPSHOT"))
         if backpack:
-            log_from = (engine.workdir / "log.txt").stat().st_size
+            log_from = engine.log_path.stat().st_size
             d2, more = _latest(engine, *engine.command("INVENTORY"))
             events += more
             if d2.get("inventory"):
@@ -677,6 +677,15 @@ class Consult:
                       "mode": d2.get("mode"), "deaths": res.deaths, "decisions": res.n,
                       "game_seconds": round(res.tics / 35, 1)},
             "struggle": self.struggle.report(res.tics),
+            # The engine's own log (2026-12-21, the user's): its file, in
+            # every consult, with the ask to use it -- a bare path in the
+            # JSON created no step in the VLM's loop (15:00 run: unread).
+            "game_log": str(engine.log_path),
+            "game_log_instruction": "Read the game_log file as part of this consult: "
+                                    "grep it for [SWITCH] lines, factor any switch "
+                                    "sighting into your decision, and record it in "
+                                    "the notebook's open leads if it is not "
+                                    "already recorded there.",
         }
         if why == "loot":
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
@@ -903,7 +912,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 res.inbox += 1
                 res.reloads += line.split()[0] in ("LOAD", "RESPAWN")
                 looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
-                log_from = (engine.workdir / "log.txt").stat().st_size if looking else 0
+                log_from = engine.log_path.stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
                 if looking:
                     consult.note_look(engine, line, log_from, d)
@@ -1192,6 +1201,7 @@ def main(argv=None) -> int:
                        extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else [])
                        + (["-rlautosave"] if args.autosave else []),
                        step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
+                       game_log="/tmp/doom_game.log",
                        savedir_template=str(savedir) if savedir is not None else None)
     cfg.iwad = str(Path(args.iwad).resolve())
     engine = Engine(cfg, tag="drive")

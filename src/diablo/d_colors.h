@@ -25,8 +25,6 @@ typedef enum
     // The WAYPOINT marker (d_waypoint.c).
     DC_WP_CORE,
     DC_WP_EDGE,
-    // A switch's wall on the automap (am_map.c, 2026-12-20).
-    DC_AM_SWITCH,
     NUM_DCOLORS
 } dcolor_t;
 

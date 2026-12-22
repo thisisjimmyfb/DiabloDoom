@@ -1268,8 +1268,38 @@ static boolean AM_isSwitch(const line_t *li)
     return false;
 }
 
-// The policy's map draws switches as walls (AM_DrawOffscreen): it was trained on these colours.
-static boolean am_policy_map = false;
+// Switch sightings in the log (2026-12-21, the user's): switches draw as
+// plain walls on every map (the blue line of 2026-12-20 is gone -- the log
+// line makes it unnecessary), and the first time a switch line is seen
+// (ML_MAPPED set in R_RenderWallRange) the log records where the player
+// stood -- never the switch's own coordinates. That stand is a point the
+// VLM can send a trial waypoint back to; the switch itself it finds from
+// there. A switch already mapped in a loaded save never gets a first
+// sighting, so AM_LogMappedSwitches notes its existence on load, with no
+// position: the player is not standing where it was seen.
+void AM_SwitchSeen(line_t *li)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    if (!(li->flags & LINE_NEVERSEE) && AM_isSwitch(li))
+    {
+        printf("[SWITCH] first seen: player at (%d, %d)\n",
+               mo ? (int) (mo->x >> FRACBITS) : 0,
+               mo ? (int) (mo->y >> FRACBITS) : 0);
+        fflush(stdout);
+    }
+}
+
+void AM_LogMappedSwitches(void)
+{
+    int i;
+    for (i = 0; i < numlines; i++)
+        if ((lines[i].flags & ML_MAPPED) && !(lines[i].flags & LINE_NEVERSEE)
+            && AM_isSwitch(&lines[i]))
+        {
+            printf("[SWITCH] mapped: a switch has been seen\n");
+            fflush(stdout);
+        }
+}
 
 void AM_drawWalls(void)
 {
@@ -1286,11 +1316,6 @@ void AM_drawWalls(void)
 	{
 	    if ((lines[i].flags & LINE_NEVERSEE) && !cheating)
 		continue;
-	    if (!am_policy_map && AM_isSwitch(&lines[i]))
-	    {
-		AM_drawMline(&l, D_Color(DC_AM_SWITCH));
-		continue;
-	    }
 	    if (!lines[i].backsector)
 	    {
 		AM_drawMline(&l, WALLCOLORS+lightlev);
@@ -1722,9 +1747,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     AM_setRotation();
     AM_clearFB(BACKGROUND);
     AM_drawHurtFloors();
-    am_policy_map = true;
     AM_drawWalls();
-    am_policy_map = false;
     // AM_drawWaypoint();   (under the arrow, until 2026-12-09: hidden within ~40 units, where touch needs it)
     // No player marker (2026-12-09): the map is centred on the player and turned to
     // its facing, so a marker always sat at the centre pointing up and told the
