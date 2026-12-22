@@ -21,12 +21,6 @@ uv venv .venv && uv pip install --python .venv/bin/python -e '.[drive]'
 .venv/bin/python drive.py --iwad ../../wad/FreedoomPhase1/FREEDOOM1.WAD --hub-repo thisisjimmy/DoomRunner
 ```
 
-Each run of fire presses logs a `[fire]` line as it starts (the gun, whether a
-monster is on screen, the nearest monster in sight with its side and distance,
-the last attack on the player, the fire probability) and one as it ends (its
-presses, how many with a monster on screen); `--no-log-fire` turns them off
-(2026-12-17).
-
 The env finds the game at `build/src/chocolate-doom` and the IWAD at
 `wad/FreedoomPhase1/FREEDOOM1.WAD` by default (`EngineConfig.game`,
 `EngineConfig.iwad`).

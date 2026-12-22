@@ -353,21 +353,3 @@ def test_run_summary():
     assert "3/100 steps behind" in text
     assert "consults 3 (spawn 1, timer 2), 10.0 s average wait" in text
 
-
-def test_fire_log():
-    """--log-fire (2026-12-17): one [fire] line as a run of presses starts, with the state the
-    first acted on, and one as it ends, counting its presses and those with a monster on screen."""
-    from drive import fire_log
-    lines = []
-    seen = {"weapon": 5, "monstervis": 1, "view_foe_dist": 300, "view_foe_rel": 10, "foe_dist": 300, "foe_rel": 10,
-            "foe_awake": True, "attack_age": 35, "hp": 80, "x": 1, "y": 2}
-    blind = {"weapon": 5, "monstervis": 0, "view_foe_dist": -1, "foe_dist": 600, "foe_rel": -150, "foe_awake": True,
-             "hp": 80, "x": 1, "y": 2}
-    burst = None
-    for t, (fires, d, p) in enumerate([(False, blind, 0.01), (True, blind, 0.4), (True, seen, 0.9), (True, blind, 0.3),
-                                       (False, blind, 0.05), (False, blind, 0.02)]):
-        burst = fire_log(lines.append, burst, fires, d, 35 * t, p)
-    assert burst is None and len(lines) == 2, lines
-    assert lines[0].startswith("[fire]") and "plasma" in lines[0] and "on screen: no" in lines[0] and "R150" in lines[0]
-    assert "p 0.40" in lines[0]
-    assert "3 presses over 3.0 s, 1 with a monster on screen, p up to 0.90" in lines[1], lines[1]
