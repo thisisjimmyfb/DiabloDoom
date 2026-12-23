@@ -657,7 +657,9 @@ class Consult:
                                     "grep it for [SWITCH] lines, factor any switch "
                                     "sighting into your decision, and record it in "
                                     "the notebook's open leads if it is not "
-                                    "already recorded there.",
+                                    "already recorded there. Also take the last "
+                                    "16 [POS] lines: the player's trajectory over "
+                                    "the recent frames' 15 seconds.",
         }
         if why == "loot":
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
@@ -1167,7 +1169,10 @@ def main(argv=None) -> int:
         savedir.mkdir(parents=True, exist_ok=True)
     cfg = EngineConfig(warp=args.warp, skill=args.skill, drive=not args.lockstep, headless=args.headless,
                        extra_args=avatar_args() + (["-replaywaypoint"] if args.replay_waypoint else [])
-                       + (["-rlautosave"] if args.autosave else []),
+                       + (["-rlautosave"] if args.autosave else [])
+                       # -rlposlog: the engine logs [POS] a second; the VLM
+                       # greps them from the game log itself.
+                       + (["-rlposlog"] if args.consult_dir else []),
                        step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
                        game_log="/tmp/doom_game.log",
                        savedir_template=str(savedir) if savedir is not None else None)

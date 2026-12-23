@@ -44,6 +44,7 @@
 
 boolean rlenv = false;
 boolean rl_autosave = false;           // -rlautosave (d_rlenv.h)
+static boolean rl_poslog = false;      // -rlposlog: a [POS] line a second in the game log
 static int rl_attack_tic = -1;          // the last tic a monster began an attack on the player
 static mobj_t *rl_track_mo = NULL;      // aim_streak: the monster the aim probes found last tic
 static int rl_track_n = 0, rl_track_tic = -1;
@@ -97,6 +98,8 @@ void RL_Init(void)
         rlenv = true;
     if (M_CheckParm("-rlautosave") > 0)
         rl_autosave = true;
+    if (M_CheckParm("-rlposlog") > 0)
+        rl_poslog = true;
     // -rlenv implies -rldrive: control and output are common to both.
     if (rlenv || M_CheckParm("-rldrive") > 0)
         rldrive = true;
@@ -3843,6 +3846,19 @@ void RL_EmitState(const char *why, int tics)
     boolean level = (gamestate == GS_LEVEL && mo != NULL);
     int i, n;
     boolean first = true;
+    static int pos_tic = -1000000;
+
+    // -rlposlog (2026-12-22, the user's): the player's position once a game
+    // second in the game log. The VLM greps the last 16 [POS] lines itself
+    // at each consult -- the trajectory it deduces an escape waypoint
+    // from. The driver does not handle it.
+    if (rl_poslog && level && gametic - pos_tic >= 35)
+    {
+        pos_tic = gametic;
+        printf("[POS] %d %d %d %d\n", gametic, (int) (mo->x >> FRACBITS),
+               (int) (mo->y >> FRACBITS), RL_AngleDeg(mo->angle));
+        fflush(stdout);
+    }
 
 #define RL_PUT(...) \
     do { \
