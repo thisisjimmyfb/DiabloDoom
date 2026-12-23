@@ -148,6 +148,9 @@ void D_ReplayNextFilename(char *buf, size_t bufsz)
 }
 
 static byte *replay_buffer = NULL;
+// The same ring without the waypoint skull: FRAMEDUMP's consult frames
+// come from here, so the skull draws in the replay only.
+static byte *clean_buffer = NULL;
 static int replay_head = 0;
 static int replay_count = 0;
 // Per-frame capture time (ms, I_GetTimeMS) and audio-ring write
@@ -255,6 +258,9 @@ void D_ReplayInit(void)
     D_EnsureDoomshotsDir();
     if (replay_buffer) return;
     replay_buffer = malloc(REPLAY_MAXFRAMES * REPLAY_FRAME_SIZE);
+    clean_buffer = malloc(REPLAY_MAXFRAMES * REPLAY_FRAME_SIZE);
+    if (clean_buffer)
+        memset(clean_buffer, 0, REPLAY_MAXFRAMES * REPLAY_FRAME_SIZE);
     if (replay_buffer) {
         memset(replay_buffer, 0, REPLAY_MAXFRAMES * REPLAY_FRAME_SIZE);
         printf("[REPLAY] buffer ready: %d frames\n", REPLAY_MAXFRAMES);
@@ -324,6 +330,9 @@ void D_ReplayTick(void)
     replay_frame_skip[replay_head] = (byte)replay_skip;
     memcpy(replay_buffer + (replay_head * REPLAY_FRAME_SIZE),
            I_VideoBuffer, REPLAY_FRAME_SIZE);
+    if (clean_buffer)
+        memcpy(clean_buffer + (replay_head * REPLAY_FRAME_SIZE),
+               I_VideoBuffer, REPLAY_FRAME_SIZE);
     // The waypoint skull, in the video only (2026-12-03): the scene the
     // policy sees has none. Only with -replaywaypoint (training's games).
     // D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));   (every game's video, until 2026-12-03)
@@ -450,7 +459,7 @@ int D_ReplayDumpFrames(const char *stem, int count, int span)
         k = count == 1 ? n - 1 : (int)(((long)i * (n - 1) + (count - 1) / 2) / (count - 1));
         snprintf(name, sizeof(name), "%s_%02d.png", stem, written + 1);
         // if (framedump_write(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE, pal) == 0)
-        if (V_WritePNG(name, replay_buffer + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE,
+        if (V_WritePNG(name, (clean_buffer ? clean_buffer : replay_buffer) + ((start + k) % REPLAY_MAXFRAMES) * REPLAY_FRAME_SIZE,
                        REPLAY_WIDTH, REPLAY_HEIGHT, pal, 2, 2) == 0)
             written++;
     }
