@@ -3,7 +3,7 @@
 A mod of Chocolate Doom 3.1.1 that adds Diablo-style loot, equipment,
 and a character screen to Doom.
 
-## Phase 1: Loot backend (done)
+## Loot backend
 
 - Every monster kill has a 70% chance to drop loot.
 - 5 rarity tiers: normal, magic, rare, set, unique (~6% unique).
@@ -13,7 +13,7 @@ and a character screen to Doom.
   magic find, movement speed.
 - E: equip/use most recent item. Q: unequip all.
 
-## Phase 2: Character screen (done)
+## Character screen
 
 Press **C** to open the character screen (single-player only). The game
 pauses while the screen is open.
@@ -72,22 +72,17 @@ The UI uses click-to-pick-up / click-to-place (not hold-and-drag):
 
 ### Fallbacks
 
-- **E**: equip/use most recent backpack item (Phase 1 behavior).
+- **E**: equip/use most recent backpack item.
 - **Q**: unequip all to backpack.
 
-### Limitations (Phase 2)
+### Limitations
 
 - Placeholder visuals: items are rarity-colored boxes with the item's
-  initial letter. Custom 2D art is Phase 3.
+  initial letter.
 - Two-click interaction, not drag-and-drop.
 - Single-player only. The screen does not open in multiplayer.
-- Equipment resets on save/load and new game (Phase 1 limitation).
+- Equipment resets on save/load and new game.
 - No boot/glove items in the loot pool yet.
-
-## Phase 3 (planned)
-
-- Original 2D art/icons for every loot item.
-- Convert and pack artwork into Doom-compatible assets.
 
 ## Ammo
 
@@ -95,21 +90,21 @@ Every weapon carries its own magazine and needs ammo to fire: pistol 10
 (1/shot), shotgun 20 (2/shot), chaingun 10 (1/shot), chainsaw 6 (1/shot),
 except fists, which carry no magazine and need no ammo,
 rocket 20 (10/shot), Super Shotgun 8 (8/shot), BFG 20 (20/shot). Plasma
-has no magazine — its heat *is* the ammo. Ammo is infinite
-(2026-11-07): a magazine refills to full at once when its reload
+has no magazine — its heat *is* the ammo. Ammo is infinite:
+a magazine refills to full at once when its reload
 finishes. The reload happens only when the magazine is empty —
 Energy scales the capacity (base +1 per point of gear Energy),
 so Energy sets how many shots fit before the reload animation:
 the reload animation's duration IS the weapon's cooldown in tics
-(2026-11-07: the kit's `cooldown` field is the number of tics,
+(the kit's `cooldown` field is the number of tics,
 so a cooldown of 0 reloads instantly and the magazine refills
-the moment it empties). Plasma's heat still drains over time,
-and rocket charges still regenerate. Ammo pickups are gone entirely: every map-placed
-ammo pickup now spawns a random Diablo item instead, and Mana Potions
-no longer drop from kills (any you already carry still works). The status bar's left AMMO area shows your
+the moment it empties). Plasma's heat drains over time,
+and rocket charges regenerate. There are no ammo pickups: every map-placed
+ammo pickup spawns a random Diablo item instead, and Mana Potions
+do not drop from kills (any you already carry still works). The status bar's left AMMO area shows your
 ready weapon's current magazine (remaining heat capacity for plasma).
 
-### Implementation notes (moved from AGENTS.md 2026-12-04)
+### Implementation notes
 
 Every weapon with a magazine requires ammo to fire (`T_KitCanFire`, deny
 `NO AMMO`), spent per shot (`T_KitSpendAmmo`).
@@ -183,18 +178,18 @@ It is the wasted-RAM joke made into an item.
 
 ## Explore / combat
 
-Since 2026-11-18 combat is real-time by default: monsters fight as in
+Combat is real-time by default: monsters fight as in
 Doom and Right Ctrl fires; your gear's AD/AP, attack speed, cooldown and
 magazines still apply. Launch with `-turnbased` for the turn-based
 combat below.
 
-**N** (2026-12-17) sets a waypoint route to a sector next to yours (through
+**N** sets a waypoint route to a sector next to yours (through
 doors), unvisited ones first; press it again in the same sector for the next
 one. The driver command is `WAYPOINT NEIGHBOR`. A policy driving the game
 (`agent/doom_loop.sh` with `HEADLESS=0`, e.g. `CONSULT=0`) follows it like
 any other waypoint.
 
-**Use** (2026-12-20) has a 1-second cooldown: a use within 35 tics of the last
+**Use** has a 1-second cooldown: a use within 35 tics of the last
 one is ignored, so spamming it can't open and shut a door before you see it move.
 Demos and netgames keep vanilla's every-press use.
 
@@ -284,7 +279,7 @@ No polling, no file creation/deletion per tick — just a pipe.
 
 ### Commands
 
-> Note (2026-11-03): this table is the original command set. The driver has since grown (GOTO, USE, SNAP_WALL, SURVEY, WAIT, KEYS, EQUIP, UNEQUIP, SAVE, LOAD, QUIT, and more); the full current command reference is in `agent/SYSTEM_PROMPT.md` under Command Reference.
+> Note: this table is a subset of the command set (GOTO, USE, SNAP_WALL, SURVEY, WAIT, KEYS, EQUIP, UNEQUIP, SAVE, LOAD, QUIT, and more also exist); the full current command reference is in `agent/SYSTEM_PROMPT.md` under Command Reference.
 
 
 #### Explore Mode Only
@@ -315,8 +310,8 @@ These work in turn-based combat (when `T_Active()`). They queue actions (1 point
 | `SCREENSHOT` | Capture a timestamped screenshot (`diablodoom_<ts>_NN.png` under `doomshots/`) from the game framebuffer. |
 | `INVENTORY` | Toggle character/inventory screen (C key equivalent). |
 | `RESPAWN` | Confirm respawn after death (manual corpse-run). Player stays dead at 0% until this is sent. |
-| `SAVE` | Save the game. `SAVE` (or `SAVE 0`) writes the autosave, auto slot 3 (`progress_auto3.dat` + `doomsav2.dsg`, loaded with `LOAD 2`; auto slot 1 until 2026-12-07); `SAVE n` with n = 3–5 writes manual Doom savegame slot n (only inside a level). Other slots are refused with a log line. The autosave is skipped when there is nothing to save — outside a level (intermission, finale, title) or during a load. |
-| `QUIT` | Quit without saving: a clean shutdown from inside the game (use it instead of killing the process, which throws away the buffered log). It flushes the log and any queued screenshots and exits, skipping the ENDOOM screen (which would wait forever for a keypress). To save first, send `SAVE` (or `SAVE n`) before `QUIT`: the driver runs one command per tic, so the save lands before the quit. The old `QUIT n` form still quits, but saves nothing and logs that `SAVE n` must come first. Under `-rlenv` a capturing instance writes its last replay segment first. |
+| `SAVE` | Save the game. `SAVE` (or `SAVE 0`) writes the autosave, auto slot 3 (`progress_auto3.dat` + `doomsav2.dsg`, loaded with `LOAD 2`); `SAVE n` with n = 3–5 writes manual Doom savegame slot n (only inside a level). Other slots are refused with a log line. The autosave is skipped when there is nothing to save — outside a level (intermission, finale, title) or during a load. |
+| `QUIT` | Quit without saving: a clean shutdown from inside the game (use it instead of killing the process, which throws away the buffered log). It flushes the log and any queued screenshots and exits, skipping the ENDOOM screen (which would wait forever for a keypress). To save first, send `SAVE` (or `SAVE n`) before `QUIT`: the driver runs one command per tic, so the save lands before the quit. The `QUIT n` form quits but saves nothing and logs that `SAVE n` must come first. Under `-rlenv` a capturing instance writes its last replay segment first. |
 
 ### Combat Movement (Kiting)
 
@@ -366,15 +361,12 @@ QUIT
 - Combat movement: `T_DoMove(dir)` in `src/diablo/t_action.c` — queues `TA_MOVE_*` actions.
 - Combat attacks: `T_DoAttack()` in `src/diablo/t_action.c`.
 - Respawn: `P_DoCorpseRespawn()` in `src/doom/p_inter.c`.
-- Death exits combat (2026-11-07): when the player dies, the turn controller calls `T_EnterExplore()` — both at the end of the progress phase and at the end of the enemy phase — so a death mid-pulse does not leave the game wedged in PLANNING at hp 0 with no respawn path (the 10:00 run sat 7+ minutes that way). The player stays dead at 0% in EXPLORE until RESPAWN is sent.
+- Death exits combat: when the player dies, the turn controller calls `T_EnterExplore()` — both at the end of the progress phase and at the end of the enemy phase — so a death mid-pulse does not leave the game wedged in PLANNING at hp 0 with no respawn path. The player stays dead at 0% in EXPLORE until RESPAWN is sent.
 
 ## DiabloDoom — Turn Based Combat Mode Spec
 
-> Distilled from the September 2026 build plan. This section is the turn-based
-design record (formerly SPEC.md, merged into this file 2026-11-03).
-> Status note (2026-11-03): turn-based combat has shipped and runs daily;
-> the phased build sequence and pre-implementation gates below are historical,
-> not pending work. Edit this section directly — it is meant to be edited.
+> This section is the turn-based design record. Edit it directly — it is
+> meant to be edited.
 
 ### Pitch
 
@@ -398,37 +390,31 @@ character history.
 
 ### Status bar Diablo-fication
 
-The classic status bar is being converted to Diablo character readouts,
-one panel at a time. The bar stays; only the panels change.
+The classic status bar carries Diablo character readouts in place of the
+classic panels. The bar stays; only the panels change.
 
-- **ARMS → equipped weapon panel** (done, `ee1ee623`). The classic 2–7
-  weapon ownership boxes are retired. The ARMS section now shows only the
+- **ARMS → equipped weapon panel.** The ARMS section shows only the
   weapon equipped in the Diablo inventory: item icon + aggregated damage
   range, or the fist sprite when the slot is empty, holds a disabled
   gun, or holds a non-weapon item (a ring, an amulet — fists are the
   fighting weapon then). See `ST_drawDiabloWeapon` in
   `src/doom/st_stuff.c`.
-- **AMMO → classic restored** (done). The left ammo readout is back to
-  classic Doom: baked-in `AMMO` label with big red numbers showing the
+- **AMMO → classic readout.** The left ammo readout is classic
+  Doom: baked-in `AMMO` label with big red numbers showing the
   ready weapon's Diablo magazine counter (not a vanilla pool), via the
   `w_ready` widget in `src/doom/st_stuff.c`. No custom text rendering.
-- **Right ammo counts → AD/AP/AS/CD panel** (done). The four per-type ammo
-  counters (and their `BULL`/`SHELL`/`RCKT`/`CELL` labels, painted over)
-  are replaced by a stat block, `ST_drawTurnKits`: damage (`AD x-y` for
+- **Right ammo counts → AD/AP/AS/CD panel.** In place of the four per-type
+  ammo counters (their `BULL`/`SHELL`/`RCKT`/`CELL` labels painted over)
+  is a stat block, `ST_drawTurnKits`: damage (`AD x-y` for
   AD guns, `AP x` for AP guns — never both), attack speed (`AS x`), and
   cooldown (`CD x`, the reload duration in tics), each on its own row.
-  The defense rating (the total Defense rating: gear Defense plus Dex/4)
-  moved out of the panel (2026-11-07) and was then dropped entirely
-  (2026-11-07): the armor panel is too narrow to fit both the
-  durability and DEF clear of the key slots, so DEF is not shown
-  rather than crammed in. The armor durability is just the tallnum
-  widget again (2026-11-07): with DEF dropped and no DUR label, it
-  is a single number, so the large digits are back (the small-text
-  DUR/DEF stack was tried and reverted the same night). Transparent
-  background (2026-11-07) — just the text on the status bar, no
-  black box. No gate row: plasma shows no heat entry, and rocket
-  charges are gone (2026-11-07). Text is single-pass (no shadow) for
-  crispness.
+  The defense rating (gear Defense plus Dex/4) is not shown: the armor
+  panel is too narrow to fit both the durability and DEF clear of the key
+  slots, so DEF is omitted rather than crammed in. The armor durability
+  is the tallnum widget: a single number with no DUR label, in the large
+  digits. Transparent background — just the text on the status bar, no
+  black box. No gate row: plasma shows no heat entry, and there is no
+  rocket-charge entry. Text is single-pass (no shadow) for crispness.
 
 ### Five design pillars
 
@@ -488,22 +474,20 @@ standard touch path. The HUD shows a minimal `EXPLORE` header; no points, no
 queue, no action list. F/Tab targeting is disabled: there is nothing
 to fight.
 
-**Automap: explore-only, inverted (2026-10-31).** The player can
+**Automap: explore-only.** The player can
 toggle the automap in explore mode (Tab, the vanilla map key — the
-turn input layer passes it through instead of swallowing it, as it
-used to). The moment turn-based combat starts, the map hides:
+turn input layer passes it through instead of swallowing it). The moment turn-based combat starts, the map hides:
 `T_EnterCombat`, the mini-combat entry (`T_StartCtrlTargeting`
 from explore), and the passive-damage planning entry
 (`T_EnterPassiveCombat`) all clear `automapactive`. The map is an
 explore-mode tool; combat planning needs the 3D view, not the map
 overlay.
-Switch sightings are logged (2026-12-21): `[SWITCH] first seen` with
+Switch sightings are logged: `[SWITCH] first seen` with
 the player's position (never the switch's own coordinates) the first
 time its line is rendered, and `[SWITCH] mapped` for every mapped
 switch on level/save load, so the VLM can record the stand and send a
-trial waypoint back to it. Switches draw as plain walls on every map; the
-blue automap line of 2026-12-20 was removed the next day, the log
-line making it unnecessary.
+trial waypoint back to it. Switches draw as plain walls on every map;
+the log line is how they are found.
 
 **turn based combat mode** — exactly as described in Core loop below.
 Triggered the moment an enemy AI **acquires the player as its target via
@@ -518,18 +502,18 @@ combatants left, the game returns to EXPLORE — and every monster
 forgets the player (targets and stale gunshot noise are cleared), so
 the next encounter starts from a clean detection state.
 
-**Hearing alerts but never starts combat** (changed 2026-10-19): a
+**Hearing alerts but never starts combat:** a
 monster that hears the player (sector `soundtarget`, vanilla `A_Look`
-hearing — no sight check) is alerted exactly as before — it takes the
+hearing — no sight check) is alerted — it takes the
 player as its target and plays its wake sound (`[TURN] detect: X
 heard the player`). Explore-mode monsters stay frozen, so it does not
 move until a fight starts — but it *begins* that fight already
 targeting the player. Combat itself only begins when acquisition
 happens through the LOS path: the player comes into the alerted
 monster's view and the already-acquired branch triggers the fight
-with a target the player can actually see. Before this change,
-hearing alone started combat through walls, and the player faced an
-empty target list while the fight re-triggered in a loop.
+with a target the player can actually see. Hearing alone must not start
+combat through walls, or the player faces an empty target list while
+the fight re-triggers in a loop.
 
 **What counts as a combatant:** `T_IsCombatant()` — the mobj's type has a
 melee or missile attack state in `mobjinfo`. Barrels and other shootable
@@ -542,23 +526,23 @@ targeting — a single-turn attack on a barrel, prop, or enemy without
 starting a full fight. Releasing Ctrl with no target fires in the facing
 direction (for shootable walls/secrets that aren't targetable mobjs).
 The FIFO driver's `ATTACK` is the same entry (start + confirm in one):
-in explore it queues the target-less attack and holds planning. Since
-2026-10-23 the entry cannot abort on an attack refusal (kit cannot
+in explore it queues the target-less attack and holds planning. The
+entry cannot abort on an attack refusal (kit cannot
 fire / points / ammo): the refusal message stands, nothing is queued, and
 planning holds — ATTACK from explore doubles as the agent's freeze
 against passive damage (damaging floors tick in real time while the
 vision loop thinks; planning replaces the world tick entirely). The
 agent deletes the queued attack with the FIFO `UNDO` command
-(Backspace parity, added the same day), queues movement to 0 points, and
+(Backspace parity), queues movement to 0 points, and
 ENDs to execute its way out. Passive damage never cancels a GOTO —
 the walk rides out the ticks at run speed (forwardmove[1]) — so a
 plain GOTO to the last safe stamp is the sprint-out gear, and the
 freeze-escape is for exits that need thought.
 
-**Passive-damage auto-trigger (2026-10-29):** a health drop in explore
-mode now enters mini-combat planning on its own, damage-first
+**Passive-damage auto-trigger:** a health drop in explore
+mode enters mini-combat planning on its own, damage-first
 immediately after `P_Ticker()` in `T_ExploreTick()`, with no attack
-queued, no autosave, no spotter message, and no exclusions for now.
+queued, no autosave, no spotter message, and no exclusions.
 It fires only on landed damage (blocks, godmode, and invulnerability
 do not drop health, so they do not fire), never at health zero or
 below (deaths take the normal path), and never during planning or
@@ -628,14 +612,12 @@ through a bounded simulation pulse.
    turn start first. T with an empty queue still runs a brief
    progress/settle phase, so it always advances the game. Dying clears
    the queue immediately and ends the phase; the death flow takes over.
-   WoW Forever event: until end of Wednesday 2026-11-11 PT, the
-   player being idle for more than 30 seconds of real time plays an
-   original "zug zug" grunt (DSZUGZUG in the avatar wad), once per
-   idle period, as a Warcraft-style idle acknowledgement. Any
-   keyboard/mouse input or driver command counts as activity and
-   re-arms it; it only fires in a live single-player level. The date
-   gate in `D_UITickIdle` self-expires, so the sound simply stops
-   after the event. The play is guarded: DSZUGZUG exists only in
+   Idle acknowledgement: the player being idle for more than 30 seconds
+   of real time plays an original "zug zug" grunt (DSZUGZUG in the
+   avatar wad), once per idle period. Any keyboard/mouse input or
+   driver command counts as activity and re-arms it; it only fires in
+   a live single-player level, and only before the date gate in
+   `D_UITickIdle` expires. The play is guarded: DSZUGZUG exists only in
    the avatar wad, so the code checks the lump is loaded and
    silently skips the sound when running without `-file` (an
    unguarded play would `I_Error` out of the game on the missing
@@ -660,27 +642,24 @@ through a bounded simulation pulse.
   teleporting: the preview
   landing spot and the executed landing spot are the same computed
   target. Preview z-snaps at most one step (24 units); larger drops
-  fall via gravity. (Movement rework, 2026-10-19.)
+  fall via gravity.
 - Every movement path — turn steps, GOTO, WALK, and keyboard thrust —
   takes its displacement from the one shared scaling function
   `D_ScaleDisplacement` (d_diablo.c), so the movespeed modifier means
   the same thing everywhere; step duration scales by the same factor
-  inverted (`D_ScaleMoveTics`). (WALK ignored the modifier until
-  2026-10-22, when the scaling was unified.)
-- GOTO movement is momentum-based (2026-10-22): the walker thrusts
+  inverted (`D_ScaleMoveTics`).
+- GOTO movement is momentum-based: the walker thrusts
   with the keyboard's own `P_Thrust` (run increment
   `forwardmove[1] * 2048`, scaled inside P_Thrust) and ground
   friction shapes the velocity — it spools up over ~10 tics, cruises
   at the keyboard's ~16.7 u/tic terminal, and brakes by thrust
-  reversal past a waypoint, exactly like manual play. (It previously
-  assigned a flat 16 u/tic velocity, which read as unnaturally fast
-  on short hops.)
+  reversal past a waypoint, exactly like manual play.
 - Input locks while the queue drains.
 - Dying clears the queue immediately and ends the progress phase.
 
 **Resolution rule:** An attack turns to face its snapshotted target at
 execution — not an instant snap, but an aim turn at an AS-dependent
-rate (2026-11-07): the facing rotates toward the target at
+rate: the facing rotates toward the target at
 `T_AimTurnRate` (ANG90 in 10 tics at tp_cost 4, scaled by 4/tp_cost,
 so faster AS turns faster), and the gun fires only when the facing
 is aligned with the target. The turn adds real time (turn time +
@@ -697,11 +676,11 @@ state.
 **Inventory rule:** opening the character screen costs no points. Equipping or
 consuming an item does. Grid organization stays free.
 
-**No auto-loot** (2026-12-05): the "Loot nearby, press G to loot"
-prompt, the G key and the `COLLECT` driver command are gone; loot is
-picked up by walking over it (the pickup rule below).
+**No auto-loot:** there is no "Loot nearby, press G to loot" prompt,
+G key, or `COLLECT` driver command; loot is picked up by walking over
+it (the pickup rule below).
 
-**Pathfinding rule** (2026-10-21): the BFS tests what movement
+**Pathfinding rule:** the BFS tests what movement
 tests. A step between cells requires the segment between the two
 centres to be standable at its quarter points as well as at both
 centres, with the 24-unit step rule chained across consecutive
@@ -713,47 +692,44 @@ walk then wedged against. (Quarter points, not just the midpoint:
 a face sitting exactly on the shared cell boundary is only touched
 by the centre and midpoint boxes, never overlapped, so the checks
 passed while the swept body wedged on it.) The walk steers to cell
-*centres* -- the same points the BFS samples; an earlier aim
-expression overflowed to the cell corner and wedged walks against
-wall junctions (fixed 2026-10-21; GOTO waypoints had the same bug).
-World-to-grid conversion is floor division: C's truncating `/`
-registered negative coordinates one cell too high, so every grid
-consumer reasoned about the wrong cell in negative territory.
+*centres* -- the same points the BFS samples; aiming at a cell
+corner instead wedges walks against wall junctions. World-to-grid
+conversion is floor division: C's truncating `/` registers negative
+coordinates one cell too high, so every grid consumer would reason
+about the wrong cell in negative territory.
 
-**Stall recovery** (2026-10-21): if a GOTO walk makes
+**Stall recovery:** if a GOTO walk makes
 no progress for ~0.4s, it briefly steers to the centre of the
 player's current cell before resuming. A player standing off-centre
 across a face line straddles it with his box, so every destination
 check inherits the line's (possibly zero) opening and physics
 refuses steps in all directions -- even though the route from his
-centre is legal (E1M1's window slit at (2351,-16): 1 unit off-centre
-wedged both walks at 0 units moved). Physics judges only the
+centre is legal. Physics judges only the
 destination, and his own centre is a clean one, so re-centring
 frees the walk; the usual stuck watchdog still gives up if even
 that fails.
 
-**Pickup rule** (2026-10-21): items are picked up by presence, in
+**Pickup rule:** items are picked up by presence, in
 the game loop — `P_TouchNearbySpecials` runs once per tic from
 `P_Ticker`, after movement resolves, and collects every special
 within a *circle* around where the player actually is (reach =
 player radius + item radius; `P_TouchSpecialThing`'s vertical gate
-still applies). Since 2026-10-22 the same sweep also runs once per
-tic in the combat progress phase (`T_PulseOneTic`, same placement —
-after that tic's movement resolves): the progress phase never runs
-`P_Ticker`, so loot the player walked over, or that dropped at his
-feet, during a pulse was left on the ground. Input stays locked
-during pulses — the sweep is position only, never an
-input path (2026-10-22). When several items are in reach on the same tic
-they are picked up in **ascending cartesian distance** order —
-nearest first — so backpack space goes to the closest loot, not
-to thinker-list order (2026-10-21). `PIT_CheckThing` no longer touches specials: the
-old test fired at the *candidate* position inside movement/probe
-checks, so it collected from spots physics never let the player
-reach, reached ~51 units on the diagonal against 36 head-on (a
-square test), and the COLLECT pathfinder's probes picked items up
-instantly, before the walk moved.
+still applies). The same sweep also runs once per tic in the combat
+progress phase (`T_PulseOneTic`, same placement — after that tic's
+movement resolves): the progress phase never runs `P_Ticker`, so
+without it loot the player walked over, or that dropped at his feet,
+during a pulse would be left on the ground. Input stays locked
+during pulses — the sweep is position only, never an input path.
+When several items are in reach on the same tic they are picked up
+in **ascending cartesian distance** order — nearest first — so
+backpack space goes to the closest loot, not to thinker-list order.
+`PIT_CheckThing` does not touch specials: a test at the *candidate*
+position inside movement/probe checks would collect from spots
+physics never let the player reach, reach ~51 units on the diagonal
+against 36 head-on (a square test), and let pathfinder probes pick
+items up instantly, before the walk moved.
 
-**Inventory presentation** (2026-10-22): gun items draw the loaded
+**Inventory presentation:** gun items draw the loaded
 WAD's own pickup sprite (`D_ItemWadSpriteName`: SHOTA0, MGUNA0,
 LAUNA0, PLASA0, BFUGA0, CSAWA0, SGN2A0 where present) in the
 backpack, paperdoll, and status-bar weapon panel, so the
@@ -765,8 +741,8 @@ instead (`D_ItemBuiltinPatch` / `d_pistol_sprite.c`, generated by
 `assets/make_pistol_sprite.py` from the icon art): 48x18 -- the
 one-handed pickup family, cf. SHOTA0 38x13 and CSAWA0 47x19 --
 with real patch transparency, drawn through the same patch path
-as the WAD sprites (added 2026-10-23; before that the pistol fell
-back to the opaque icon and showed a black box around the gun).
+as the WAD sprites (an opaque icon would show a black box around
+the gun).
 The sprite is stretched to fill the item's whole footprint in the
 grid (a 3x1 shotgun spans all 3 cells) and the whole status-bar
 weapon panel next to the face — pickup sprites are wide and short,
@@ -782,14 +758,13 @@ comes onto the cursor and the held item takes its place when it
 fits the vacated space (blocker's anchor first, then the clicked
 cell); otherwise nothing moves.
 
-**Corpse recovery** (2026-10-21): death stores the whole inventory
+**Corpse recovery:** death stores the whole inventory
 (equipped, backpack, essence) on the corpse; respawn clears the
 player. While the player is dead the system message reads "Press
 any key to respawn" (set at death in P_KillMobj, re-issued by the
 status-bar prompt tick). Touching the corpse (walk-over) recovers it
-**one item at a time, like Diablo** -- never a wholesale overwrite
-(the old code replaced the player's inventory with the corpse
-snapshot, deleting anything looted on the corpse run). Order:
+**one item at a time, like Diablo** -- never a wholesale overwrite,
+which would delete anything looted on the corpse run. Order:
 essence first (it always transfers), then equipped pieces slot by
 slot -- a piece re-equips if its slot is empty, otherwise it goes
 through the normal backpack add -- then the corpse's packed items,
@@ -798,10 +773,10 @@ Whatever doesn't fit **stays on the corpse**, which remains in the
 world ("Backpack full -- corpse keeps the rest.") so the player
 can junk something and come back; only a fully emptied corpse is
 removed.
-Keys are kept through a respawn (2026-12-20): the level isn't reloaded,
+Keys are kept through a respawn: the level isn't reloaded,
 so the key pickups already taken are gone from it.
 
-**Ammo conversion & monster drops** (the user's rules, 2026-10-21):
+**Ammo conversion & monster drops:**
 there is no raw ammo pickup in the world, and no vanilla monster
 drop. Map-placed ammo (clips, shell and rocket boxes, cells)
 converts at spawn into a roll: a random item from the kill-drop
@@ -810,42 +785,39 @@ rarity table (loop magic find) spawns in its place, logged as
 the Diablo mechanic -- `P_DropDiabloLoot` (70% chance, killer's
 magic find) is the only thing a death can spawn. The vanilla drop
 switch (zombiemen -> clip, shotgun guy -> shotgun, chaingun guy
--> chaingun) is **deleted, not converted**: a kill drops a Diablo
+-> chaingun) does not exist: a kill drops a Diablo
 item or nothing. Rationale: magazines refill on reload, so
 raw ammo is redundant -- and as a magazine cache it was worse
 than redundant, since `P_GiveAmmo` refuses a cache when every
-magazine is full, which in explore is the steady state: the clip
-the user stood on could never be picked up at all. A map-placed
+magazine is full, which in explore is the steady state: a clip
+stood on could never be picked up at all. A map-placed
 *weapon* is placement, not a drop: it stays a weapon and converts
 at pickup via `P_GiveWeapon`'s Diablo item grant. (The
 magazine-cache path in `P_GiveAmmo` remains only as a backstop
-for ammo mobjs in pre-conversion saves.)
+for ammo mobjs in old saves.)
 
-**Navigation awareness (2026-10-21):** the agent drives from
+**Navigation awareness:** the agent drives from
 screenshots and the log, so the engine reports where movement
 actually went. WALK and GOTO results are position-stamped (start
 position, end position, net units moved). **GOTO takes absolute map
-coordinates** (2026-10-22, the user's order — the facing-relative form
-is removed), the
+coordinates** (there is no facing-relative form), the
 coordinates an agent may navigate to are the ones the game itself
 stamps — its own position trail and stamped event positions (corpse,
 loot) — plus positions estimated from what the agent sees, never
-unearned map data. SCAN is removed (2026-10-24, the user's order — it
-reported keys map-wide through walls, which felt like cheating);
-keys are found by vision only. A movement-history ring
-buffer and its `HISTORY` diagnostic command were removed
-(2026-10-24, the user's order — the log itself is history).
-Visited sectors are tracked continuously (every tick,
-from the player's real position — the old `SECTORS` count only
-marked the sector occupied when polled), so the visited count is
-a truthful scoreboard for preferring new ground over re-treading
-old ground. The tracker resets when the level's sector array changes.
-(A `FRONTIER` diagnostic that reported the nearest unvisited
-sectors with bearings shipped and was removed the same day,
-2026-10-21 — the user ruled it cheating. The agent finds new ground
+unearned map data. There is no SCAN command reporting keys map-wide
+through walls — that would be cheating; keys are found by vision
+only. There is likewise no movement-history diagnostic command; the
+log itself is the history. Visited sectors are tracked continuously
+(every tick, from the player's real position). Progress is counted in
+rooms, not sectors: a room is a door/lift-separated area, so crossing
+sector boundaries inside one area is not new ground, and crossing a
+door or lift counts on entering the area beyond it. The tracker resets
+when the level's sector array changes.
+There is no diagnostic reporting the nearest unvisited sectors with
+bearings — that too would be cheating. The agent finds new ground
 the honest way: a 360° survey spin followed by a replay CAPTURE,
 whose rolling buffer holds the whole panorama for review against
-its own movement history.)
+its own movement history.
 
 ---
 
@@ -868,7 +840,7 @@ Damage: `damage = base + (AD × ratio_AD) + (AP × ratio_AP)` — most weapons
 have one dominant scaling path; hybrid is a special build, not the default.
 The preview shows the final damage range before firing.
 
-Defense (Diablo 2-style, since 2026-10-21): a monster's chance to hit is
+Defense (Diablo 2-style): a monster's chance to hit is
 `CTH = 200 * AR / (AR + Defense)`, clamped to [5, 95], where the
 attacker's rating is `AR = 60 + spawn health`. A landed hit deals full
 damage (elemental resists and vanilla Doom armor absorption still apply
@@ -876,7 +848,7 @@ afterwards). Defense comes from the helm, armor, boots, gloves and belt
 slots, plus Dex / 4 (Diablo 2's base Defense Rating); shields and other
 slots do not add Defense.
 
-Block (Diablo 2-style, since 2026-11-06; replaces dodge): while a shield
+Block (Diablo 2-style): while a shield
 is equipped, Dexterity gives a chance to block a monster's attack
 entirely — `block% = Dex * 100 / (Dex + 100)`, capped at 75% (Diablo 2's
 block cap). A successful block avoids the hit entirely, same feedback as
@@ -892,9 +864,9 @@ cooldown; crit; special trait.
 - **Strength** — AD, knockback resistance, heavy-weapon handling.
 - **Dexterity** — hit chance, attack-speed point cost, block (with a shield), Defense (Dex / 4), and cone-spread tightening: the shotgun/chaingun spread scales by `100 / (100 + 2*Dex)`, so the spread is quartered (the sniper point) at Dex 150.
 - **Energy** — AP, charge efficiency, potion and status power.
-- **Vitality** — max health, physical resilience, recovery. Max health is 100 + 5 per point (2026-11-20; 200 + 5 before); stimpacks, medikits, health bonuses and soulspheres all stop there.
+- **Vitality** — max health, physical resilience, recovery. Max health is 100 + 5 per point; stimpacks, medikits, health bonuses and soulspheres all stop there.
 
-Level-ups are gone (see XP and levels below): the four attributes keep
+There are no level-ups (see XP and levels below): the four attributes keep
 their base values and shift only through gear.
 
 ---
@@ -912,12 +884,12 @@ equipped), not loot.
 | Shotgun | AD | **Magazine 12** (2/shot) | cd 34 tics, when empty | Positioning reward, pellet spread. |
 | Chaingun | AD | **Magazine 10** (1/shot) | cd 9 tics, when empty | point-hungry DPS hose. |
 | Chainsaw | AD | **Magazine 6** (1/shot) + **30% inherent leech** | cd 9 tics, when empty | High risk, constant uptime; leech sustains close-range fighting. |
-| Plasma Rifle | AP | **Ammo** | reload | A normal magazine since 2026-11-18: 125, 20 a shot (about 6 shots), refilled by the 20-tic reload. Before, inverted: the ammo counter represented heat: starts at 0, +20 per shot, fires while the count is below the 125 capacity, and drains at the replenish rate continuously — the drain is the reload period. No separate heat resource (2026-10-22). |
-| Rocket Launcher | AP | **Magazine 10** (10/shot) | cd 21 tics, when empty | Punctuated splash. One shot empties the magazine; no charges (removed 2026-11-07) — the small magazine is the limiter. |
+| Plasma Rifle | AP | **Ammo** | reload | A normal magazine: 125, 20 a shot (about 6 shots), refilled by the 20-tic reload. No separate heat resource. |
+| Rocket Launcher | AP | **Magazine 10** (10/shot) | cd 21 tics, when empty | Punctuated splash. One shot empties the magazine; no charges — the small magazine is the limiter. |
 | Super Shotgun | AP | **Magazine 8** (8/shot) + **knockback** | cd 52 tics, when empty | Breach tool: shoves target 1 tile. One shot empties the magazine; firing sets a 52-tic cooldown, which drives the reload animation, and the magazine refills to full when the reload finishes. |
-| BFG9000 | AP | **Magazine 20** (20/shot) | cd 20 tics, when empty | Ultimate: highest damage. One shot empties the magazine; firing sets a 20-tic cooldown, which drives the reload animation, and the magazine refills to full when the reload finishes. **BF Storm** (2026-12-07, `P_BFStorm`; the 2026-11-23 cluster splash renamed): wherever the ball lands, a monster, a wall or the floor, every monster within 48 units of the impact (to its edge) and in its sight takes the ball's full hit too, no falloff, and every monster in the sphere, the direct target included, shows the BFG flash (that day's first versions: 128, then 64 units; then only on a direct hit; 32 units until later that day) -- a single target before. The **BF Storm modifier** (`MECH_BFSTORM`, the BFG10K's) widens the sphere by 32 units per equipped item carrying it, stacking; it no longer sprays a 90° cone at every monster in view from any weapon's hit (before 2026-12-07). |
+| BFG9000 | AP | **Magazine 20** (20/shot) | cd 20 tics, when empty | Ultimate: highest damage. One shot empties the magazine; firing sets a 20-tic cooldown, which drives the reload animation, and the magazine refills to full when the reload finishes. **BF Storm** (`P_BFStorm`): wherever the ball lands, a monster, a wall or the floor, every monster within 48 units of the impact (to its edge) and in its sight takes the ball's full hit too, no falloff, and every monster in the sphere, the direct target included, shows the BFG flash. The **BF Storm modifier** (`MECH_BFSTORM`, the BFG10K's) widens the sphere by 32 units per equipped item carrying it, stacking. |
 
-**Strength requirements (2026-11-04).** Every item has a strength
+**Strength requirements.** Every item has a strength
 requirement from its type, not its tier: guns need strength by weapon
 type, lightest to heaviest — fist 0, pistol 0, plasma rifle 0,
 shotgun 2, double shotgun 4, chainsaw 5, rocket launcher 6, chaingun
@@ -932,7 +904,7 @@ check iterates to a fixed point: sum the strength of still-enabled
 items, disable anything unmet, repeat until nothing changes. The
 loop is bounded (each pass disables at least one item or exits, at
 most one pass per equipment slot) — no recursion, no unbounded
-iteration. `INSPECT` marks a disabled item with the STR needed, and shows any gun's requirement (`needs N STR`, backpack guns too) and the current gear STR total (2026-12-08). Opening the inventory from the driver (`INVENTORY`) prints the equipped set as `[GEAR]` lines, with the STR needs and a `TOTALS` line (STR, DEX, VIT, ENE, resistances, damage, Defense and the rest).
+iteration. `INSPECT` marks a disabled item with the STR needed, and shows any gun's requirement (`needs N STR`, backpack guns too) and the current gear STR total. Opening the inventory from the driver (`INVENTORY`) prints the equipped set as `[GEAR]` lines, with the STR needs and a `TOTALS` line (STR, DEX, VIT, ENE, resistances, damage, Defense and the rest).
 The paperdoll marks a disabled slot with a red border and
 its tooltip names the STR needed, and the arms panel shows the fist
 sprite when the equipped gun is disabled. Strength does not scale
@@ -944,7 +916,7 @@ stored — so equipping strength gear immediately re-enables items
 that now meet their requirement, and unequipping it can disable
 items again.
 
-**Cooldown is the reload duration, in tics (unified, 2026-11-01; tics 2026-11-07).** The `cooldown` value in a kit
+**Cooldown is the reload duration, in tics.** The `cooldown` value in a kit
 definition is one number with one meaning: it IS the reload animation's
 duration in tics. Firing the weapon sets its live cooldown counter to
 the effective cooldown (base minus Haste %, then flat CDR, minimum 1
@@ -955,9 +927,9 @@ while the counter runs. The counter is in rounds (1 round = 10 s =
 350 tics); the reload animation is in tics. There is no special
 treatment by weapon class: kits with cooldown 0 (fists) never set the
 counter, so they stay limited by attack speed alone. Current ladder
-(in tics, 2026-11-07, vanilla reload-segment totals so every gun's
-reload plays at vanilla speed, 1:1, no stretch -- attack + reload
-equals the old chain total at base stats): chainsaw
+(in tics, vanilla reload-segment totals so every gun's reload plays
+at vanilla speed, 1:1, no stretch -- attack + reload equals the
+vanilla chain total at base stats): chainsaw
 9 (fastest), chaingun 9, pistol 9, rocket 21, plasma 20, shotgun
 34, BFG 20, SSG 52 (slowest) — plasma is the fast AP weapon with a
 moderate cooldown (longer bursts want more Energy for capacity),
@@ -972,11 +944,10 @@ plasma 16, BFG 80, chainsaw 12, SSG 50, fists 6 tics (35 tics = 1 second).
 Fists are the unarmed default: no weapon equipped means fists, with very
 high attack speed and no ammo cost.
 
-**Continuous fire** (chainsaw/chaingun/plasma, 2026-10-22): committing
+**Continuous fire** (chainsaw/chaingun/plasma): committing
 an attack with a continuous weapon arms a lock on the target via
 `T_SetupContinuousFire` — called from BOTH commit paths (F-key confirm
-and Ctrl-release; the Ctrl path previously never armed it, so
-continuous weapons fired exactly one shot per round). While game time
+and Ctrl-release). While game time
 runs, `T_TickContinuousFire` (called per tic from `T_PulseOneTic`)
 performs the attack directly at `T_AttackInterval` — the ONE
 firing-rate system (kit `attack_tics` scaled by the derived
@@ -984,47 +955,44 @@ attack-speed stat: interval = attack_tics × attack_tp / 4), shared
 with queued attacks, whose executor pulses for the same interval
 per shot. Damage likewise resolves through the single executor
 (`T_ExecAttack`) for both — the held-trigger behavior. An attack
-command's execution lasts only that interval pulse (2026-10-22): the progress phase does NOT stay alive for the lock —
+command's execution lasts only that interval pulse: the progress phase does NOT stay alive for the lock —
 execution never waits for the continuous stream to stop. The lock
 stays armed across phase boundaries and the tick resumes it in the
 next progress phase, the way the weapon animation carries on after
 the command itself has executed. Tick-fired shots are pulse-neutral
-(they begin no interval pulse of their own): an earlier build let
-each autofire shot add its interval back, so any phase that lived
-one tic past the countdown — a second queued command, a settle —
-self-sustained until the target died (~10s for one minigun command
-against a demon). The one exception to pulse-neutrality is the kill
+(they begin no interval pulse of their own): if each autofire shot
+added its interval back, any phase that lived one tic past the
+countdown — a second queued command, a settle — would self-sustain
+until the target died. The one exception to pulse-neutrality is the kill
 beat: a shot that kills begins the 70-tic kill pulse, whether it was
 queued or tick-fired. The kill flag behind it (`t_last_kill`) is
 per-shot state and is reset before every shot (`T_ClearLastKill`,
 called from `T_ExecAttack` alongside the other per-shot hit
-tracking): it originally latched for the whole session after the
-first kill, so every later shot took the kill-beat branch — and
-tick shots each added a fresh 70 tics against a 16-tic countdown,
-holding the progress phase open indefinitely while the stream ran
-and the player stood under fire from other enemies (2026-10-22: attacked by an imp while chaingun-firing another
-enemy, command resolution never ended). The lock breaks
+tracking): a latched flag would make every later shot take the
+kill-beat branch, tick shots each adding a fresh 70 tics against a
+16-tic countdown and holding the progress phase open indefinitely
+while the stream ran. The lock breaks
 on target death/removal, weapon switch, a full or empty magazine,
 target switch, combat exit, or line of sight lost — the tick checks
 `P_CheckSight` every tic and clears the lock the tic sight breaks
-(the user's design, 2026-10-22: continuous fire holds only while the
-target stays in sight, so continuous weapons are strong in open
-ground and a poor choice for corner peeking).
+(continuous fire holds only while the target stays in sight, so
+continuous weapons are strong in open ground and a poor choice for
+corner peeking).
 
-**No vanilla weapon auto-switch** (2026-10-19): Doom's `P_CheckAmmo`
-no longer picks a new weapon when the current one runs dry, and the
-Berserk pack no longer forces a switch to fists — the ready weapon
-changes only through the Diablo equip paths. (The vanilla auto-switch
-set `pendingweapon` directly, silently swapping the weapon and its
+**No vanilla weapon auto-switch:** Doom's `P_CheckAmmo` does not pick
+a new weapon when the current one runs dry, and the Berserk pack does
+not force a switch to fists — the ready weapon changes only through
+the Diablo equip paths. (The vanilla auto-switch sets
+`pendingweapon` directly, silently swapping the weapon and its
 Diablo stats with no equip log line.)
 
-**Base kits are deliberately weak.** Kit damage is ~1/3 of the original
+**Base kits are deliberately weak.** Kit damage is ~1/3 of vanilla
 values (e.g. BFG 10–18 instead of 30–50, Pistol 2–4 instead of 6–13), so
 the looted gun's Diablo stats are the real damage source. Hunting better
 gear is the progression; a naked gun does chip damage.
 
 **Two-handed weapons.** A weapon is two-handed iff its backpack
-footprint takes up 2 rows (2026-10-22) — with the horizontal
+footprint takes up 2 rows — with the horizontal
 footprints that is the 3x2 guns (chaingun, rocket launcher, plasma
 rifle, BFG9000); the 1-row guns (pistol, shotgun, super shotgun,
 chainsaw) are one-handed. `D_IsTwoHandedWeapon` derives this from
@@ -1053,8 +1021,8 @@ Cadence plumbing:
   then flat CDR, minimum 1 round), cooldowns count down 1 round
   per 10 seconds (350 tics), and a weapon's magazine does not
   trickle while its counter is running — the trickle resumes when
-  it reaches 0 (unified cooldown, 2026-11-01; kits with cooldown 0
-  never set the counter). Rocket charges regenerate 1 per
+  it reaches 0 (kits with cooldown 0 never set the counter).
+  Rocket charges regenerate 1 per
   2 seconds (70 tics) and load one attack's worth of ammo each,
   normal magazines trickle UP +1 per replenish interval (all
   weapons, not just the ready one), and inverted magazines
@@ -1064,15 +1032,11 @@ Cadence plumbing:
   boundaries. No other over-time regen path exists: no per-round
   grant, no refill-on-cooldown-complete (`T_RefillOnCooldownReady`
   is a no-op; `T_KitTickCooldowns` likewise, kept for save
-  compatibility). **Frozen during the planning phase**
-  (2026-10-22): the cadence does not run
-  in TS_PLANNING / TS_TARGETING / TS_CONFIRM — no charge regen,
-  cooldown progress, magazine trickle, or inverted-ammo drain while the player plans.
-  It runs in explore and during the progress phase. (Until
-  2026-10-23 the trickle-up lived only in the progress-pulse
-  simulator, so explore-heavy play never refilled any magazine —
-  a BFG sat at 7/20, below its 20-ammo shot cost, across whole
-  farm cycles with no combat. The user's order: one code path.)
+  compatibility). **Frozen during the planning phase:** the cadence
+  does not run in TS_PLANNING / TS_TARGETING / TS_CONFIRM — no charge
+  regen, cooldown progress, magazine trickle, or inverted-ammo drain
+  while the player plans. It runs in explore and during the progress
+  phase: one code path, so explore-heavy play refills magazines too.
 - `T_KitCanFire` is THE gate for every weapon: charges > 0 **and**
   the magazine rule — normal magazines need ammo_cost in the
   counter, inverted magazines need the counter below capacity.
@@ -1098,12 +1062,9 @@ cause (display-only; the actual spend happens on execute), so the player
 can see when further attacks would be no-ops — inverted magazines
 preview the counter rising toward capacity instead.
 
-- **Replenish — one code path for every gun** (2026-10-23; cooldown
-  gate added 2026-11-01): while
-  game time runs, `T_TickCadence` moves every magazine at its kit's
-  replenish rate — there is no per-round ammo grant (the
-  round-boundary `T_KitRegenAmmo` top-up was removed 2026-10-22)
-  and no separate AD/AP regen path. A weapon's magazine does not
+- **Replenish — one code path for every gun:** while game time runs,
+  `T_TickCadence` moves every magazine at its kit's replenish rate —
+  there is no per-round ammo grant and no separate AD/AP regen path. A weapon's magazine does not
   trickle while its cooldown counter is running (firing sets it;
   see Cooldown above) — kits with cooldown 0 trickle ungated.
   Ranged attacks cost
@@ -1117,33 +1078,32 @@ preview the counter rising toward capacity instead.
   (clamped 3–20 tics: pistol 8, shotgun 4, chaingun 3). The rocket
   additionally loads one attack's worth of ammo per regenerated
   charge, in the same loop.
-- Plasma's magazine is **inverted**
-  (2026-10-22): the ammo counter represents heat — it starts at 0,
+- Plasma's magazine is **inverted**: the ammo counter represents heat — it starts at 0,
   each shot adds 20, the weapon fires while the count is below its
   125 capacity, and the count drains at the replenish rate
   (~43 per 10 s) in the same cadence loop, which is its reload period. One counter, one gate,
   one spend, one rate system — the direction is kit data
-  (`ammo_inverted`), not a plasma code path. The old separate heat
-  value survives only as a save-format slot that aliases plasma's
-  counter, so pre-change saves load their plasma state.
+  (`ammo_inverted`), not a plasma code path. The separate heat value
+  survives only as a save-format slot that aliases plasma's counter,
+  so old saves load their plasma state.
 - Map-placed ammo pickups are replaced by random Diablo item drops
-  (same rarity table as kill drops); Mana Potions no longer appear in
+  (same rarity table as kill drops); Mana Potions do not appear in
   the drop pool (magazines replenish on their own).
 - The status bar's left AMMO readout shows the ready weapon's current
   magazine counter — plasma's included (it counts up as the gun
   fires). The kit attribute panel shows no heat-capacity entry for
-  plasma (removed 2026-10-22 — heat capacity is not an attribute;
-  plasma's capacity is its max ammo). The panel always shows both
-  AS and CD for every gun, AP and AD alike (2026-10-22) — both
+  plasma (heat capacity is not an attribute; plasma's capacity is
+  its max ammo). The panel always shows both AS and CD for every
+  gun, AP and AD alike — both
   attributes affect all guns: attack speed paces the fire interval
   and cooldown drives the ammo replenish rate. The CLIPS paperdoll slot
-  (equippable ammo items granting passive weapon stats) is unchanged.
-**Energy raises maximum ammo (2026-10-31).** Maximum magazine
+  (equippable ammo items granting passive weapon stats).
+**Energy raises maximum ammo.** Maximum magazine
 capacity is the kit base plus gear Energy: **+1 max ammo per point
 of gear ENE**, for every weapon with a magazine — the ammo analog
-of Vitality's +5 max HP per point. (Energy already fed ability
-power and potion effectiveness; this gives it a Doom-world pool
-effect.) Plasma's gear capacity bonus stacks on top. Fists have
+of Vitality's +5 max HP per point. (Energy also feeds ability power
+and potion effectiveness; this gives it a Doom-world pool effect.)
+Plasma's gear capacity bonus stacks on top. Fists have
 no magazine and gain nothing; rocket charges are unchanged.
 Capacity flows through the one function, `T_KitMaxAmmo`, so the
 gate, the trickle, the rocket-charge load, pickups, refills, and
@@ -1153,39 +1113,36 @@ new max over time — and a counter above a lowered max after
 unequipping simply does not trickle until it is spent below it,
 the same way HP behaves against a lowered max.
 
-- Magazines persist in saves (TUR3 format; older saves load full).
+- Magazines persist in saves (TUR3 format; old saves load full).
 
-**No ammo top-up on combat entry — turn combat freezes time
-(2026-10-31).** Entering turn-based combat tops up no ammo pool,
+**No ammo top-up on combat entry — turn combat freezes time.**
+Entering turn-based combat tops up no ammo pool,
 and planning tops up nothing either. Combat entry freezes time:
 the world tick stops in planning (cadence frozen, weapon state
 machine frozen), so no vanilla state machine can fail, auto-switch,
 or starve while the player plans. The protection is the freeze,
-not a refill. There is no `T_TopUpAmmo` — it was removed, not
-extended: topping pools up to paper over native ammo checks was
-the wrong fix for a magazine-paid shot.
+not a refill. There is no `T_TopUpAmmo`: topping pools up to paper
+over native ammo checks would be the wrong fix for a magazine-paid
+shot.
 
-**All guns route through Diablo magazines, in both modes
-(2026-10-31).** The magazine is the only ammo economy. There is
-one fire path: `P_FireDiabloWeapon` (2026-11-06; single fire path
-2026-11-07). The turn executor calls it directly, and `P_FireWeapon`
+**All guns route through Diablo magazines, in both modes.** The
+magazine is the only ammo economy. There is one fire path:
+`P_FireDiabloWeapon`. The turn executor calls it directly, and
+`P_FireWeapon`
 delegates to it in Diablo mode — so explore's button press
 (`A_WeaponReady`) and re-fire (`A_ReFire`) use it too. It owns the
 gate (`T_KitCanFire`), the spend (`T_KitSpendAmmo`, charges via
 `T_KitOnFire`), the synchronous fire, and the weapon animation.
 It fires the shot synchronously by calling the `A_Fire*` functions
 directly, so the turn executor's hit resolution still reads the
-result right after the call; the old `T_NativeFire` fired
-synchronously but never set the weapon psprite, so no weapon showed
-its attack animation in turn mode. `P_FireDiabloWeapon` sets the
-psprite to the weapon's attack state, so the attack animation
-plays in both modes, on EVERY shot, not just on reload (2026-11-07:
-previously it returned early when the magazine still had ammo, so
-most shots landed with no animation at all — the chaingun drum
-rotation and the chainsaw sawing only ever played as a reload).
+result right after the call. `P_FireDiabloWeapon` sets the psprite
+to the weapon's attack state, so the attack animation plays in both
+modes, on EVERY shot, not just on reload — otherwise most shots
+would land with no animation at all, the chaingun drum rotation and
+the chainsaw sawing playing only as a reload.
 The reload segment (after the fire state, including the SSG's
 breach frames and the shotgun pump) plays only on the emptying
-shot (2026-11-08, option A): on a normal shot the chain goes
+shot: on a normal shot the chain goes
 straight from the fire state to the weapon's readystate, so every
 gun fires faster between shots. The direct fire sets a
 chain-fire suppression flag before the psprite is set, so the state
@@ -1195,15 +1152,14 @@ double-fires; the flag clears when the weapon returns to ready
 empty, so the refill triggers on chain completion. Guns with no
 reload segment at all (chaingun, rocket, chainsaw — only a 0-tic
 ReFire after the fire state) hold the chain on the fire state for
-the cooldown on the emptying shot (2026-11-08), so the magazine
-refills only after the cooldown finishes, never before it. A
-cooldown of 0 (fists) no longer skips the animation — the punch
+the cooldown on the emptying shot, so the magazine refills only
+after the cooldown finishes, never before it. A cooldown of 0
+(fists) does not skip the animation — the punch
 chain plays at
 vanilla speed. Because the flag is set in both modes, a magazine
 emptied in explore refills when its reload animation completes,
-just as in turn mode — before the unification, explore never set
-the flag, so a magazine emptied in real-time never refilled. The reload animation
-is tied to the weapon's cooldown (2026-11-06): its total duration
+just as in turn mode. The reload animation is tied to the weapon's
+cooldown: its total duration
 is the weapon's effective cooldown (rounds, after Haste/CDR) times
 12 tics, the same 12-tics-per-round rate the cooldown-driven
 replenish uses. Each attack frame's tics are scaled by
@@ -1222,11 +1178,10 @@ turn system is active; no other native fire function gates), and
 the HUD never displays them in Diablo mode. Vanilla mode is
 untouched: its native gates and pools behave exactly as before.
 
-**CLIPS slot.** "Ammo" survives as a paperdoll inventory slot renamed
-CLIPS (from FOCUS): equippable clips (Piercing Rounds, Incendiary Shells, Swift
+**CLIPS slot.** "Ammo" survives as a paperdoll inventory slot, CLIPS:
+equippable clips (Piercing Rounds, Incendiary Shells, Swift
 Cartridges, Spotter Rounds) that are never consumed and passively grant
-stat bonuses to the equipped weapon. One shared slot; layout unchanged,
-no profile-version bump.
+stat bonuses to the equipped weapon. One shared slot.
 
 #### Rare affixes grant mechanics
 
@@ -1315,8 +1270,8 @@ haste), Vampiric Ring (+5% leech); Gloves of Slaying (+3 flat AD), Gloves
 of Haste; Cooling Rounds clips (+20 plasma max ammo).
 
 **Replenish** heals over time while you are hurt, all slots summed: Ring
-of Replenishment 0.7 HP/s, Amulet of Replenishment 1.4 HP/s (1 and 2
-before 2026-12-09), Ram Altman 1 HP/s.
+of Replenishment 0.7 HP/s, Amulet of Replenishment 1.4 HP/s, Ram
+Altman 1 HP/s.
 
 **Affix difficulty tiers.** Higher difficulties drop stronger affix
 variants (`diff_tier` field, filtered by `D_DifficultyTier()`):
@@ -1363,9 +1318,9 @@ durability is not stored in the mobj stream). Picking up a vanilla
 Doom armor suit (green/blue) or a megasphere restores every equipped
 piece to full, free (`D_RepairAllEquipped`). The status-bar ARMOR
 readout shows the total remaining durability of the equipped defense
-pieces (`D_EquippedDurabilitySum`, 2026-10-23) — vanilla
-armorpoints are no longer displayed there, though vanilla absorption
-still applies underneath in `P_DamageMobj`.
+pieces (`D_EquippedDurabilitySum`) — vanilla armorpoints are not
+displayed there, though vanilla absorption still applies underneath
+in `P_DamageMobj`.
 
 ---
 ### Selection combat
@@ -1433,8 +1388,7 @@ addition.
   and the target is not legal.
 - A d100 roll decides each hit; every shotgun pellet rolls separately.
 - A miss shows a floating `MISS` above the enemy for 2 s (long enough to
-  survive the queue drain). Floating target numbers on enemy heads were
-  removed.
+  survive the queue drain).
 
 ---
 
@@ -1503,14 +1457,14 @@ backpack[]
 session_count, total_kills, uniques_found
 ```
 
-Item instances reuse the Phase 4 equipment/backpack serialization
+Item instances reuse the equipment/backpack serialization
 (unique IDs, grid positions, rolled affixes, durability/charges).
 
 **Separation rule:** loading a Doom save may restore map position and
 turn state but must never silently replace the newer standalone
 character. Profile reconciliation is explicit, versioned, and tested.
 
-#### Diablo progress file (as built 2026-10-17)
+#### Diablo progress file
 
 The Diablo state — gear, inventory, Essence, progression — persists in a
 separate mmap'd file, never inside the Doom savegame:
@@ -1522,8 +1476,8 @@ separate mmap'd file, never inside the Doom savegame:
   manual slot.
 
 Paths resolve from the working directory (`./progress.dat`), so they
-work on any checkout — the old `$HOME/workspace/DiabloDoom/` assumption
-silently disabled persistence wherever the repo lived elsewhere. The
+work on any checkout — a hardcoded home-directory path would silently
+disable persistence wherever the repo lived elsewhere. The
 file holds a header (magic `DDPG`, version, active slot, checksums) plus
 two 4MB slots; a failed write keeps the previous valid slot.
 
@@ -1537,9 +1491,7 @@ next rotation slot on:
 - level completion (`G_DoCompleted`),
 - level start (`G_DoLoadLevel`).
 
-Combat entry and corpse recovery saved too until 2026-12-07.
-
-**Safe autosaves (2026-12-08).** An event autosave (loot pickup,
+**Safe autosaves.** An event autosave (loot pickup,
 inventory change) is postponed while the situation is bad, and lands on
 the first safe tic (`D_ProgressTick`); a death first drops it, so the
 previous save stays the one to come back to. Unsafe means any of: HP
@@ -1554,41 +1506,35 @@ always save at once (`D_AutoSaveGameForce`). The thresholds are the
 `SAFE_*` defines in `d_progress.c`. The log says `[AUTOSAVE] postponed
 (<reason>)`, `pending save: safe now`, or `pending save dropped`.
 
-Auto-save never fires from a demo or a netgame (2026-10-22):
-`D_AutoSaveGame` returns immediately while `demoplayback`, `netdemo`,
-or `netgame` is set, and `G_DoCompleted` likewise skips its profile
-save. The trigger events all occur during demo playback, and the
-Freedoom IWAD's attract demos DEMO2/DEMO3 were recorded as netgames —
-an unattended title screen overwrote the player's real slot-1 pair
-with demo state before this gate existed.
+Auto-save never fires from a demo or a netgame: `D_AutoSaveGame`
+returns immediately while `demoplayback`, `netdemo`, or `netgame` is
+set, and `G_DoCompleted` likewise skips its profile save. The trigger
+events all occur during demo playback, and the Freedoom IWAD's attract
+demos DEMO2/DEMO3 were recorded as netgames — without this gate an
+unattended title screen would overwrite the player's real slot-1 pair
+with demo state.
 
 **Load Game menu:** auto-save slots list first (positions 1–3), then
 manual slots (positions 4–6 = Doom slots 3–5). An auto-save is a
 **pair**: `progress_autoN.dat` (Diablo state) plus `doomsav(N-1).dsg`
-(full world state), written together by `D_AutoSaveGame` (with
-`SAVEGAMESIZE` at 4MB the old buffer-overrun rationale is gone).
+(full world state), written together by `D_AutoSaveGame`.
 Loading an auto slot restores both halves
 (`D_ProgressLoadAutoSlot` → `G_LoadGame`). The auto-save keeps a
-**single slot** (slot 3; slot 1 until 2026-12-07, whose old pair still
-loads), so the other auto slots have no pair and **refuse to
-load** — "auto slot N has no saved world." There is no
-progress-only fallback: the old warp fallback (load the gear file
-alone, start a fresh level, teleport the player in) silently
-resurrected every monster in the level and was removed 2026-10-21
-after the user's "saved games are reviving dead monsters" report —
-slots 2/3 always took it, since their `.dsg` partners are never
-written, while stale `progress_auto2/3.dat` files from the
-rotating era made the fake load look real.
+**single slot** (slot 3), so the other auto slots have no pair and
+**refuse to load** — "auto slot N has no saved world." There is no
+progress-only fallback: loading the gear file alone, starting a fresh
+level, and teleporting the player in would silently resurrect every
+monster in the level.
 
-#### XP and levels (removed 2026-10-16)
+#### XP and levels
 
-The XP/leveling system was scrapped: progression is now purely
-equipment-based — the Diablo loot grind is the character growth.
+There is no XP/leveling system: progression is purely equipment-based
+— the Diablo loot grind is the character growth.
 
 - `T_GainXP` is a no-op: no XP accumulation, no level-ups.
 - `T_AddStatPoint` is disabled (prints that progression is
   equipment-based).
-- `T_CountKill` only increments the kill counter; kills no longer
+- `T_CountKill` only increments the kill counter; kills do not
   award XP.
 - The `xp`, `level`, `stat_points` fields remain in the save struct for
   compatibility but are unused.
@@ -1711,7 +1657,7 @@ maps, then expanded command grammar and public-session cadence.
 |----------|----------------------|
 | Pulse boundary | Define exactly which weapon, projectile, monster, and world thinkers advance per action pulse. |
 | Movement unit | Short fixed-distance, collision-aware step. WASD is facing-relative at commit (W/S step, A/D strafe); the view never auto-faces. |
-| Round timing | **Decided Oct 6:** weapon cooldowns, charges, and heat tick on wall-clock time (1 round = 10 s = 350 tics, via `T_TickCadence`, independent of round boundaries); status effects still advance once per round. |
+| Round timing | Weapon cooldowns, charges, and heat tick on wall-clock time (1 round = 10 s = 350 tics, via `T_TickCadence`, independent of round boundaries); status effects still advance once per round. |
 | Target identity | Display numbers stable while planning state is unchanged; resolve through actor IDs; rebuild + visibly renumber only after world state changes. |
 | Failure handling | Action invalid after commitment → refund points, return to planning, unless world state already changed. |
 | Profile authority | Standalone profile owns identity, progression, loadout, backpack, counters; Doom saves own map + turn state. |
