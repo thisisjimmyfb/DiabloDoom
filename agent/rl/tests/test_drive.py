@@ -69,7 +69,7 @@ def test_note_look_gear(tmp_path):
     work.mkdir()
     log = work / "log.txt"
     log.write_text("[GEAR] WEAPON: old\n")
-    engine = SimpleNamespace(workdir=work)
+    engine = SimpleNamespace(workdir=work, log_path=log)
     c = Consult(tmp_path / "consult")
     start = log.stat().st_size
     with open(log, "a") as fh:
