@@ -28,10 +28,35 @@
 # every IWAD until 2026-12-23), logs in
 # ~/.local/state/diablodoom and /tmp/doom_hourly.log. E.g.
 #   FARM_SECONDS=0 HEADLESS=0 agent/doom_loop.sh   # watch it in a window until Ctrl-C (saves on the way out)
+#   agent/doom_loop.sh --iwad wad/UltimateDoom/DOOM.WAD --maps "1 2"   # the IWAD and the level (DOOM_WAD, WARP)
 #
 # Override paths via environment variables.
 
 set -e
+
+# --iwad PATH and --maps "E M" (2026-12-23): DOOM_WAD and WARP, read before the
+# defaults below; they were ignored before. --maps is the start level (a loaded
+# save overrides it, RESUME=1).
+_prev=""
+for _arg in "$@"; do
+    case "$_prev" in
+        --iwad) DOOM_WAD="$(realpath -m "$_arg")"; _prev=""; continue ;;
+        --maps|--warp) WARP="$_arg"; _prev=""; continue ;;
+    esac
+    case "$_arg" in
+        --iwad|--maps|--warp) _prev="$_arg" ;;
+        --iwad=*) DOOM_WAD="$(realpath -m "${_arg#--iwad=}")" ;;
+        --maps=*|--warp=*) WARP="${_arg#*=}" ;;
+    esac
+done
+if [ -n "$_prev" ]; then
+    echo "$0: $_prev needs a value" >&2
+    exit 2
+fi
+if [ -n "${DOOM_WAD:-}" ] && [ ! -f "$DOOM_WAD" ]; then
+    echo "$0: no IWAD at $DOOM_WAD" >&2
+    exit 2
+fi
 
 # ==================== CONFIG ====================
 # Muse VM or a local machine (2026-12-02): on a VM the farm's ~/workspace
@@ -117,6 +142,7 @@ SUBCMD=""
 ACT_FILE=""
 PREV=""
 for arg in "$@"; do
+    if [ "$PREV" = "--iwad" ] || [ "$PREV" = "--maps" ] || [ "$PREV" = "--warp" ]; then PREV=""; continue; fi   # read at the top
     if [ "$PREV" = "-s" ]; then START_MS="$arg"; PREV=""; continue; fi
     if [ "$PREV" = "-l" ]; then LIMIT_S="$arg"; PREV=""; continue; fi
     if [ "$PREV" = "--file" ]; then ACT_FILE="$arg"; PREV=""; continue; fi   # --file <path>, as SYSTEM_PROMPT.md writes it (2026-12-09)
@@ -133,6 +159,9 @@ for arg in "$@"; do
         -s=*) START_MS="${arg#-s=}" ;;
         -l) PREV="-l" ;;
         -l=*) LIMIT_S="${arg#-l=}" ;;
+        --iwad|--maps|--warp) PREV="$arg" ;;
+        --iwad=*|--maps=*|--warp=*) ;;
+        *) echo "$0: ignoring unknown argument: $arg" >&2 ;;   # (silently until 2026-12-23)
     esac
 done
 WARP="${WARP:-1 1}"
