@@ -49,6 +49,10 @@ class EngineConfig:
     # Directory whose files are copied into the instance's -savedir at
     # start (prepared save slots: doomsav3.dsg ... and autosaves).
     savedir_template: str | None = None
+    # A save directory the game uses in place (2026-12-23, drive.py --savedir: the
+    # farm's per-IWAD folder): no per-instance copy, saves land there directly.
+    # Training leaves it unset so its instances never share save files.
+    savedir: str | None = None
     # Parent for per-instance working directories (fast local disk; on
     # WSL2 keep this on the Linux filesystem).
     work_root: str | None = None
@@ -95,9 +99,11 @@ class Engine:
         self.close()
         root = self.cfg.work_root or tempfile.gettempdir()
         self.workdir = Path(tempfile.mkdtemp(prefix=f"{WORKDIR_PREFIX}{self.tag}_", dir=root))
-        savedir = self.workdir / "save"
-        savedir.mkdir()
-        if self.cfg.savedir_template:
+        # savedir = self.workdir / "save"   (before EngineConfig.savedir, 2026-12-23)
+        # savedir.mkdir()
+        savedir = self.savedir
+        savedir.mkdir(parents=True, exist_ok=True)
+        if self.cfg.savedir_template and not self.cfg.savedir:
             for f in Path(self.cfg.savedir_template).iterdir():
                 if f.is_file():
                     shutil.copy2(f, savedir / f.name)
@@ -139,7 +145,8 @@ class Engine:
     @property
     def savedir(self) -> Path:
         """The instance's -savedir (savegames doomsav<slot>.dsg)."""
-        return self.workdir / "save"
+        # return self.workdir / "save"   (before EngineConfig.savedir, 2026-12-23)
+        return Path(self.cfg.savedir) if self.cfg.savedir else self.workdir / "save"
 
     def close(self) -> None:
         if self.proc is not None and self.proc.poll() is None:

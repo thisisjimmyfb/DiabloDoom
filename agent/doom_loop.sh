@@ -23,7 +23,9 @@
 #
 # Locally (off a Muse VM, 2026-12-02) the trained policy drives instead
 # (DRIVER=policy, agent/rl/drive.py): no pull or rebuild, the repo the script
-# is in, saves in ~/.local/share/diablodoom/policy-save, logs in
+# is in, saves in the game's own ~/.local/share/chocolate-doom/savegames/<iwad>/ (one
+# folder per IWAD, the VLM driver's too; ~/.local/share/diablodoom/policy-save for
+# every IWAD until 2026-12-23), logs in
 # ~/.local/state/diablodoom and /tmp/doom_hourly.log. E.g.
 #   FARM_SECONDS=0 HEADLESS=0 agent/doom_loop.sh   # watch it in a window until Ctrl-C (saves on the way out)
 #
@@ -82,7 +84,16 @@ CMDFILE="${CMDFILE:-/tmp/doom_cmd.txt}"
 # pair is auto slot 3: doomsav2.dsg + progress_auto3.dat, LOAD 2 (slot 1,
 # doomsav0.dsg / LOAD 0, until 2026-12-07).
 AUTOSAVE_DSG=doomsav2.dsg
-AUTOSAVE_DIR="$HOME/.local/share/chocolate-doom/savegames/$(basename "${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}")"
+# AUTOSAVE_DIR="$HOME/.local/share/chocolate-doom/savegames/$(basename "${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}")"   (until 2026-12-23)
+# The game names the folder in lower case (d_iwad.c D_SaveGameIWADName: doom.wad
+# for DOOM.WAD and DOOM1.WAD, freedoom1.wad for FREEDOOM1.WAD).
+save_iwad_name() {
+    local n
+    n="$(basename "$1" | tr '[:upper:]' '[:lower:]')"
+    [ "$n" = doom1.wad ] && n=doom.wad
+    echo "$n"
+}
+AUTOSAVE_DIR="$HOME/.local/share/chocolate-doom/savegames/$(save_iwad_name "${DOOM_WAD:-$HOME/workspace/doom/freedoom1.wad}")"
 autosave_exists() {
     [ -f "$AUTOSAVE_DIR/$AUTOSAVE_DSG" ] || [ -f "$HOME/.local/share/chocolate-doom/$AUTOSAVE_DSG" ]
 }
@@ -148,7 +159,10 @@ POLICY_CKPT="${POLICY_CKPT:-}"            # empty: drive.py's default, the newes
 # drives its doom-runner.onnx, fetched when the repo's is newer (drive.py
 # --hub-repo; the drive extra, no torch). Wins over POLICY_CKPT.
 POLICY_HUB="${POLICY_HUB:-}"
-POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"
+# POLICY_SAVEDIR="${POLICY_SAVEDIR:-${XDG_DATA_HOME:-$HOME/.local/share}/diablodoom/policy-save}"   (every IWAD's, until 2026-12-23)
+POLICY_SAVEDIR="${POLICY_SAVEDIR:-$AUTOSAVE_DIR}"   # the game's own per-IWAD folder, saved into in place (drive.py --savedir)
+POLICY_SAVES="doomsav2.dsg progress_auto3.dat doomsav3.dsg"   # the driver's: the autosave pair and its SAVE slot (drive.py SAVE_SLOT)
+POLICY_RUN="${POLICY_RUN:-$(dirname "$LOG")/doom_policy_run}"  # the run id the saves belong to (in the save folder as .run until 2026-12-23)
 POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--temperature 0.5"
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
 # CAPTURE="${CAPTURE:-0}"   (off until 2026-12-03)
@@ -507,25 +521,29 @@ DRIVE_PID=""
 
 # RESUME=1 (2026-12-07): a new run keeps the last run's saves and drive.py
 # loads the newest. RESUME=0: a new run starts a fresh game (2026-12-03): the
-# last run's saves move aside to $POLICY_SAVEDIR.prev (replacing the one there),
+# driver's saves ($POLICY_SAVES; the whole folder until 2026-12-23, now the game's
+# own, with a player's saves) move aside to $POLICY_SAVEDIR/.prev (replacing those there),
 # so drive.py finds none and starts at $WARP on $SKILL. A relaunch within the
-# same run ($1, its id: the same id as the folder's .run marker) keeps them, so
+# same run ($1, its id: the same id as $POLICY_RUN's) keeps them, so
 # it resumes from what the VLM saved this run. No id: always fresh.
 fresh_policy_save() {
-    local run="${1:-}"
-    if [ -n "$run" ] && [ "$(cat "$POLICY_SAVEDIR/.run" 2>/dev/null)" = "$run" ]; then
+    local run="${1:-}" f
+    if [ -n "$run" ] && [ "$(cat "$POLICY_RUN" 2>/dev/null)" = "$run" ]; then
         return 0
     fi
     [ -f "$GAME_LOG" ] && mv -f "$GAME_LOG" "$GAME_LOG.prev"   # a new run, a new driver log
-    if [ "$RESUME" = 1 ] && ls "$POLICY_SAVEDIR"/doomsav*.dsg >/dev/null 2>&1; then
+    if [ "$RESUME" = 1 ] && ls "$POLICY_SAVEDIR"/doomsav[23].dsg >/dev/null 2>&1; then
         echo "[$(date)] New run: resuming from the saves in $POLICY_SAVEDIR (RESUME=1)" >> "$LOG"
     elif [ -d "$POLICY_SAVEDIR" ]; then
-        rm -rf "$POLICY_SAVEDIR.prev"
-        mv "$POLICY_SAVEDIR" "$POLICY_SAVEDIR.prev"
-        echo "[$(date)] New run: the last run's saves moved to $POLICY_SAVEDIR.prev; starting a fresh game" >> "$LOG"
+        rm -rf "$POLICY_SAVEDIR/.prev"
+        mkdir -p "$POLICY_SAVEDIR/.prev"
+        for f in $POLICY_SAVES; do
+            if [ -f "$POLICY_SAVEDIR/$f" ]; then mv "$POLICY_SAVEDIR/$f" "$POLICY_SAVEDIR/.prev/"; fi
+        done
+        echo "[$(date)] New run: the driver's saves moved to $POLICY_SAVEDIR/.prev; starting a fresh game" >> "$LOG"
     fi
     mkdir -p "$POLICY_SAVEDIR"
-    [ -n "$run" ] && echo "$run" > "$POLICY_SAVEDIR/.run"
+    [ -n "$run" ] && echo "$run" > "$POLICY_RUN"
     return 0
 }
 

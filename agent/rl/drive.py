@@ -40,9 +40,9 @@ As a script it is the farm's driver: it launches the game under -rlenv (or
 -rldrive with --no-lockstep) and drives it until QUIT arrives in the inbox,
 SIGTERM, the level's exit (fired through the intermission first, so the next
 level's start autosaves, 2026-12-09), or --max-decisions. Saves are kept in --savedir
-across runs: copied into the game at launch (the newer of SAVE_SLOT and
-AUTO_SLOT, the game's autosave, loaded) and copied back after every SAVE, every
-SYNC_EVERY decisions and at the stop. The game's own autosaves (loot pickups,
+across runs: the game's -savedir itself (2026-12-23; the farm's is the game's own
+per-IWAD folder), the newer of SAVE_SLOT and AUTO_SLOT (the game's autosave) loaded
+at launch. The game's own autosaves (loot pickups,
 level starts, ...) run under -rlenv too with --autosave (-rlautosave, the
 default since 2026-12-07); training's and eval's games never pass it.
 Under -rlenv the game's SAVE 0 (the autosave pair) writes nothing, so an
@@ -1073,13 +1073,14 @@ def run_summary(res: DriveResult, policy=None, lockstep: bool = True) -> list[st
 # The farm's driver
 # ---------------------------------------------------------------------------
 
-def sync_saves(src: Path, dst: Path) -> None:
-    """Every save file of src newer than its copy in dst, copied over."""
-    dst.mkdir(parents=True, exist_ok=True)
-    for f in src.iterdir():
-        t = dst / f.name
-        if f.is_file() and (not t.exists() or f.stat().st_mtime > t.stat().st_mtime):
-            shutil.copy2(f, t)
+# (sync_saves, the copy of the game's saves out to --savedir, until 2026-12-23: the game saves there in place)
+# def sync_saves(src: Path, dst: Path) -> None:
+#     """Every save file of src newer than its copy in dst, copied over."""
+#     dst.mkdir(parents=True, exist_ok=True)
+#     for f in src.iterdir():
+#         t = dst / f.name
+#         if f.is_file() and (not t.exists() or f.stat().st_mtime > t.stat().st_mtime):
+#             shutil.copy2(f, t)
 
 
 def parse_args(argv=None):
@@ -1098,8 +1099,8 @@ def parse_args(argv=None):
                    help="a .pt policy's device (a .onnx runs on the CPU)")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--savedir", default=None,
-                   help="where the saves live across runs: copied into the game at launch (the newer of SAVE_SLOT and "
-                        "AUTO_SLOT, loaded when there is one), copied back after every SAVE")
+                   help="where the saves live across runs: the game's -savedir, saved into in place (the newer of "
+                        "SAVE_SLOT and AUTO_SLOT loaded at launch when there is one; one folder per IWAD)")
     p.add_argument("--inbox", default=None, help="a file of outside commands, one a line (the farm's /tmp/doom_cmd.txt)")
     # --save-every (game seconds between the driver's own saves, 60) until 2026-12-03: it never saves on its own
     p.add_argument("--consult-dir", default=None,
@@ -1137,7 +1138,7 @@ def parse_args(argv=None):
                         "frames (FRAMEDUMP, 2026-12-23) or the policy's own frame (default: off)")
     p.add_argument("--autosave", action=argparse.BooleanOptionalAction, default=True,
                    help="the game's own autosaves (loot pickups, level starts, ...) under -rlenv (-rlautosave, "
-                        "2026-12-07), copied to --savedir as they happen and at the stop (default: on)")
+                        "2026-12-07), into --savedir as they happen (default: on)")
     p.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--max-decisions", type=int, default=0)
     p.add_argument("--seed", type=int, default=None)
@@ -1175,14 +1176,16 @@ def main(argv=None) -> int:
                        + (["-rlposlog"] if args.consult_dir else []),
                        step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
                        game_log="/tmp/doom_game.log",
-                       savedir_template=str(savedir) if savedir is not None else None)
+                       # savedir_template=str(savedir) if savedir is not None else None)   (copied in and out until 2026-12-23)
+                       savedir=str(savedir) if savedir is not None else None)
     cfg.iwad = str(Path(args.iwad).resolve())
     engine = Engine(cfg, tag="drive")
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
     print(f"[drive] {ckpt} driving {Path(cfg.iwad).stem} on {device}, seed {seed}", flush=True)
     d = engine.start()
-    save_hook = (lambda: sync_saves(engine.savedir, savedir)) if savedir is not None else None
+    # save_hook = (lambda: sync_saves(engine.savedir, savedir)) if savedir is not None else None   (until 2026-12-23)
+    save_hook = None                  # the game saves into --savedir itself
     slot = save_slot(engine.savedir) if savedir is not None else None
     if slot is not None:
         print(f"[drive] loading slot {slot}", flush=True)

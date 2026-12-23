@@ -16,7 +16,7 @@ import pytest
 import torch
 
 from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, _past_intermission, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
-from env.engine import DEFAULT_IWAD
+from env.engine import DEFAULT_IWAD, Engine, EngineConfig
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_GRAY, DEFAULT_OBS_OFFSETS, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
 HERE = Path(__file__).resolve().parents[1]
@@ -134,6 +134,16 @@ def test_save_slot(tmp_path):
     assert save_slot(tmp_path) == SAVE_SLOT
     os.utime(auto, (300, 300))
     assert save_slot(tmp_path) == AUTO_SLOT
+
+
+def test_engine_savedir(tmp_path):
+    """EngineConfig.savedir (2026-12-23, drive.py --savedir) is the game's -savedir in place;
+    unset, each instance gets its own folder under its workdir (training's instances never share)."""
+    own = tmp_path / "doom.wad"
+    assert Engine(EngineConfig(savedir=str(own)), tag="t1").savedir == own
+    a, b = Engine(EngineConfig(), tag="t2"), Engine(EngineConfig(), tag="t3")
+    a.workdir, b.workdir = tmp_path / "w2", tmp_path / "w3"
+    assert a.savedir != b.savedir and a.savedir.is_relative_to(a.workdir)
 
 
 def test_png(tmp_path):
@@ -318,8 +328,12 @@ def test_consult_freeze(tmp_path, checkpoint):
 def test_farm_driver(tmp_path, checkpoint):
     """drive.py as the farm's driver: it drives, a SAVE from the inbox lands
     in --savedir (SAVE 0 goes to SAVE_SLOT: -rlenv's SAVE 0 writes nothing),
-    QUIT stops it with a last save, and a second run loads it."""
+    QUIT stops it with a last save, and a second run loads it. The game saves in
+    --savedir in place (2026-12-23): a player's own save there is left as it is."""
     save, inbox = tmp_path / "save", tmp_path / "cmd.txt"
+    save.mkdir()
+    player = save / "doomsav0.dsg"
+    player.write_bytes(b"a player's save")
     args = [sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint), "--device", "cpu",
             "--savedir", str(save), "--inbox", str(inbox), "--seed", "1"]
     p = subprocess.Popen(args, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -343,6 +357,7 @@ def test_farm_driver(tmp_path, checkpoint):
                           capture_output=True, text=True, timeout=300).stdout
     assert f"loading slot {SAVE_SLOT}" in out2 and "stopped after 20 decisions" in out2, out2[-3000:]
     assert "saves 0," in out2 and "SAVE" not in out2.split("stopped after")[1], "the driver never saves on its own"
+    assert player.read_bytes() == b"a player's save", "a player's save in --savedir untouched"
 
 
 def test_run_summary():
