@@ -4280,6 +4280,15 @@ void RL_UseBegin(void)
 
 void RL_NoteSwitch(int line)
 {
+    mobj_t *mo = players[consoleplayer].mo;
+    // A switch use in the game log (2026-12-21, the user's): sightings were
+    // logged but uses were not, so the VLM read a gate opening and the
+    // policy walking inside as a diversion and kept routing back to the
+    // thrown switch. Player position only, as the sighting lines.
+    printf("[SWITCH] used: player at (%d, %d)\n",
+           mo ? (int) (mo->x >> FRACBITS) : 0,
+           mo ? (int) (mo->y >> FRACBITS) : 0);
+    fflush(stdout);
     if (rl_using && rl_use_nlines < RL_USE_MAX_LINES)
         rl_use_lines[rl_use_nlines++] = line;
 }
