@@ -513,6 +513,89 @@ static int RL_Passage(const sector_t *sec)
     return sec != NULL && rl_passage != NULL ? rl_passage[sec - sectors] : 0;
 }
 
+// Rooms: door/lift-separated areas. A room is a connected set of
+// non-passage sectors joined by lines the player can walk across either
+// way (a step of at most 24 and 56 units of opening, the frontier test);
+// a door or lift sector belongs to no room, so crossing one counts only
+// on entering the area beyond it, and sector boundaries inside one area
+// (floor changes, alcoves, thresholds) count for nothing. Room ids are
+// union-find roots over sectors, built once per level; the count is the
+// distinct rooms among the visited sectors, so it follows the visited
+// list's lifecycle (reset and replayed with it) with no state of its own.
+static int *rl_room;
+static sector_t *rl_room_for;
+static int rl_room_n;
+
+static int RL_RoomRoot(int i)
+{
+    while (rl_room[i] != i)
+    {
+        rl_room[i] = rl_room[rl_room[i]];
+        i = rl_room[i];
+    }
+    return i;
+}
+
+static int RL_RoomsVisited(void)
+{
+    int i, rooms = 0;
+    boolean rebuild = rl_passage_dirty || rl_room_for != sectors
+        || rl_room_n != numsectors;
+
+    if (numsectors <= 0)
+        return 0;
+    RL_Passage(&sectors[0]);            // rebuild the passage table first
+    if (rebuild)
+    {
+        free(rl_room);
+        rl_room = malloc(sizeof(int) * numsectors);
+        rl_room_for = sectors;
+        rl_room_n = numsectors;
+        for (i = 0; i < numsectors; i++)
+            rl_room[i] = i;
+        for (i = 0; i < numlines; i++)
+        {
+            line_t *li = &lines[i];
+            sector_t *a = li->frontsector, *b = li->backsector;
+            fixed_t top, bottom, step;
+            int ra, rb;
+
+            if (a == NULL || b == NULL || a == b || (li->flags & ML_BLOCKING))
+                continue;
+            if (RL_Passage(a) != 0 || RL_Passage(b) != 0)
+                continue;
+            top = a->ceilingheight < b->ceilingheight
+                ? a->ceilingheight : b->ceilingheight;
+            bottom = a->floorheight > b->floorheight
+                ? a->floorheight : b->floorheight;
+            step = a->floorheight - b->floorheight;
+            if (step < 0)
+                step = -step;
+            if (step > 24 * FRACUNIT || top - bottom < 56 * FRACUNIT)
+                continue;
+            ra = RL_RoomRoot((int) (a - sectors));
+            rb = RL_RoomRoot((int) (b - sectors));
+            if (ra != rb)
+                rl_room[rb] = ra;
+        }
+    }
+    for (i = 0; i < numsectors; i++)
+    {
+        int j, root;
+
+        if (RL_Passage(&sectors[i]) != 0 || !T_SectorVisited(i))
+            continue;
+        root = RL_RoomRoot(i);
+        for (j = 0; j < i; j++)
+            if (RL_Passage(&sectors[j]) == 0 && T_SectorVisited(j)
+                && RL_RoomRoot(j) == root)
+                break;
+        if (j == i)
+            rooms++;
+    }
+    return rooms;
+}
+
 // Whether the player holds the key a locked door special needs (true for
 // any other special).
 static boolean RL_HasKeyFor(int special)
@@ -3778,7 +3861,7 @@ void RL_EmitState(const char *why, int tics)
                "\"x\":%d,\"y\":%d,\"z\":%d,\"angle\":%d,"
                "\"tp\":%d,\"tp_max\":%d,\"qlen\":%d,"
                "\"weapon\":%d,\"ammo\":%d,\"ammo_max\":%d,"
-               "\"kills\":%d,\"sectors\":%d,\"sector\":%d",
+               "\"kills\":%d,\"sectors\":%d,\"rooms\":%d,\"sector\":%d",
                p->health,
                (p->playerstate == PST_DEAD || p->health <= 0) ? "true" : "false",
                D_EquippedDurabilitySum(p),
@@ -3786,7 +3869,7 @@ void RL_EmitState(const char *why, int tics)
                RL_AngleDeg(mo->angle),
                turnctrl.tp, turnctrl.tp_max, turnctrl.queue_len,
                (int) w, T_KitAmmo(w), T_KitMaxAmmo(w),
-               p->killcount, T_VisitedCount(),
+               p->killcount, T_VisitedCount(), RL_RoomsVisited(),
                mo->subsector ? (int) (mo->subsector->sector - sectors) : -1);
         // floor (2026-11-29): the floor under the player's body (floorz, the highest
         // under it) -- a drop of more than a step (24) in one tic is a fall off a

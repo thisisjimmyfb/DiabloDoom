@@ -400,9 +400,10 @@ OVERVIEW_RULE = ("the overview is the mapshot's map at the same scale and turn (
 
 
 class Struggle:
-    """The struggle meter (2026-12-03): game seconds since the last record --
-    a new room (the visited-sector count grows), or the nearest the player has
-    been to the current waypoint beaten by WP_GAIN units (or the waypoint
+    """The struggle meter: game seconds since the last record --
+    a new room (the visited-room count grows; rooms are door/lift-separated
+    areas, so sector boundaries inside one area are not progress), or the
+    nearest the player has been to the current waypoint beaten by WP_GAIN units (or the waypoint
     reached). Blocked and going in circles both stop setting records. A new
     waypoint restarts its best distance without counting as one. Only what
     the player could know: its own position, rooms it has been in, the VLM's
@@ -416,15 +417,20 @@ class Struggle:
     def reset(self, tics: int, d: dict | None = None) -> None:
         """Start over (a LOAD, a respawn, a consult answered)."""
         self.room_tic = self.wp_tic = tics
-        self.sectors = d.get("sectors", 0) if d else None
+        self.rooms = self._rooms(d) if d else None
         self.wp, self.wp_best = None, None
 
+    @staticmethod
+    def _rooms(d: dict) -> int:
+        # Rooms visited; an engine without the field falls back to sectors.
+        return d.get("rooms", d.get("sectors", 0))
+
     def update(self, d: dict, events: list[dict], tics: int) -> None:
-        sectors = d.get("sectors", 0)
-        if self.sectors is None or sectors < self.sectors:
-            self.sectors = sectors
-        elif sectors > self.sectors:
-            self.sectors, self.room_tic = sectors, tics
+        rooms = self._rooms(d)
+        if self.rooms is None or rooms < self.rooms:
+            self.rooms = rooms
+        elif rooms > self.rooms:
+            self.rooms, self.room_tic = rooms, tics
         if any(ev.get("event") == "waypoint_reached" for ev in events):
             self.wp_tic = tics
         wp = tuple(d["waypoint"]) if d.get("waypoint") is not None else None
@@ -635,7 +641,9 @@ class Consult:
             "mapshot": str(mapshot) if mapshot else None, "map_view": view,
             "overview": str(overview) if overview else None, "overview_view": oview,
             "state": {"x": d2.get("x"), "y": d2.get("y"), "angle": d2.get("angle"), "hp": d2.get("hp"),
-                      "sector": d2.get("sector"), "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
+                      "sector": d2.get("sector"),
+                      "rooms_gained": d2.get("rooms", 0) - res.first.get("rooms", 0),
+                      "sectors_gained": d2.get("sectors", 0) - res.first.get("sectors", 0),
                       "keys": d2.get("keys"), "waypoint": d2.get("waypoint"), "route": d2.get("route"),
                       "episode": d2.get("episode"), "map": d2.get("map"),
                       "mode": d2.get("mode"), "deaths": res.deaths, "decisions": res.n,
@@ -802,6 +810,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     inbox = Inbox(cfg.inbox) if cfg.inbox else None
     dropped = 0
     start_sectors = d.get("sectors", 0)
+    start_rooms = d.get("rooms", 0)
     seeing = False
     # (automatic waypoints -- engine routes, WAYPOINT RANDOM -- were set here until
     # 2026-12-03: training's now, training/autowaypoint.py, through cfg.before_action)
@@ -998,9 +1007,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     res.dist += moved
             if cfg.verbose:
                 log(f"[watch {res.n:4d}] {ACTIONS[a]:<8s} -> {d.get('mode', '?'):<8s} at ({d.get('x')},{d.get('y')}) "
-                    f"sectors {d.get('sectors', 0) - start_sectors:+d} tics {d.get('tics')}")
+                    f"rooms {d.get('rooms', 0) - start_rooms:+d} sectors {d.get('sectors', 0) - start_sectors:+d} "
+                    f"tics {d.get('tics')}")
             elif res.tics // 350 != (res.tics - step_tics) // 350:      # every 10 s of game time
-                log(f"[drive] {res.tics / 35:6.0f} s  decisions {res.n}  sectors {d.get('sectors', 0) - start_sectors:+d}  "
+                log(f"[drive] {res.tics / 35:6.0f} s  decisions {res.n}  rooms {d.get('rooms', 0) - start_rooms:+d}  "
+                    f"sectors {d.get('sectors', 0) - start_sectors:+d}  "
                     f"hp {d.get('hp')}  deaths {res.deaths}  waypoints {res.wp_stats[1]}/{res.wp_stats[0]}"
                     + (f"  struggle {consult.struggle.seconds(res.tics):.0f} s" if consult is not None else ""))
             if any(ev.get("event") == "exit" for ev in events):

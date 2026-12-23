@@ -13,7 +13,7 @@ Everything else in this guide (reading the screenshots, the notebook, goals and 
 
 **How to manage well:**
 - **Give clear, achievable assignments.** Short straight legs on open floor, a point it can actually stand on. A vague or impossible point only stalls it.
-- **Check the work.** Every call tells you how the last assignment went: `sectors_gained`, the struggle times, the replays. Judge by results, not by what you hoped would happen.
+- **Check the work.** Every call tells you how the last assignment went: `rooms_gained`, the struggle times, the replays. Judge by results, not by what you hoped would happen.
 - **When it fails twice, change the plan, not the volume.** Re-sending the same point never helps; add a corner, pick another route, or pick another goal.
 - **Don't do its job.** It fights on its own, and it opens doors on its own when your route crosses them. Route it around trouble; don't try to steer the fight.
 - **Equip it for the job.** Every upgrade you find and don't equip is wasted.
@@ -48,7 +48,7 @@ The policy calls you when it needs a decision from you: every time the player sp
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula, in the mapshot's own 320x200 pixels.
 - `overview`: the same map at the same scale and turn as the mapshot, on a larger canvas that holds every wall seen so far, the whole explored level (see Reading the mapshot). The player's arrow is wherever the player stands in it, not at the centre.
 - `overview_view`: converts an overview pixel to map coordinates, the same `rule` as `map_view` with the overview's own `x0`, `y0`, `w`, `h`.
-- `state`: exact `x`, `y`, `angle` (0 east, 90 north, counterclockwise), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `sectors_gained`, `deaths`, `game_seconds`, and the level as `episode` and `map` (E<episode>M<map>).
+- `state`: exact `x`, `y`, `angle` (0 east, 90 north, counterclockwise), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `rooms_gained` (door/lift-separated areas entered since the run started; `sectors_gained` counts raw map sectors), `deaths`, `game_seconds`, and the level as `episode` and `map` (E<episode>M<map>).
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
 - `game_log`: the engine log's file, in every request.
 - `loot_tiers` (a `loot` request only): the tiers of the items just picked up, 1 magic, 2 rare, 3 set, 4 unique.
@@ -67,7 +67,7 @@ The policy calls you when it needs a decision from you: every time the player sp
 
 Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file holds your commands, one per line; they run in order, then RESUME unfreezes the game on its own. After RESUME the automap is up for a second while the player stands still, so a later request's recent frames can include map frames: they are not the 3D view. The answer goes to the request `--monitor_consult` last handed you, and only once: if it comes back `"ok": false` with "commands not sent", that request is already answered, so run `--monitor_consult` for the open one and answer that instead of resending. The game stays frozen while you think, so nothing happens behind your back, but the run's clock keeps going: keep the thinking short (see Keep each call quick).
 
-**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `sectors_gained`, the struggle times and the replays. The one exception is a look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
+**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `rooms_gained`, the struggle times and the replays. The one exception is a look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
 
 Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The recent frames, the mapshot and the overview are prepared for you with every request: never send SCREENSHOT or MAPSHOT yourself. The policy does all the moving and all the pressing.
 
@@ -94,7 +94,7 @@ Your answer carries waypoints, plus SURVEY, SAVE and the inventory commands. The
 - **Route around damaging floors.** Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. Judge them from what you see: hazardous-looking floors in the screenshot, the survey frames and the replays, and in the replays the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the area memory, so later routes avoid it.
 - Put points on open floor, about 32 units or more from walls. Never on a floor more than 24 units above the floor the player comes from (it can't step up higher), and not on a damaging floor (it would only have to step off again).
 - Doors: one point just in front of the door and the next just past it; the policy opens a door on its route itself. A locked (colored) door only when `state.keys` has its key.
-- The next request tells you how it went: `sectors_gained` and the struggle times. If the policy missed the same point twice, the leg is not a clean straight walk: add a point at the corner it can't get around.
+- The next request tells you how it went: `rooms_gained` and the struggle times. If the policy missed the same point twice, the leg is not a clean straight walk: add a point at the corner it can't get around.
 - To explore a direction, set a waypoint toward the opening you want; the policy turns and walks there itself.
 
 **Building a route.** A route is how you hand the policy a whole path in one answer: it remembers nothing of your plan between legs, so every turn of the path has to be a point in the route. Build it like this:
@@ -113,7 +113,7 @@ Example: the player stands at (1024, -512) in a hall; the door out is to its eas
 On the next call, `state.route` [index, count] shows how far it got: the point it was on when it stopped (index counts from 0) marks the leg that failed. `route` is null once the route is finished or dropped. Re-send the route from there with that leg fixed (another corner, a different way), not the same points again.
 
 **The trial waypoint: testing a candidate mechanism.** You can't activate anything yourself; the policy does, at a door, switch, or wall it walks into. To test a candidate, send a single `WAYPOINT` about 64 units past the candidate's face, on the line through its centre square to the face, when the player has a straight walk to that line (route it into the candidate's room first if not). A single `WAYPOINT` stays set even where it can't be reached (the game walks the policy to the nearest reachable spot first, then leaves your point set); a `WAYPOINTS` route's point there would be dropped. The policy walks into the face and works it:
-- **It opens:** the policy goes through to your point, then explores on its own. The trial PROVED it; later requests, the segments, and `sectors_gained` show where it led.
+- **It opens:** the policy goes through to your point, then explores on its own. The trial PROVED it; later requests, the segments, and `rooms_gained` show where it led.
 - **It doesn't:** the policy stays pressed against it, makes no progress, and asks you again within about 30 game seconds with `waypoint` still your point. That stand's trial failed. Check the last recent frame: the face should fill the view square-on. At an angle it was not a clean trial — send the point again from a better line.
 - A **stand** is the line you send it on: square-on at the centre, either end of the face, a joint or post. A stand counts as pathable when the policy can walk to it.
 - **Crossing a mechanism is one waypoint.** A mechanism takes seconds to move and does not stay open; the policy opens it and walks through in one go, so never wait to SEE a door open first. Send a waypoint just past it (onto it, for a lift or escalator). A mechanism not yet seen to open is a trial, not a crossing.

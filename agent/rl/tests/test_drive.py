@@ -161,7 +161,7 @@ def test_consult_folder(tmp_path):
     assert c.due({}, [], res) is None, "one pending at a time"
     assert c.answer() == 5 and (tmp_path / "request-5.answered").exists() and c.pending is None
     c = Consult(tmp_path, stuck=2)
-    assert c.due({"sectors": 1}, [], DriveResult(tics=69)) is None and c.due({"sectors": 1}, [], DriveResult(tics=70)) == "stuck"
+    assert c.due({"rooms": 1}, [], DriveResult(tics=69)) is None and c.due({"rooms": 1}, [], DriveResult(tics=70)) == "stuck"
 
 
 def test_consult_loot(tmp_path):
@@ -220,7 +220,8 @@ def test_struggle():
     circles, a new waypoint and a LOAD's smaller sector count are not."""
     g = Struggle.WP_GAIN
     s = Struggle()
-    at = lambda x, sectors=1, wp=(1000, 0): {"x": x, "y": 0, "sectors": sectors, "waypoint": list(wp) if wp else None}
+    at = lambda x, rooms=1, sectors=1, wp=(1000, 0): {"x": x, "y": 0, "rooms": rooms, "sectors": sectors,
+                                                      "waypoint": list(wp) if wp else None}
     s.update(at(0), [], 0)
     s.update(at(2 * g), [], 35)
     assert s.seconds(35) == 0, "nearer the waypoint"
@@ -229,14 +230,16 @@ def test_struggle():
     assert s.seconds(35 * 5) == 4
     s.update(at(0, wp=(0, 1000)), [], 35 * 6)
     assert s.seconds(35 * 6) == 5, "a new waypoint isn't progress"
-    s.update(at(0, sectors=2, wp=(0, 1000)), [], 35 * 7)
+    s.update(at(0, sectors=9, wp=(0, 1000)), [], 35 * 7)
+    assert s.seconds(35 * 7) == 6, "new sectors inside one room aren't progress"
+    s.update(at(0, rooms=2, wp=(0, 1000)), [], 35 * 7)
     assert s.seconds(35 * 7) == 0, "a new room"
     s.update(at(0, wp=None), [{"event": "waypoint_reached"}], 35 * 8)
-    assert s.seconds(35 * 8) == 0 and s.sectors == 1, "reached; a LOAD's smaller count isn't a record"
-    s.update(at(0, sectors=2, wp=None), [], 35 * 9)
+    assert s.seconds(35 * 8) == 0 and s.rooms == 1, "reached; a LOAD's smaller count isn't a record"
+    s.update(at(0, rooms=2, wp=None), [], 35 * 9)
     assert s.seconds(35 * 9) == 0, "back up past the LOAD's count is a new room"
-    s.reset(35 * 20, at(0, sectors=5))
-    assert s.seconds(35 * 21) == 1 and s.sectors == 5
+    s.reset(35 * 20, at(0, rooms=5))
+    assert s.seconds(35 * 21) == 1 and s.rooms == 5
 
 
 @pytest.mark.game
