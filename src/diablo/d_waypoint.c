@@ -163,6 +163,7 @@ static void WP_BuildTrans(void)
     wp_trans_ok = true;
 }
 
+#if 0   // (WP_Patch and WP_DrawAt in one, until 2026-12-23: WP_PlaceAt + WP_DrawPlaced)
 static patch_t *WP_Patch(void)
 {
     int lump = W_CheckNumForName(DEH_String(wp_frames[(gametic / WP_FRAME) & 1]));
@@ -223,6 +224,98 @@ static void WP_DrawAt(fixed_t wx, fixed_t wy, const byte *trans)
         }
     }
 }
+#endif
+
+static int WP_PatchLump(void)
+{
+    return W_CheckNumForName(DEH_String(wp_frames[(gametic / WP_FRAME) & 1]));
+}
+
+static pixel_t *wp_dest;     // the buffer WP_DrawAt draws into (2026-12-03: the replay's copy)
+
+// Where a skull goes in this frame (2026-12-23, split out of WP_DrawAt): the
+// replay keeps it per frame and draws it into the video's copy only.
+static boolean WP_PlaceAt(fixed_t wx, fixed_t wy, wp_place_t *pl, double *depth)
+{
+    subsector_t *ss;
+    patch_t *pat;
+    fixed_t floor;
+    int sx, sbot, stop, pw, ph, w, h;
+
+    pl->lump = WP_PatchLump();
+    if (pl->lump < 0)
+        return false;
+    pat = W_CacheLumpNum(pl->lump, PU_CACHE);
+    pw = SHORT(pat->width);
+    ph = SHORT(pat->height);
+    ss = R_PointInSubsector(wx, wy);
+    floor = ss->sector->floorheight;
+    if (!T_ProjectPoint(wx, wy, floor, &sx, &sbot, depth)
+        || !T_ProjectPoint(wx, wy, floor + ((ph * WP_SCALE) << FRACBITS), &sx, &stop, NULL))
+    {
+        pl->lump = -1;
+        return false;
+    }
+    h = sbot - stop;
+    if (h > WP_MAX_H)
+        h = WP_MAX_H;
+    w = h * pw / ph;
+    if (w < WP_MIN_W)          // far away: kept readable, the aspect kept
+    {
+        w = WP_MIN_W;
+        h = w * ph / pw;
+    }
+    pl->x0 = sx - w / 2;
+    pl->top = sbot - h;
+    pl->w = w;
+    pl->h = h;
+    pl->vx = viewwindowx;
+    pl->vw = scaledviewwidth;
+    pl->vy = viewwindowy;
+    pl->vh = viewheight;
+    return true;
+}
+
+static void WP_DrawPlaced(pixel_t *dest, const wp_place_t *pl, const byte *trans, double depth)
+{
+    patch_t *pat;
+    int pw, ph, x;
+
+    if (pl->lump < 0 || pl->w <= 0 || pl->h <= 0)
+        return;
+    pat = W_CacheLumpNum(pl->lump, PU_CACHE);
+    pw = SHORT(pat->width);
+    ph = SHORT(pat->height);
+    for (x = pl->x0; x < pl->x0 + pl->w; x++)
+    {
+        column_t *col;
+        if (x < pl->vx || x >= pl->vx + pl->vw)
+            continue;
+        col = (column_t *) ((byte *) pat + LONG(pat->columnofs[(x - pl->x0) * pw / pl->w]));
+        while (col->topdelta != 0xff)
+        {
+            byte *src = (byte *) col + 3;
+            int y = pl->top + col->topdelta * pl->h / ph, end = pl->top + (col->topdelta + col->length) * pl->h / ph;
+            for (; y < end; y++)
+                if (y >= pl->vy && y < pl->vy + pl->vh)
+                {
+                    dest[y * SCREENWIDTH + x] = trans[src[(y - pl->top) * ph / pl->h - col->topdelta]];
+                    if (dest == I_VideoBuffer)
+                        RL_DepthPixel(x, y, depth);     // 2026-11-24: in the depth input too, at its own distance
+                }
+            col = (column_t *) ((byte *) col + col->length + 4);
+        }
+    }
+}
+
+static void WP_DrawAt(fixed_t wx, fixed_t wy, const byte *trans)
+{
+    wp_place_t pl;
+    double depth;
+
+    if (WP_PlaceAt(wx, wy, &pl, &depth))
+        WP_DrawPlaced(wp_dest, &pl, trans, depth);
+}
 
 void D_WaypointDraw(void)
 {
@@ -249,4 +342,21 @@ void D_WaypointDrawTo(pixel_t *buf)
         WP_BuildTrans();
     wp_dest = buf;
     WP_DrawAt(wp_x, wp_y, wp_trans);
+}
+
+boolean D_WaypointPlace(wp_place_t *pl)
+{
+    double depth;
+
+    pl->lump = -1;
+    if (!wp_on || players[consoleplayer].mo == NULL || gamestate != GS_LEVEL || automapactive)
+        return false;
+    return WP_PlaceAt(wp_x, wp_y, pl, &depth);
+}
+
+void D_WaypointDrawPlaced(pixel_t *buf, const wp_place_t *pl)
+{
+    if (!wp_trans_ok)
+        WP_BuildTrans();
+    WP_DrawPlaced(buf, pl, wp_trans, 0.0);
 }

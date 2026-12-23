@@ -153,7 +153,7 @@ POLICY_ARGS="${POLICY_ARGS:-}"            # more drive.py arguments, e.g. "--tem
 HEADLESS="${HEADLESS:-1}"                 # 0: a window to watch (no sound under -rlenv)
 # CAPTURE="${CAPTURE:-0}"   (off until 2026-12-03)
 CAPTURE="${CAPTURE:-1}"                   # 1: continuous 15 s replay segments into $SHOTDIR, listed in each consult request
-REPLAY_WAYPOINT="${REPLAY_WAYPOINT:-1}"   # 1: the waypoint drawn into the replays and the consult's recent frames (-replaywaypoint, 2026-12-04); 0 none
+REPLAY_WAYPOINT="${REPLAY_WAYPOINT:-1}"   # 1: the waypoint drawn into the replay MP4s (-replaywaypoint, 2026-12-04; the consult's recent frames too until 2026-12-23); 0 none
 DRIVE_PIDFILE="${DRIVE_PIDFILE:-/tmp/doom_drive.pid}"
 # The VLM's consult requests (drive.py --consult-dir) and their trigger (2026-12-02):
 # CONSULT_STUCK struggle meter seconds (no new room, no waypoint progress) that ask,

@@ -27,5 +27,15 @@ void D_WaypointTick(void);
 void D_WaypointDraw(void);
 // The current point's skull into a copy of the frame: the replay's (2026-12-03).
 void D_WaypointDrawTo(pixel_t *buf);
+// The current point's skull placed in this frame, drawn later (2026-12-23): the replay
+// keeps one per frame and draws it into the MP4's copy only, never the ring FRAMEDUMP reads.
+typedef struct
+{
+    short lump;                 // the skull frame's lump; -1: none in this frame
+    short x0, top, w, h;        // where, in screen pixels
+    short vx, vw, vy, vh;       // the view window it is clipped to
+} wp_place_t;
+boolean D_WaypointPlace(wp_place_t *pl);
+void D_WaypointDrawPlaced(pixel_t *buf, const wp_place_t *pl);
 
 #endif

@@ -1133,8 +1133,8 @@ def parse_args(argv=None):
                    help="-rlenv paced to 35 tics a second (default), or -rldrive: real time, not waiting for the policy")
     p.add_argument("--capture-dir", default=None, help="continuous 15 s replay segments into this directory")
     p.add_argument("--replay-waypoint", action=argparse.BooleanOptionalAction, default=False,
-                   help="draw the waypoint into the replays (-replaywaypoint, 2026-12-04), and so into the consult's "
-                        "recent frames; the policy's own frame never shows it (default: off)")
+                   help="draw the waypoint into the replay MP4s (-replaywaypoint, 2026-12-04); never the consult's recent "
+                        "frames (FRAMEDUMP, 2026-12-23) or the policy's own frame (default: off)")
     p.add_argument("--autosave", action=argparse.BooleanOptionalAction, default=True,
                    help="the game's own autosaves (loot pickups, level starts, ...) under -rlenv (-rlautosave, "
                         "2026-12-07), copied to --savedir as they happen and at the stop (default: on)")

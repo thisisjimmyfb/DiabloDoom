@@ -162,6 +162,10 @@ static int replay_frame_audio[REPLAY_MAXFRAMES];
 // Consult frames (2026-12-06, REPLAYSKIP): kept in the ring for FRAMEDUMP,
 // left out of the MP4s, their audio not taken.
 static byte replay_frame_skip[REPLAY_MAXFRAMES];
+// The waypoint skull's place in each ring frame (2026-12-23, -replaywaypoint): drawn
+// into the MP4's copy at the segment save, so FRAMEDUMP's frames (the VLM's recent
+// frames) stay without it.
+static wp_place_t replay_frame_wp[REPLAY_MAXFRAMES];
 static volatile int replay_skip = 0;
 static int replay_autocapture = 0;   // -autocapture: save every segment
 // Frames in the ring since the last capture restart, capped at a full ring
@@ -245,8 +249,8 @@ static int16_t *replay_audio_buf = NULL;
 static volatile int replay_audio_write = 0; // write position (samples, mono count)
 
 // -replaywaypoint (2026-12-03): the waypoint skull drawn into the video
-// (training's games); production captures (the farm's driver, a normal game)
-// have none.
+// (training's games, and the farm's: doom_loop.sh REPLAY_WAYPOINT); a normal
+// game has none. Only the MP4s since 2026-12-23, never FRAMEDUMP's frames.
 static boolean replay_waypoint = false;
 
 void D_ReplayInit(void)
@@ -334,10 +338,14 @@ void D_ReplayTick(void)
         memcpy(clean_buffer + (replay_head * REPLAY_FRAME_SIZE),
                I_VideoBuffer, REPLAY_FRAME_SIZE);
     // The waypoint skull, in the video only (2026-12-03): the scene the
-    // policy sees has none. Only with -replaywaypoint (training's games).
+    // policy sees has none. Only with -replaywaypoint; its place kept, drawn
+    // at the segment save (2026-12-23).
     // D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));   (every game's video, until 2026-12-03)
+    // if (replay_waypoint)   (into the ring, so FRAMEDUMP's frames too, until 2026-12-23)
+    //     D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
+    replay_frame_wp[replay_head].lump = -1;
     if (replay_waypoint)
-        D_WaypointDrawTo(replay_buffer + (replay_head * REPLAY_FRAME_SIZE));
+        D_WaypointPlace(&replay_frame_wp[replay_head]);
     replay_head = (replay_head + 1) % REPLAY_MAXFRAMES;
     if (replay_count < REPLAY_MAXFRAMES) replay_count++;
     if (replay_filled < REPLAY_MAXFRAMES) replay_filled++;
@@ -1692,6 +1700,7 @@ int D_ReplaySaveMP4(const char *filename)
             memcpy(job->video + (size_t)kept * REPLAY_FRAME_SIZE,
                    replay_buffer + (size_t)idx * REPLAY_FRAME_SIZE,
                    REPLAY_FRAME_SIZE);
+            D_WaypointDrawPlaced(job->video + (size_t)kept * REPLAY_FRAME_SIZE, &replay_frame_wp[idx]);
             ts[kept] = replay_frame_ts[idx] - cut;
             aud[kept] = replay_frame_audio[idx];
             kept++;
