@@ -654,7 +654,7 @@ class Consult:
             # JSON created no step in the VLM's loop (15:00 run: unread).
             "game_log": str(engine.log_path),
             "game_log_instruction": "Read the game_log file as part of this consult: "
-                                    "grep it for [SWITCH] lines, factor any switch "
+                                    "grep it for [SWITCH] and [KEY] lines, factor any "
                                     "sighting into your decision, and record it in "
                                     "the notebook's open leads if it is not "
                                     "already recorded there. Also take the last "

@@ -1301,6 +1301,74 @@ void AM_LogMappedSwitches(void)
         }
 }
 
+// Key sightings in the log, the same way as switches: keys draw on no
+// map, and the first time a key sprite is projected on screen the log
+// records which key and where the player stood -- never the key's own
+// coordinates. That stand is a point the VLM can send the policy back
+// to; the key itself it finds from there. A key already seen in a
+// loaded save never gets a first sighting, so AM_LogMappedKeys notes
+// its existence on load, with no position. A pickup is logged too, so
+// a sighting lead can be closed.
+static const char *AM_KeyName(const mobj_t *mo)
+{
+    switch (mo->sprite)
+    {
+      case SPR_BKEY: return "blue keycard";
+      case SPR_YKEY: return "yellow keycard";
+      case SPR_RKEY: return "red keycard";
+      case SPR_BSKU: return "blue skull key";
+      case SPR_YSKU: return "yellow skull key";
+      case SPR_RSKU: return "red skull key";
+      default:       return NULL;
+    }
+}
+
+void AM_KeySeen(mobj_t *mo)
+{
+    const char *name = AM_KeyName(mo);
+    mobj_t *player = players[consoleplayer].mo;
+    if (name && !(mo->flags & MF_KEYSEEN))
+    {
+        mo->flags |= MF_KEYSEEN;
+        printf("[KEY] first seen: %s, player at (%d, %d)\n", name,
+               player ? (int) (player->x >> FRACBITS) : 0,
+               player ? (int) (player->y >> FRACBITS) : 0);
+        fflush(stdout);
+    }
+}
+
+void AM_LogMappedKeys(void)
+{
+    thinker_t *th;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *mo;
+        const char *name;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        mo = (mobj_t *) th;
+        name = AM_KeyName(mo);
+        if (name && (mo->flags & MF_KEYSEEN))
+        {
+            printf("[KEY] mapped: a %s has been seen\n", name);
+            fflush(stdout);
+        }
+    }
+}
+
+void AM_KeyPickedUp(mobj_t *mo)
+{
+    const char *name = AM_KeyName(mo);
+    mobj_t *player = players[consoleplayer].mo;
+    if (name)
+    {
+        printf("[KEY] picked up: %s, player at (%d, %d)\n", name,
+               player ? (int) (player->x >> FRACBITS) : 0,
+               player ? (int) (player->y >> FRACBITS) : 0);
+        fflush(stdout);
+    }
+}
+
 void AM_drawWalls(void)
 {
     int i;

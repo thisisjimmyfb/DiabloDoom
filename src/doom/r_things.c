@@ -32,6 +32,7 @@
 #include "w_wad.h"
 
 #include "r_local.h"
+#include "am_map.h"
 #include "d_rlenv.h"
 
 #include "doomstat.h"
@@ -540,6 +541,9 @@ void R_ProjectSprite (mobj_t* thing)
     if (x2 < 0)
 	return;
     
+    // a key on screen: its first sighting goes in the log
+    AM_KeySeen (thing);
+
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;

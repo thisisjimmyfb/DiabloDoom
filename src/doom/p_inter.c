@@ -856,6 +856,9 @@ P_TouchSpecialThing
         return;
     }
 
+    // a key pickup goes in the log, like a switch press
+    AM_KeyPickedUp (special);
+
     // Identify by sprite.
     switch (special->sprite)
     {

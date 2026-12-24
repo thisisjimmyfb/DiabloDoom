@@ -211,6 +211,12 @@ typedef enum
 
 } mobjflag_t;
 
+// A key the player has seen (am_map.c logs the first sighting, like a
+// switch). Bit 31, outside the enum: the value does not fit in int.
+// Savegames store the flags, so a key seen before a save is still
+// recognised after loading it.
+#define MF_KEYSEEN ((int) 0x80000000u)
+
 
 // Map Object definition.
 typedef struct mobj_s

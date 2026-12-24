@@ -57,6 +57,10 @@ pixel_t *AM_DrawOverview(double upp_in, int maxdim, int *w, int *h, double *x0, 
 struct line_s;
 void AM_SwitchSeen(struct line_s *li);   // log a switch line's first sighting (2026-12-21)
 void AM_LogMappedSwitches(void);  // log every mapped switch, on load (2026-12-21)
+struct mobj_s;
+void AM_KeySeen(struct mobj_s *mo);   // log a key's first sighting
+void AM_LogMappedKeys(void);          // log every seen key still in the world, on load
+void AM_KeyPickedUp(struct mobj_s *mo); // log a key pickup
 
 
 extern cheatseq_t cheat_amap;
