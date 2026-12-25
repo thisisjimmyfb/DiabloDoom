@@ -21,14 +21,11 @@ Priority order:
    - You don't need a precise estimate. Add your rough distance to your current position: facing east with the key ~150 ahead → WAYPOINT (your x + 150) (your y). Close ~50, medium ~150, far ~300.
    - A point inside a wall only stalls the policy short of it. At the next request, if the key is still there, correct the point from your new position. Repeat until it walks over it. Iterative correction beats one-shot precision.
 
-3. **Enemy visible** → The policy fights on its own. Don't route it into a crowd of enemies, and point it back to your goal once the fight is over.
-
-   - **Fists and the chainsaw are melee — they only hit a foe right next to you.** Close to melee range before attacking with them; an attack from farther away can't land.
-   - **Don't attack barrels with melee — they explode.** At melee range you take the full splash, so leave them alone up close.
+3. **Enemy visible** → The policy fights on its own. Don't route it into a crowd of enemies, and send it back on its way once the fight is over.
 
 ## Death and Corpse Recovery
 
-- When you die, review the segment video covering your death before you respawn — its frames show what killed you and where your corpse fell, which is what you navigate back to.
+- When you die, review the spawn call's recent frames before you route — they show what killed you and where your corpse fell, which is what you navigate back to.
 - **After respawning, recovering your corpse is the #1 priority.** Your inventory and equipment are on the corpse at the death location.
 - Route back to it immediately with waypoints. Do NOT steer toward new fights until you've recovered your corpse.
 - **Swap back after combat.** If you swap to a different weapon for any reason, swap back to your best weapon after combat ended.

@@ -646,7 +646,7 @@ pending_request() {
 
 # Why the driver last stopped, from its log ("[drive] stopped after ...: why; ...").
 # A consult request (its number) as a plain-language call for help: why it
-# asks and where its recent frames, mapshot, replays and survey frames are.
+# asks and where its recent frames, mapshot and survey frames are.
 consult_message() {
     python3 - "$CONSULT_DIR/request-$1.json" <<'PY'
 import json, sys
@@ -660,8 +660,6 @@ for p in r.get("recent") or []:
 print(f"  mapshot:    {r.get('mapshot')}")
 if r.get("overview"):
     print(f"  overview:   {r['overview']}")
-for p in r.get("replays") or []:
-    print(f"  replay:     {p}")
 if r.get("survey"):
     print(f"  survey:     {len(r['survey'])} frames, {r['survey'][0]} ...")
 print(f"  request:    {sys.argv[1]}")

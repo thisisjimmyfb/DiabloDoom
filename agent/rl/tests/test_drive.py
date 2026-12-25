@@ -290,7 +290,8 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert Path(req["overview"]).read_bytes()[:4] == b"\x89PNG"
         ov, mv = req["overview_view"], req["map_view"]
         assert ov["upp"] == pytest.approx(mv["upp"], rel=1e-3) and ov["rot"] == mv["rot"]
-        assert "replays" in req and all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
+        # assert "replays" in req and all(Path(f).exists() for f in req["replays"]), "the newest segments (none before the first 15 s)"
+        assert "replays" not in req, "the VLM gets FRAMEDUMP frames, never replay MP4s (2026-12-25)"
         assert req["recent"] and all(Path(f).exists() for f in req["recent"]), "the last seconds as frames (FRAMEDUMP)"
         # inbox.write_text("SCREENSHOT\nRESUME\n")   (until 2026-12-03: a look is its own consult now)
         inbox.write_text("SURVEY\nRESUME\n")

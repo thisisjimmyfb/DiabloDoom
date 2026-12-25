@@ -454,8 +454,8 @@ class Struggle:
 
 class Consult:
     """The VLM's requests in a folder: request-<n>.json (why, the recent frames
-    recent-<n>_NN.png, the last the screen at the call, the automap map-<n>.png and its view, the newest replay
-    segments when the game captures them, the state, the struggle meter), answered when request-<n>.answered appears. One pending
+    recent-<n>_NN.png, the last the screen at the call, the automap map-<n>.png and its view,
+    the state, the struggle meter), answered when request-<n>.answered appears. One pending
     at a time; while it is, the driver is frozen. Requests left by an earlier
     driver are marked answered (stale) at start.
 
@@ -466,7 +466,7 @@ class Consult:
     inventory, true (the last recent frame shows the backpack) -- instead of resuming
     (note_look, then ask)."""
 
-    REPLAYS = 2                       # replay segments a request lists: the last 30 s or so of play
+    # REPLAYS = 2                       # replay segments a request lists (until 2026-12-25)
 
     # The game's rarity roll (P_RollRarityTier, p_inter.c, no magic find): each tier's share of P_Random's 256.
     TIER_ODDS = {4: 15, 3: 38 - 15, 2: 89 - 38, 1: 191 - 89, 0: 256 - 191}
@@ -668,9 +668,9 @@ class Consult:
         req.update(self.looks)
         self.looks = {}
         # if engine.cfg.capture_dir:   (every request, until 2026-12-06)
-        if engine.cfg.capture_dir and why != "spawn":   # the newest 15 s replay segments, oldest first (2026-12-03)
-            segs = sorted(Path(engine.cfg.capture_dir).glob("diablodoom_*.mp4"))[-self.REPLAYS:]
-            req["replays"] = [str(p) for p in segs]
+        # if engine.cfg.capture_dir and why != "spawn":   # the newest 15 s replay segments (until 2026-12-25: the VLM sees FRAMEDUMP frames only)
+        #     segs = sorted(Path(engine.cfg.capture_dir).glob("diablodoom_*.mp4"))[-self.REPLAYS:]
+        #     req["replays"] = [str(p) for p in segs]
         tmp = self.dir / f"request-{n}.json.tmp"
         tmp.write_text(json.dumps(req, indent=1))
         os.replace(tmp, self.dir / f"request-{n}.json")
