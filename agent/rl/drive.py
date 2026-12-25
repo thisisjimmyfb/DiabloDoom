@@ -862,11 +862,14 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                         continue
                     if n is not None:
                         log(f"[drive] consult {n} answered; driving on")
-                        if d.get("inventory"):                   # never drive with the character screen up
-                            log("[drive] closing the inventory left open")
-                            d, _ = _latest(engine, *engine.command("INVENTORY"))
                         if engine.cfg.capture_dir:
                             d, _ = _latest(engine, *engine.command("REPLAYSKIP 0"))
+                        if d.get("inventory"):                   # never drive with the character screen up
+                            # WAIT holds the close for its fixed 2 s beat with the
+                            # inventory on screen, so the replay shows it.
+                            d, _ = _latest(engine, *engine.command("WAIT"))
+                            log("[drive] closing the inventory left open")
+                            d, _ = _latest(engine, *engine.command("INVENTORY"))
                         if frozen_at is not None:
                             res.timing["frozen"] += time.monotonic() - frozen_at
                             if cfg.lockstep:
