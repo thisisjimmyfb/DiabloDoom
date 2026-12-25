@@ -32,7 +32,7 @@
   before it (headed ANSWER <id> since 2026-12-09: a batch for a request not open is
   dropped). An answer that SURVEYs or INSPECTs is followed at once by another
   request with what the look showed (2026-12-03), still frozen. Once answered, the
-  automap is up for --consult-map game seconds (1 by default, 2026-12-20), the player
+  automap is up for --consult-map game seconds (2 by default, 2026-12-20), the player
   standing still, then the policy drives on. doom_loop.sh --subagent drive_loop hands requests to the VLM and
   its commands back.
 
@@ -715,7 +715,7 @@ class DriveConfig:
     consult_loot: int | None = None   # a pickup of this tier or better asks (2 rare; None: never)
     consult_loot_rarity: bool = False  # 2026-12-09: each such pickup asks with Consult.loot_chance(tier)
     consult_full: bool = False        # 2026-12-11: a pickup failing on a full backpack asks
-    consult_map: float = 1.0          # 2026-12-20: game seconds of automap after each answered consult (0: none)
+    consult_map: float = 2.0          # 2026-12-20: game seconds of automap after each answered consult (0: none)
     verbose: bool = False             # a line a decision
 
 
@@ -1124,9 +1124,9 @@ def parse_args(argv=None):
     p.add_argument("--consult-full", action="store_true",
                    help="ask when walking over an item fails because the backpack is full (once until the backpack "
                         "holds fewer items than at that request)")
-    p.add_argument("--consult-map", type=float, default=1.0,
+    p.add_argument("--consult-map", type=float, default=2.0,
                    help="game seconds the automap is shown after each answered consult, the player standing "
-                        "still (default 1; 0: none)")
+                        "still (default 2; 0: none)")
     p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
                    help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
