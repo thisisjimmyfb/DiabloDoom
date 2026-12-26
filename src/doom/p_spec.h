@@ -236,6 +236,9 @@ typedef struct
 
  // max # of wall switches in a level
 #define MAXSWITCHES		50
+extern int switchlist[MAXSWITCHES * 2];   // p_switch.c: the level's switch textures
+extern int numswitches;
+void RL_HurtFloorTic(sector_t *s);       // d_rlenv.c: a tic on a damaging floor
 
  // 4 players, 4 buttons each at once, max.
 #define MAXBUTTONS		16

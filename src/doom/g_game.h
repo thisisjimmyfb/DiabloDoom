@@ -76,6 +76,13 @@ void G_Ticker (void);
 boolean G_Responder (event_t*	ev);
 
 void G_ScreenShot (boolean from_driver);
+void G_ScreenShotFile (const char *filename);
+void G_PlayerReborn (int player);
+extern boolean g_loading_savegame;   // true while G_DoLoadGame runs
+extern char savename[256];
+extern boolean netdemo;
+extern int d_map, d_episode;
+extern fixed_t angleturn[3];
 
 void G_DrawMouseSpeedBox(void);
 int G_VanillaVersionCode(void);

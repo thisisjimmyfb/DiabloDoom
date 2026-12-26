@@ -34,6 +34,9 @@
 #include "t_turn.h"
 #include "d_diablo_ui.h"
 #include "d_rlenv.h"
+#include "d_replay.h"
+#include "d_progress.h"
+#include "SDL_mixer.h"
 
 #include "dstrings.h"
 #include "sounds.h"
@@ -489,7 +492,6 @@ void D_RunFrame()
                 // -rlenv the buffer exists only with
                 // --continuous-capture (D_ReplayTick is a no-op
                 // without a buffer).
-                extern void D_ReplayTick(void);
                 D_ReplayTick();
             }
         }
@@ -521,8 +523,6 @@ void D_DoomLoop (void)
     I_RegisterWindowIcon(doom_icon_data, doom_icon_w, doom_icon_h);
     I_InitGraphics();
     {
-        extern void D_ReplayInit(void);
-        extern void D_ReplaySetAutoCapture(int on);
         boolean capture = M_CheckParm("--continuous-capture") > 0;
         // -rlenv -nodraw never draws a frame, so there is nothing to
         // record: no replay buffer, and continuous capture is ignored
@@ -1975,8 +1975,6 @@ void D_DoomMain (void)
     I_InitMusic();
     // Hook SDL_mixer post-mix for replay audio capture (Doom only).
     {
-        extern void D_ReplayAudioHook(void *udata, uint8_t *stream, int len);
-        extern void Mix_SetPostMix(void (*mix_func)(void *udata, uint8_t *stream, int len), void *arg);
         Mix_SetPostMix(D_ReplayAudioHook, NULL);
     }
 
@@ -2218,7 +2216,6 @@ void D_DoomMain (void)
     // handled game startup (autostart/warp or title). Calling G_InitNew twice
     // hangs the game. D_ProgressInit only manages the progress file.
     {
-        extern boolean D_ProgressInit(void);
         boolean resumed = D_ProgressInit();
         if (resumed)
         {

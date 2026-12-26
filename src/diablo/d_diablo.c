@@ -37,6 +37,7 @@
 #include "d_diablo.h"
 #include "d_diablo_icons.h"
 #include "d_rlenv.h"
+#include "d_progress.h"
 #include "d_pistol_sprite.h"
 #include "d_ssg_sprite.h"
 #include "d_player.h"
@@ -2262,7 +2263,6 @@ void D_UnequipAll(struct player_s *pl)
               moved == 1 ? "" : "s");
         // Autosave: inventory changed.
         {
-            extern void D_AutoSaveGame(void);
             D_AutoSaveGame();
         }
     }

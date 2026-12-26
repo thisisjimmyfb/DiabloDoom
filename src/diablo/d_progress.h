@@ -34,5 +34,7 @@ void D_AutoSaveGameForce(void);   // no safety wait: level starts, explicit SAVE
 
 // Load Diablo progress from an auto-save slot (1-based).
 void D_ProgressLoadAutoSlot(int auto_slot);
+void D_AutosaveTeleportCheck(void);
+extern int d_player_hit_tic;   // gametic of the player's last damage (p_inter.c)
 
 #endif

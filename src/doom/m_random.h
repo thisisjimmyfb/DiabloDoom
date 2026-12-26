@@ -37,4 +37,6 @@ void M_ClearRandom (void);
 // Defined version of P_Random() - P_Random()
 int P_SubRandom (void);
 
+extern int prndindex;   // P_Random's index
+
 #endif

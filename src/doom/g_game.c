@@ -68,6 +68,7 @@
 #include "d_diablo.h"
 #include "d_diablo_ui.h"
 #include "d_replay.h"
+#include "d_progress.h"
 
 #include "s_sound.h"
 
@@ -92,7 +93,7 @@
 
 void	G_ReadDemoTiccmd (ticcmd_t* cmd); 
 void	G_WriteDemoTiccmd (ticcmd_t* cmd); 
-void	G_PlayerReborn (int player); 
+// void	G_PlayerReborn (int player);    (g_game.h declares it, 2026-12-26)
  
 void	G_DoReborn (int playernum); 
  
@@ -783,7 +784,6 @@ void G_DoLoadLevel (void)
     // If we just loaded an auto-save with a pending teleport, move the
     // player to the saved position now that the level is loaded.
     {
-        extern void D_AutosaveTeleportCheck(void);
         D_AutosaveTeleportCheck();
     }
 
@@ -793,7 +793,6 @@ void G_DoLoadLevel (void)
     // save taken before the setup archives the PREVIOUS level's world
     // under the new level's label -- an unloadable pair (2026-10-22).
     {
-        extern void D_AutoSaveGameForce(void);
         // D_AutoSaveGame();
         D_AutoSaveGameForce();      // never postponed (2026-12-08)
     }
@@ -1066,7 +1065,6 @@ void G_Ticker (void)
 	    break; 
 	  case ga_screenshot: 
 	    {
-	        extern char last_screenshot_name[128];
 	        char fmt[64];
 	        time_t now = time(NULL);
 	        struct tm *tm = localtime(&now);
@@ -1357,7 +1355,7 @@ void G_PlayerReborn (int player)
 // at the given mapthing_t spot  
 // because something is occupying it 
 //
-void P_SpawnPlayer (mapthing_t* mthing); 
+// void P_SpawnPlayer (mapthing_t* mthing);    (p_local.h declares it, 2026-12-26)
  
 boolean
 G_CheckSpot

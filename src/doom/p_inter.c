@@ -33,7 +33,10 @@
 #include "i_system.h"
 #include "m_misc.h"
 #include "d_progress.h"
+#include "g_game.h"
 #include "d_replay.h"
+#include "p_local.h"
+#include "p_inter.h"
 
 // Manual respawn: corpse waiting for RESPAWN command confirmation.
 mobj_t *pending_corpse = NULL;
@@ -43,8 +46,6 @@ int pending_corpse_player = -1;
 // Called from driver (t_turn.c). Returns true if respawned.
 boolean P_DoCorpseRespawn(void)
 {
-    extern void G_PlayerReborn(int player);
-    extern void P_SpawnPlayer(mapthing_t *mthing);
     int pnum;
     int i;
     boolean cards[NUMCARDS];
@@ -1632,7 +1633,6 @@ P_DamageMobj
 	player->attacker = source;
 	if (damage > 0)
 	{
-	    extern int d_player_hit_tic;	// d_progress.c: autosave waits out a recent hit (2026-12-08)
 	    d_player_hit_tic = gametic;
 	}
 	player->damagecount += damage;	// add damage after armor / invuln

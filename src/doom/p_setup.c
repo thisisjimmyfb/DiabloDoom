@@ -37,6 +37,9 @@
 #include "doomdef.h"
 #include "p_local.h"
 #include "p_rejectpad.h"
+#include "t_turn.h"
+#include "d_rlenv.h"
+#include "d_waypoint.h"
 
 #include "s_sound.h"
 
@@ -818,7 +821,6 @@ P_SetupLevel
     // Every level setup freed the old mobjs: drop the turn system's
     // target list, which still points at them (T_ClearTargets).
     {
-        extern void T_ClearTargets(void);
         T_ClearTargets();
     }
 
@@ -828,10 +830,6 @@ P_SetupLevel
     // when the zone hands back the same sectors address, which would
     // carry sector rewards over between episodes.
     {
-        extern boolean rlenv, rldrive;
-        extern void T_TrackReset(void);
-        extern void RL_LevelSetup(void);
-        extern void D_WaypointClear(void);
         if (rlenv)
             T_TrackReset();
         if (rldrive)             // -rlenv implies it

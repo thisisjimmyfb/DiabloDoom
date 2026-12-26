@@ -48,6 +48,7 @@
 #include "../tables.h"
 #include "m_argv.h"
 #include "d_rlenv.h"
+#include "d_loop.h"
 #include "d_waypoint.h"
 #include "w_wad.h"      // W_CacheLumpName (PLAYPAL)
 
@@ -324,7 +325,6 @@ void D_ReplayTick(void)
         replay_frame_ts[replay_head] = (uint32_t)I_GetTimeMS() - replay_paused_ms;
     else if (rlenv)
     {
-        extern int gametic;
         replay_frame_ts[replay_head] =
             (uint32_t)(((uint64_t)gametic * 1000) / REPLAY_FPS);
     }
@@ -1508,7 +1508,7 @@ static void *replay_encode_worker(void *arg)
                                 mp4_w16(f,REPLAY_AUDIO_CHANNELS);
                                 mp4_w16(f,16);
                                 mp4_w16(f,0); mp4_w16(f,0);
-                                mp4_w32(f,(unsigned int)(REPLAY_AUDIO_RATE<<16));
+                                mp4_w32(f,(unsigned int)REPLAY_AUDIO_RATE<<16);   // unsigned before the shift: 44100<<16 overflows int (2026-12-26)
                                 // esds: decoder config with AudioSpecificConfig
                                 {
                                     long xpos = ftell(f); mp4_w32(f,0); fwrite("esds",1,4,f);

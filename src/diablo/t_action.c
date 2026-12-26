@@ -2836,8 +2836,6 @@ static boolean T_FireAttackShot(mobj_t *target, int cost,
                 printf("[TURN] attack resolved: MISS (natural)\n");
                 // World-space floating MISS (old target-marker system).
                 {
-                    extern int t_last_miss_tics;
-                    extern mobj_t *t_last_miss_mobj;
                     // Use the attack's target (not t_last_hit_mobj, which is
                     // NULL on a clean miss).
                     if (target != NULL)
@@ -3334,7 +3332,6 @@ void T_RunScript(const char *path)
         }
         else if (sscanf(line, "LOAD %d", &n) == 1 && n >= 0 && n < 8)
         {
-            extern char savename[256];
             char *sn = P_SaveGameFile(n);
             M_StringCopy(savename, sn, sizeof(savename));
             free(sn);

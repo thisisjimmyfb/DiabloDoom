@@ -34,6 +34,9 @@ mobj_t *P_SpawnDiabloLootAt(fixed_t x, fixed_t y, int item_id);
 // and by map-ammo conversion.
 int P_RollDiabloItemDrop(int magic_find);
 
+boolean P_DoCorpseRespawn(void);
+extern mobj_t *pending_corpse;
+
 
 
 #endif

@@ -39,6 +39,8 @@
 #include "w_wad.h"
 #include "doomdata.h"
 #include "p_setup.h"
+#include "d_main.h"   // show_endoom
+#include "r_data.h"
 #include "i_swap.h"
 #include "z_zone.h"
 
@@ -91,7 +93,6 @@ static uint32_t rl_frame_seq = 0;
 
 void RL_Init(void)
 {
-    extern int show_endoom;
     int p;
 
     if (M_CheckParm("-rlenv") > 0)
@@ -679,8 +680,6 @@ static boolean RL_IsPortalOf(const line_t *ld, const sector_t *s)
 // loses its special but keeps a switch texture), or (2026-11-17) the
 // face of a door sector (a remote door: USE doesn't open it, but it is
 // no random press).
-extern int switchlist[];
-extern int numswitches;
 static boolean RL_UsableLine(line_t *li)
 {
     side_t *sd = &sides[li->sidenum[0]];
@@ -3310,10 +3309,6 @@ static boolean RL_SwitchTexture(const line_t *li)
 // The share of a texture's pixels drawn see-through as a middle texture
 // (2026-12-09): a single-patch column is masked, its posts
 // opaque; a column of several patches is a composite, opaque. Cached per texture.
-extern int numtextures;
-extern int *texturewidthmask;
-extern short **texturecolumnlump;
-extern unsigned short **texturecolumnofs;
 
 static double RL_TexOpen(int tex)
 {

@@ -28,6 +28,7 @@
 #include "p_local.h"
 #include "d_rlenv.h"
 #include "p_inter.h"
+#include "g_game.h"
 #include "d_diablo.h"
 #include "sounds.h"
 
@@ -40,7 +41,7 @@
 #include "doomstat.h"
 
 
-void G_PlayerReborn (int player);
+// void G_PlayerReborn (int player);    (g_game.h declares it, 2026-12-26)
 // Readable ammo-pickup name for loot-spawn logging.
 static const char *P_AmmoName(mobjtype_t type)
 {
@@ -59,7 +60,6 @@ static const char *P_AmmoName(mobjtype_t type)
 }
 
 void P_SpawnMapThing (mapthing_t*	mthing);
-extern boolean g_loading_savegame;     // a savegame load is in progress (g_game.c)
 
 
 //

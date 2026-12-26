@@ -71,6 +71,8 @@ extern int t_last_damage;   // damage dealt (0 on miss)
 extern int t_last_crit;     // 1 if the hit crit
 struct mobj_s;
 extern struct mobj_s *t_last_hit_mobj; // mobj hit by last Diablo damage cb
+extern int t_last_miss_tics;              // countdown for floating MISS text
+extern struct mobj_s *t_last_miss_mobj;   // mobj missed by the last attack
 
 // Diablo damage override for native weapon fire (Phase 8).
 // When t_damage_override is true, P_DamageMobj replaces Doom's damage

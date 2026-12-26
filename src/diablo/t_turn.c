@@ -35,6 +35,12 @@
 #include "i_swap.h"
 #include "g_game.h"
 #include "d_replay.h"
+#include "d_progress.h"
+#include "d_diablo_ui.h"
+#include "p_inter.h"
+#include "p_saveg.h"
+#include "st_stuff.h"
+#include "i_system.h"
 #include "i_sound.h"
 #include "p_local.h"
 #include "r_main.h"
@@ -50,10 +56,9 @@
 
 // Declared here once (their definitions' headers aren't included).
 void AM_Start(void);   // am_map.c
-boolean D_UIIsOpen(void);   // d_diablo_ui.c
-void D_AutoSaveGame(void);   // d_progress.c
-void D_AutoSaveGameForce(void);
-extern int t_last_miss_tics;   // t_action.c
+// boolean D_UIIsOpen(void);   // d_diablo_ui.c    (d_diablo_ui.h and d_progress.h are included, 2026-12-26)
+// void D_AutoSaveGame(void);   // d_progress.c
+// void D_AutoSaveGameForce(void);
 
 // Kill banner (defined near the kill counters below): forward declarations
 // so T_Ticker and T_DrawHUD can use them before the definitions.
@@ -1264,7 +1269,6 @@ static void T_PressAdd(const char *keys)
 // movement keys are left out (still held for when it is up); fire still counts.
 void T_DriverPress(int *forward, int *side, short *turn, byte *buttons, boolean kb_move)
 {
-    extern fixed_t angleturn[3];
     if (!(press_forward || press_side || press_turn || press_fire))
         return;
     // The intermission (2026-12-09): fire skips it, as a player's does, so
@@ -1420,7 +1424,6 @@ static boolean cmd_feed_byte(char c)
 
 static void cmd_init(void)
 {
-    extern boolean D_OnMuseVM(void);
     struct stat st;
     static char early[4096];
     int early_len = 0;
@@ -1740,7 +1743,6 @@ static void cmd_drain(void (*dispatch)(const char *))
             // rotation order. The named capture runs on the NEXT
             // tick's gameaction switch, after the new view renders,
             // so frame NN shows the view after step NN.
-            extern void G_ScreenShotFile(const char *filename);
             char fname[256];
             int survey_deg;
             cmd_survey_frame++;
@@ -2024,7 +2026,6 @@ static void cmd_dispatch_one(const char *cmd)
 {
     // Any driver command counts as activity for the idle Zug Zug timer.
     {
-        extern void D_UINoteActivity(void);
         D_UINoteActivity();
     }
     // Log every command with the current mode for debugging.
@@ -2293,7 +2294,6 @@ static void cmd_dispatch_one(const char *cmd)
         // -rlenv in explore (SPEC.md §4): a fixed sideways step
         // without turning, like WALK <angle>, instead of queueing a
         // TP-costing combat move that only previews until END TURN.
-        extern void T_WalkStartStrafe(int dir);
         boolean left = !strcmp(cmd, "STRAFE_L");
         if (rlenv && T_InExplore())
             T_WalkStartStrafe(left ? -1 : 1);
@@ -2305,13 +2305,11 @@ static void cmd_dispatch_one(const char *cmd)
     {
         // Manual respawn after death (requires confirmation).
         // Player stays dead at 0% until this is sent.
-        extern boolean P_DoCorpseRespawn(void);
-        extern void *pending_corpse;
         if (P_DoCorpseRespawn())
             printf("[AGENT] RESPAWN confirmed - player reborn\n");
         else
             printf("[AGENT] RESPAWN failed - no dead player found (pending_corpse=%p, playerstate=%d)\n",
-                   pending_corpse, players[consoleplayer].playerstate);
+                   (void *) pending_corpse, players[consoleplayer].playerstate);
     }
     else if (!strcmp(cmd, "SCREENSHOT"))
     {
@@ -2335,8 +2333,6 @@ static void cmd_dispatch_one(const char *cmd)
     }
     else if (!strcmp(cmd, "INVENTORY"))
     {
-        extern void D_UIOpen(void);
-        extern void D_UIClose(void);
         if (D_UIIsOpen())
             D_UIClose();
         else
@@ -2354,8 +2350,6 @@ static void cmd_dispatch_one(const char *cmd)
         // RING1, RING2, AMULET, BOOTS, GLOVES, BELT, CLIPS. A numeric
         // argument is a flat backpack index. Only works while the
         // inventory is open.
-        extern void D_UISelectSlot(int slot);
-        extern void D_UISelectBackpack(int bpi);
         player_t *pl = &players[consoleplayer];
         const char *arg = cmd + 8;
         int bpi;
@@ -3102,7 +3096,6 @@ static void cmd_dispatch_one(const char *cmd)
         // Also sets rndindex (M_Random): it isn't saved either, and
         // it drives the status-bar face's idle glances, which are on
         // screen -- without it two identical runs differ in the face.
-        extern int prndindex;
         int n;
         if (sscanf(cmd + 5, "%d", &n) == 1 && n >= 0 && n <= 255)
         {
@@ -3110,7 +3103,6 @@ static void cmd_dispatch_one(const char *cmd)
             rndindex = n;
             RL_SpawnSeed(n);
             {
-                extern void ST_ResetFace(void);
                 ST_ResetFace();
             }
             printf("[SEED] prndindex/rndindex %d\n", n);
@@ -3204,8 +3196,6 @@ static void cmd_dispatch_one(const char *cmd)
         // loads at every episode reset: restarting there would drop
         // every episode's tail (its death or exit) and every episode
         // shorter than a segment. RL segments run across resets.
-        extern void D_ProgressLoadAutoSlot(int auto_slot);
-        extern char *P_SaveGameFile(int slot);
         int n = 0;
         if (sscanf(cmd + 4, "%d", &n) != 1)
             n = 0;
@@ -3244,8 +3234,6 @@ static void cmd_dispatch_one(const char *cmd)
         // which a driver-run game never gets -- I_Quit would hang in
         // its exit chain forever. A human quitting from the menu
         // still sees ENDOOM; only this driver quit skips it.
-        extern void I_Quit(void);
-        extern int show_endoom;
         if (cmd[4] == ' ')
             printf("[QUIT] QUIT no longer saves; send SAVE %s before QUIT\n",
                    cmd + 5);
@@ -3319,7 +3307,6 @@ void T_Ticker(void)
 
     // VM progress persistence: write the save every 120 tics.
     {
-        extern void D_ProgressTick(void);
         D_ProgressTick();
     }
 
@@ -4220,7 +4207,6 @@ void T_DrawHUD(void)
     {
         // MISS text: same system.
         {
-            extern mobj_t *t_last_miss_mobj;
             if (t_last_miss_mobj != NULL && t_last_miss_tics > 0)
             {
                 int sx, sy;

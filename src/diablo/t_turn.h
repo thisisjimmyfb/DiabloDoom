@@ -252,6 +252,8 @@ void T_WalkStart(void);     // WALK: persistent forward movement
 boolean T_WalkActive(void); // a WALK is running
 void T_WalkStartStep(int degrees); // WALK <angle>: relative turn (-90..+90), step forward
 void T_WalkCancel(void);
+void T_WalkStartStrafe(int dir);
+void T_TrackReset(void);
 void T_WalkTick(void);      // keep walking until enemy/loot/blocked (explore)
 void T_TrackTick(void);     // mark current sector visited (every tick)
 int T_VisitedCount(void);   // sectors visited on this level so far

@@ -53,6 +53,7 @@
 #include "p_saveg.h"
 #include "p_setup.h"
 #include "d_progress.h"
+#include "d_replay.h"
 
 #include "s_sound.h"
 
@@ -1538,8 +1539,6 @@ boolean M_Responder (event_t* ev)
     {
         static int screenshot_hold_start = 0;
         static boolean screenshot_holding = false;
-        extern int D_ReplaySaveMP4(const char *filename);
-        extern int D_ReplayFrameCount(void);
         boolean is_screenshot_key = (key_menu_screenshot != 0 && ev->data1 == key_menu_screenshot);
 
         if (ev->type == ev_keydown && is_screenshot_key)
@@ -1563,7 +1562,6 @@ boolean M_Responder (event_t* ev)
                     printf("[REPLAY] hold capture: %d frames (%d tics held)...\n",
                            D_ReplayFrameCount(), held_tics);
                     {
-                        extern void D_ReplayNextFilename(char *buf, size_t bufsz);
                         D_ReplayNextFilename(filename, sizeof(filename));
                         if (D_ReplaySaveMP4(filename) == 0)
                         {

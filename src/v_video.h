@@ -37,6 +37,7 @@
 extern int dirtybox[4];
 
 extern byte *tinttable;
+extern char last_screenshot_name[128];   // the last screenshot written (g_game.c)
 
 // haleyjd 08/28/10: implemented for Strife support
 // haleyjd 08/28/10: Patch clipping callback, implemented to support Choco

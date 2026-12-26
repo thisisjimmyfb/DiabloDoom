@@ -50,6 +50,10 @@ int R_CheckTextureNumForName(const char *name);
 
 
 extern int numflats;
+extern int numtextures;
+extern int *texturewidthmask;
+extern short **texturecolumnlump;
+extern unsigned short **texturecolumnofs;
 
 
 #endif

@@ -23,6 +23,7 @@
 #include "d_rlenv.h"
 #include "p_saveg.h"
 #include "g_game.h"
+#include "d_main.h"   // gameaction
 #include "r_main.h"
 #include "m_misc.h"
 #include "p_local.h"
@@ -30,7 +31,6 @@
 #include "deh_misc.h"
 
 // Declared here once (their definitions' headers aren't included).
-extern gameaction_t gameaction;   // g_game.c; no header declares it
 
 // Progress file location: repo root (persistent across VM recycles).
 // The path is relative to the current working directory; the game is
@@ -92,7 +92,7 @@ void D_AutosaveTeleportCheck(void)
         player_t *pl = &players[consoleplayer];
         if (pl->mo)
         {
-            // extern boolean P_TeleportMove(...);   (p_local.h declares it, 2026-12-08)
+            // P_TeleportMove: p_local.h declares it (2026-12-08)
             fixed_t x = (fixed_t)autosave_teleport_x;
             fixed_t y = (fixed_t)autosave_teleport_y;
             if (P_TeleportMove(pl->mo, x, y))
@@ -348,7 +348,6 @@ static boolean D_ProgressLoadFromSlot(int slot)
     // Use the existing load mechanism. We set up the globals
     // that G_DoLoadGame expects.
     {
-        extern char savename[256];
 
         M_StringCopy(savename, tmpname, sizeof(savename));
         // Trigger the load on the next game tic
@@ -509,7 +508,6 @@ void D_ProgressTick(void)
 // The Doom savegame slots 7-9 are not used; progress.dat is the save.
 static void AutoSave(boolean force)
 {
-    extern boolean g_loading_savegame;
 
     if (gamestate != GS_LEVEL)
         return;
@@ -553,7 +551,6 @@ static void AutoSave(boolean force)
     // that gap (its transition/combat autosaves). Netgame demos are
     // still caught by netgame/netdemo below. (2026-11-05)
     {
-        extern boolean netdemo;
         if (!precache || demoplayback || netdemo || netgame)
             return;
     }
@@ -579,8 +576,6 @@ static void AutoSave(boolean force)
     // If a new-game warp is pending (gameaction == ga_newgame), use the
     // target map (d_map), not the stale gamemap.
     {
-        extern int d_map;
-        extern int d_episode;
         int map_to_store = gamemap;
         int episode_to_store = gameepisode;
         if (gameaction == ga_newgame && d_map >= 1 && d_map <= 32)

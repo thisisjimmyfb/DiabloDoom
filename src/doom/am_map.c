@@ -1253,8 +1253,6 @@ void AM_drawGrid(int color)
 // A switch (2026-12-20, the user's): a line whose front side has a switch texture
 // (p_switch.c's switchlist, pressed or not), as P_ChangeSwitchTexture finds it, and
 // still an action: a used one-shot switch has lost its special and draws as a wall.
-extern int switchlist[];
-extern int numswitches;
 static boolean AM_isSwitch(const line_t *li)
 {
     const side_t *sd = &sides[li->sidenum[0]];
