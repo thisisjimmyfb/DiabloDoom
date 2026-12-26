@@ -1228,6 +1228,20 @@ static void D_BuildAffixString(const diablo_itemdef_t *def, int dur,
         }
 }
 
+// An item's durability for the [GEAR] / [INSPECT] lines, ending the
+// line: " dur N/M", then " repair C" (its Essence cost to full,
+// D_RepairCost) when it has lost some (2026-12-26: the REPAIR command).
+static void D_PrintDur(int id, int dur, int maxdur)
+{
+    int cost = D_RepairCost(id, dur);
+    if (maxdur <= 0)
+        printf(" dur n/a\n");
+    else if (cost > 0)
+        printf(" dur %d/%d repair %d\n", dur, maxdur, cost);
+    else
+        printf(" dur %d/%d\n", dur, maxdur);
+}
+
 void D_DumpEquippedGear(void)
 {
     static const char *slotnames[NUM_ESLOTS] =
@@ -1273,12 +1287,16 @@ void D_DumpEquippedGear(void)
                        ? tiernames[def->tier] : "?";
         dur = player->diablo_equipped_dur[s];
         maxdur = D_ItemMaxDurability(def);
+#if 0   // before the repair cost (2026-12-26)
         if (maxdur > 0)
             printf("[GEAR] %s: %s (%s) dur %d/%d\n",
                    slotnames[s], name, tiername, dur, maxdur);
         else
             printf("[GEAR] %s: %s (%s) dur n/a\n",
                    slotnames[s], name, tiername);
+#endif
+        printf("[GEAR] %s: %s (%s)", slotnames[s], name, tiername);
+        D_PrintDur(id, dur, maxdur);
 
         /* One affix line listing only the nonzero stats. */
         D_BuildAffixString(def, dur, disabled[s], affix);
@@ -1306,6 +1324,7 @@ void D_DumpEquippedGear(void)
            D_Stat(pl, DSTAT_REPLENISH) / 10, D_Stat(pl, DSTAT_REPLENISH) % 10, D_Stat(pl, DSTAT_CRIT_CHANCE),
            D_Stat(pl, DSTAT_CRIT_DMG), D_Stat(pl, DSTAT_AD_PCT),
            D_Stat(pl, DSTAT_AP_PCT), D_Stat(pl, DSTAT_HASTE));
+    printf("[GEAR] ESSENCE %d\n", player->diablo_essence);   // what REPAIR spends (2026-12-26)
 
     /* The backpack as text, by the index EQUIP and SALVAGE take
        (2026-12-18): the consult request carries these [GEAR] lines,
@@ -1343,10 +1362,13 @@ void D_DumpEquippedGear(void)
                    def->slot, slotnames[def->slot]);
         else
             printf("[GEAR] BP %d: %s (%s) consumable", s, name, tiername);
+#if 0   // before the repair cost (2026-12-26)
         if (maxdur > 0)
             printf(" dur %d/%d\n", dur, maxdur);
         else
             printf(" dur n/a\n");
+#endif
+        D_PrintDur(id, dur, maxdur);
 
         D_BuildAffixString(def, dur, false, affix);
         if (affix[0] != '\0')
@@ -1397,12 +1419,16 @@ void D_DumpItem(int id, int dur, boolean disabled, const char *label)
     tiername = (def->tier >= 0 && def->tier < NUM_TIERS)
                    ? tiernames[def->tier] : "?";
     maxdur = D_ItemMaxDurability(def);
+#if 0   // before the repair cost (2026-12-26)
     if (maxdur > 0)
         printf("[INSPECT] %s: %s (%s) dur %d/%d\n",
                label, name, tiername, dur, maxdur);
     else
         printf("[INSPECT] %s: %s (%s) dur n/a\n",
                label, name, tiername);
+#endif
+    printf("[INSPECT] %s: %s (%s)", label, name, tiername);
+    D_PrintDur(id, dur, maxdur);
 
     D_BuildAffixString(def, dur, disabled, affix);
     if (affix[0] != '\0')

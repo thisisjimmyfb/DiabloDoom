@@ -67,7 +67,7 @@ The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` m
 - `survey` (a `survey` request): the 36 frames of the spin you asked for, in turn order.
 - `inventory` (an `inventory` or `loot` request): true; the last recent frame shows the open inventory, the backpack with its items.
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
-- `gear` (an `inventory`, `loot` or `full` request): the `[GEAR]` lines the game prints as the inventory opens: each equipped slot's item, its durability (`dur N/M`), its stats (a gun's `needs N STR`, `DISABLED (needs N STR)` when unmet) and modifiers, then `TOTALS`, your character's stats from gear: STR (see Strength), DEX, VIT, resistances, damage, Defense, leech, crit, AD/AP %, haste. Then the backpack as text: `[GEAR] backpack N items:` and one `[GEAR] BP <index>: <name> (<tier>) slot <n> <SLOT>` line per item (a consumable says so instead of a slot), with its durability, affixes and modifiers. The index is the one `EQUIP`, `SALVAGE` and `INSPECT` take; never read indexes off the screenshot.
+- `gear` (an `inventory`, `loot` or `full` request): the `[GEAR]` lines the game prints as the inventory opens: each equipped slot's item, its durability (`dur N/M`, then `repair C` when it has lost some: its Essence cost to full; see Salvage and Essence), its stats (a gun's `needs N STR`, `DISABLED (needs N STR)` when unmet) and modifiers, then `TOTALS`, your character's stats from gear: STR (see Strength), DEX, VIT, resistances, damage, Defense, leech, crit, AD/AP %, haste; then `[GEAR] ESSENCE N`, your Essence. Then the backpack as text: `[GEAR] backpack N items:` and one `[GEAR] BP <index>: <name> (<tier>) slot <n> <SLOT>` line per item (a consumable says so instead of a slot), with its durability, affixes and modifiers. The index is the one `EQUIP`, `SALVAGE`, `REPAIR` and `INSPECT` take; never read indexes off the screenshot.
 - `waypoint_moved` (after a `WAYPOINT x y` no walk reaches): `asked`, your point; `route_end`, the reachable spot the route went to instead; `moved`, how far apart they are in map units. Your point may need a key, a switch, a lift, or another way round; or pick another spot.
 
 ### Answering
@@ -151,6 +151,7 @@ Your answer carries these, one per line.
 - `EQUIP <backpack_idx> <slot>` — equip item. Slots: 0=HELM,1=ARMOR,2=WEAPON,3=SHIELD,4=RING1,5=RING2,6=AMULET,7=BOOTS,8=GLOVES,9=BELT,10=CLIPS
 - `UNEQUIP <slot>` — remove equipped item
 - `SALVAGE <backpack_idx>` — convert item to essence
+- `REPAIR <slot|backpack_index>` — repair one item to full durability for Essence: a slot name (HELM, ARMOR, ... as for `INSPECT`) repairs an equipped piece in place, a number a backpack item. The game log says `[ESSENCE] repaired <item> -> -C (total N)`, or `[REPAIR] <item>: need C Essence (have N)` when you can't afford it (also `already full`, `no durability`, `(empty)`).
 
 **Saving:**
 - `SAVE` — saves the game where the player stands (see Death, Respawn and Saves).
@@ -226,11 +227,11 @@ An equipped item whose strength requirement exceeds your total gear strength is 
 
 ### Defense and Durability
 
-Defense is the sum of five slots only: Helm, Armor, Boots, Gloves and Belt; shields give no Defense. Each piece shows its durability as `dur N/M`; a piece at 0 durability gives no Defense.
+Defense is the sum of five slots only: Helm, Armor, Boots, Gloves and Belt; shields give no Defense. Each piece shows its durability as `dur N/M`; a piece at 0 durability gives no Defense until it is repaired (see Salvage and Essence).
 
 ### Salvage and Essence
 
-`SALVAGE` turns a backpack item into Essence and frees its space in the backpack. Each item pays by tier: normal 1, magic 3, rare 8, set 15, unique 25.
+`SALVAGE` turns a backpack item into Essence and frees its space in the backpack. Each item pays by tier: normal 1, magic 3, rare 8, set 15, unique 25. `REPAIR` spends Essence to restore an item to full durability; the cost grows with the item's tier and how much durability it has lost, and `gear` shows it on every damaged piece (`repair C`) beside your total (`ESSENCE N`).
 
 ### Weapons
 

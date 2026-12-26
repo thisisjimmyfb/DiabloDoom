@@ -32,7 +32,7 @@ Equip upgrades as soon as you find them: every upgrade left in the backpack is w
 - **Check strength before you equip** (System: Strength). A gun above your total is no upgrade, however good its rolls, until your gear lifts you to it. Swapping out a piece that gives STR lowers the total: check that your gun still clears it. A STR roll that lifts you to a better gun is worth a lot; past what your gun needs it is a minor stat. Don't salvage the STR pieces your gun depends on.
 - **Weapon stats, in priority order: crit chance, crit damage, damage %, attack speed.** When choosing between weapons, prefer the one whose rolls carry crit chance / crit damage / damage % (of Slaying for AD, of the Magus for AP) / attack speed (haste). Matched flat damage (Soldier's on an AD gun, Wizard's on an AP gun) comes after those four; utility rolls last. Leech's place depends on your total — see the next rule.
 - **Life leech exception: while your TOTAL life leech is under 10%, leech rolls rank with the priority four.** A weapon or ring whose leech gets your total to 10% beats a marginally better crit roll without leech — sustain first. Once your total leech is 10% or more, leech is just less important — it no longer ranks with the priority four, but it still counts in a piece's favor; it is never worthless. (Your total is in `gear`'s `TOTALS`.)
-- **Helm/Armor/Boots/Gloves/Belt:** equip if higher Defense or resistances (System: Defense and Durability); a piece at 0 durability is no better than an empty slot. On these pieces too, a roll that feeds your gun (its damage %, crit, haste) outranks a generic roll of similar size.
+- **Helm/Armor/Boots/Gloves/Belt:** equip if higher Defense or resistances (System: Defense and Durability); a piece at 0 durability gives nothing until repaired. On these pieces too, a roll that feeds your gun (its damage %, crit, haste) outranks a generic roll of similar size.
 - **Rings/Amulet/Clips:** equip if its stats feed your current gun's type (AD rolls with an AD gun, AP rolls with an AP gun) or the slot is empty; crit and haste rolls outrank flat stats here too.
 
 ### Choosing a Weapon
@@ -49,12 +49,13 @@ Pick the gun for the fights ahead, among the ones your stats and strength suit (
 
 When enemies keep their distance, equip a ranged gun over fists or the chainsaw if one is in your pack. If you equip a gun for one situation, re-equip your best gun at the next consult once it is over.
 
-### Salvaging
+### Salvaging and Repair
 
 A pack full of junk is loot left on the ground later; salvaging also pays Essence (System: Salvage and Essence).
 
 - **Salvage the clearly inferior to make room.** After equipping, scrap backpack items that are clearly worse than what's equipped in their slot: a weapon with lower damage and none of the priority rolls (crit / crit damage / damage % / attack speed), armor with lower Defense and no roll feeding your gun, jewelry whose stats don't feed your gun's type. Don't salvage: equipped items, anything for a slot that's currently empty, a near-tie you can't confidently judge, a piece that would become your best if you switched gun types and it completes that package — or, while your total life leech is under 10%, any piece carrying leech (it's not junk, it's your sustain until the threshold is met).
 - **Salvage what you will never use.** The backpack is for upgrades and the one alternate package you might switch to — not a collection. Scrap an item you would never equip even when it is better on paper: gear whose damage rolls are all for the other damage type (AP rolls while you run an AD gun, or the reverse) unless it belongs to that alternate package; a second or third gun of a type you aren't running when you already keep a better one of it; and duplicates of a piece whose slot is filled by something better. Keep only one alternate package — the best pieces for a switch of gun types — and salvage the rest of the off-type gear. Before each salvage, say in one line why you will never equip the item; if you can name a realistic case where you would, keep it.
+- **Repair what you wear** (System: Salvage and Essence). Repair an equipped Defense piece at 0 durability as soon as you can afford it, and a badly worn one (under half) when the Essence is there; check `gear`'s `repair C` against `ESSENCE N`. Salvage junk to pay for it. Don't repair a backpack item you are going to salvage.
 - **A full backpack** (System: Loot and Full-Backpack Calls): salvage by these two rules so the item fits; if nothing is junk, leave the item.
 
 ## Death and Corpse Recovery

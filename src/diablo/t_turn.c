@@ -2779,6 +2779,70 @@ static void cmd_dispatch_one(const char *cmd)
             }
         }
     }
+    else if (!strncmp(cmd, "REPAIR ", 7))
+    {
+        // REPAIR <slot|backpack_index> (2026-12-26): repair one item to
+        // full durability for Essence (D_RepairCost), as the character
+        // screen's R key does, but by name: a slot name (HELM, ARMOR,
+        // ... CLIPS) repairs an equipped piece in place, a number a
+        // flat backpack index. Logs [ESSENCE] repaired, or [REPAIR] why not.
+        static const char *slotnames[NUM_ESLOTS] =
+        {
+            "HELM", "ARMOR", "WEAPON", "SHIELD", "RING1", "RING2",
+            "AMULET", "BOOTS", "GLOVES", "BELT", "CLIPS"
+        };
+        player_t *pl = &players[consoleplayer];
+        const char *arg = cmd + 7;
+        int *durp = NULL;
+        int id = D_NOITEM;
+        int bpi, i;
+        char label[32];
+        while (*arg == ' ')
+            arg++;
+        if (sscanf(arg, "%d", &bpi) == 1)
+        {
+            snprintf(label, sizeof(label), "backpack %d", bpi);
+            if (bpi >= 0 && bpi < D_BACKPACK_MAX)
+            {
+                id = pl->diablo_backpack[bpi];
+                durp = &pl->diablo_backpack_dur[bpi];
+            }
+        }
+        else
+        {
+            snprintf(label, sizeof(label), "%.16s", arg);
+            for (i = 0; i < NUM_ESLOTS; i++)
+                if (!strcmp(arg, slotnames[i]))
+                {
+                    id = pl->diablo_equipped[i];
+                    durp = &pl->diablo_equipped_dur[i];
+                }
+        }
+        if (durp == NULL)
+            printf("[REPAIR] %s: (bad slot or index)\n", label);
+        else if (id == D_NOITEM)
+            printf("[REPAIR] %s: (empty)\n", label);
+        else
+        {
+            int max = D_ItemMaxDurability(D_GetItemDef(D_ITEMTIER(id), D_ITEMIDX(id)));
+            int cost = D_RepairCost(id, *durp);
+            if (max <= 0)
+                printf("[REPAIR] %s: no durability\n", label);
+            else if (cost <= 0)
+                printf("[REPAIR] %s: already full\n", label);
+            else if (pl->diablo_essence < cost)
+                printf("[REPAIR] %s: need %d Essence (have %d)\n",
+                       label, cost, pl->diablo_essence);
+            else
+            {
+                pl->diablo_essence -= cost;
+                *durp = max;
+                printf("[ESSENCE] repaired %s -> -%d (total %d)\n",
+                       label, cost, pl->diablo_essence);
+            }
+        }
+        fflush(stdout);   // the VLM reads the outcome in the game log
+    }
     else if (!strcmp(cmd, "CONSULT"))
     {
         // CONSULT (-rlenv only): the training stand-in for the hand-off

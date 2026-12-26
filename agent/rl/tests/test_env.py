@@ -3063,3 +3063,64 @@ def test_respawn_keeps_keys():
         assert not d.get("dead") and d.get("keys") == keys
     finally:
         e.close()
+
+
+@pytest.mark.game
+def test_repair():
+    """REPAIR <slot|backpack_index> (2026-12-26): a damaged piece shows its
+    Essence cost to full in [GEAR] (dur N/M repair C) beside the ESSENCE total;
+    REPAIR refuses while the Essence is short, and once a salvage pays for it
+    restores the piece to full for exactly that cost. Real game: a damaging floor
+    wears the kit."""
+    import re
+    import time as _time
+    e = Engine(EngineConfig())
+
+    def log_after(start, want):
+        for _ in range(50):
+            text = e.log_path.read_bytes()[start:].decode(errors="replace")
+            if want in text:
+                return text
+            _time.sleep(0.1)
+        return text
+
+    def gear(start):
+        e.command("INVENTORY")
+        text = log_after(start, "[GEAR] ESSENCE")
+        e.command("INVENTORY")
+        worn = {m[0]: (int(m[1]), int(m[2]), int(m[3]))
+                for m in re.findall(r"^\[GEAR\] ([A-Z0-9]+): .* dur (\d+)/(\d+) repair (\d+)$", text, re.M)}
+        return worn, int(re.findall(r"^\[GEAR\] ESSENCE (\d+)$", text, re.M)[-1])
+
+    try:
+        e.start()
+        e.command("GIVEGUN 1 KIT")
+        _, ev = e.command("SPOT HURT 7 0 0 0")
+        sp = [v for v in ev if v.get("event") == "spot"][0]
+        assert sp["ok"], "a damaging floor on the map"
+        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 40} {sp['ty'] + (sp['ty'] - sp['y']) * 40}")
+        for _ in range(200):
+            e.command("PRESS")
+        worn, essence = gear(e.log_path.stat().st_size)
+        assert worn and essence == 0, "the floor wore a piece; a fresh kit has no Essence"
+        slot, (dur, full, cost) = next(iter(worn.items()))
+        assert dur < full and cost > 0
+
+        start = e.log_path.stat().st_size
+        e.command(f"REPAIR {slot}")
+        e.command("REPAIR NOPE")
+        text = log_after(start, "[REPAIR] NOPE")
+        assert f"[REPAIR] {slot}: need {cost} Essence (have 0)" in text
+        assert "[REPAIR] NOPE: (bad slot or index)" in text
+
+        e.command("UNEQUIP 4")                       # RING1 into the backpack, then salvaged for Essence
+        e.command("SALVAGE 0")
+        _, paid = gear(e.log_path.stat().st_size)
+        assert paid >= cost, "a ring pays for the repair"
+        start = e.log_path.stat().st_size
+        e.command(f"REPAIR {slot}")
+        assert f"[ESSENCE] repaired {slot} -> -{cost} (total {paid - cost})" in log_after(start, "[ESSENCE] repaired")
+        worn, essence = gear(e.log_path.stat().st_size)
+        assert slot not in worn and essence == paid - cost, "back to full: no repair cost left"
+    finally:
+        e.close()

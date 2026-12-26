@@ -1298,6 +1298,10 @@ display, text for now).
   item to full durability for Essence, pro-rated by tier and missing
   durability (`D_RepairCost`: full-repair base Normal 2, Magic 4,
   Rare 8, Set 12, Unique 20).
+- **Driver commands:** `SALVAGE <backpack_index>`, and `REPAIR
+  <slot|backpack_index>` (a slot name repairs an equipped piece in
+  place) at the same cost. The `[GEAR]` / `[INSPECT]` lines show a damaged
+  piece's cost as `dur N/M repair C`, and `[GEAR] ESSENCE N` the total.
 
 **Design intent:** every drop is either an upgrade or salvage —
 the farm loop never dead-ends in a full backpack.
