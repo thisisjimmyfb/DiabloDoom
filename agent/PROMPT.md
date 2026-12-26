@@ -22,6 +22,7 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 - **No exit after most of the level?** Look for rooms you haven't visited: the exit is often behind a locked door or in a less obvious place.
 - **Placing a key waypoint.** You don't need a precise estimate: estimate the key's position from your own (System: Coordinates), send a point onto it, and correct it at the next request from your new position if the key is still there. Iterative correction beats one-shot precision.
 - **Enemies.** The policy fights on its own (System: Skills). Route it around a big group when there's another way (System: Limits), and send it back on its way once the fight is over.
+- **Narrow safe paths.** When the way on runs along a narrow path where drifting off costs a fall or damage, cross it by attempts (System: Fine-Grained Navigation). Before the first attempt, SAVE on safe floor near its start when your health allows (see Saving), so a fatal fall reloads close by. Allow up to 10 attempts per crossing. After the tenth failure, record the crossing as unsolved, work another destination, and come back to it later.
 - **Losing health.** If a consult shows the policy losing a fight or low on health, route it back to a safer room and to a health pickup (System: Skills), so it can regroup before going on.
 
 ## Gear

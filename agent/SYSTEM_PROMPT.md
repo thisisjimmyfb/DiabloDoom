@@ -175,10 +175,48 @@ Pick one destination, commit to it, and route the whole way there. When the dest
 ### Placing Points
 
 - Work from `state.x`, `state.y` (exact). For a place you see on a map, convert its pixel (see Coordinates).
-- Every leg is a straight walk: no wall, pillar, or ledge between consecutive points, or between the player and the first point. Put a point at every corner of the path, 100 to 300 units apart (at most about 384).
+- Every leg is a straight walk: no wall, pillar, or ledge between consecutive points, or between the player and the first point. Put a point at every corner of the path, 100 to 300 units apart (at most about 384). Where drifting off the line costs a fall or damage, see Fine-Grained Navigation.
 - **Read the geometry between the player and the destination before you set a point.** The policy heads for the current point and rounds simple corners, but it can't plan around the ground in between. Look at the recent frames, the mapshot and any survey frames for what lies on the way: obstacles (pillars, crates, railings, barriers, windows, closed bars), trenches, pits, channels of liquid, ledges and raised platforms, a drop it couldn't climb back out of. A single point behind any of these sends it straight into it: it walks into the trench and can't get out, or presses against the obstacle and stalls. Instead set a route that shows it the way: a point past the end of the obstacle, then on; along the trench's rim to the bridge, stairs or ramp that crosses it; up the stairs or lift to a raised floor instead of at its face; out of a pit or trench it is already in by its stairs, ramp or lift instead of at its walls. When a destination is far or the way to it isn't a plain open floor, either send a single `WAYPOINT` and let the game lay the corner route, or trace the whole route yourself with `WAYPOINTS` — never one guessed point the policy must reach by a straight line.
 - Put points on open floor, about 32 units or more from walls. Never on a floor more than 24 units above the floor the player comes from (it can't step up higher), and not on a damaging floor (it would only have to step off again).
 - To explore a direction, set a waypoint toward the opening you want; the policy turns and walks there itself.
+
+### Fine-Grained Navigation
+
+The policy wanders a few units either side of the straight line between your points, more the longer the leg. On open floor that does no harm. On a narrow safe path, a few units off the line is a fall. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first route is exact. Instead you cross by attempts: each attempt is a route, each failure tells you where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
+
+**When it applies.** The safe path is under about 96 units across, and leaving it costs a fall or damage:
+- a walkway or bridge with a damaging floor on one or both sides (orange fill on the mapshot);
+- a rim or ledge path beside a drop the policy can't climb back from (brown ledge lines close together);
+- a path the policy has already fallen off.
+
+Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way to the loop below.
+
+**1. Prepare.** Name the crossing in the notebook (`crossing A: walkway from (x,y) to (x,y)`), with the save it will reload to: the last `[AUTOSAVE] storing … pos=(x,y,z)` line in the game log, or a `SAVE` you sent on safe floor before the crossing.
+
+**2. Place the points.** Start from what the notebook already holds for this crossing: the last attempt's points, adjusted (step 5), or a proven route. On a first attempt, place them by the mapshot:
+- Read each edge of the path straight across, on the mapshot (never the overview), take the midpoint, and convert it with the `map_view` rule.
+- Put a point at every bend, and every 48 to 64 units on straight stretches.
+- Start with a point on safe floor before the stretch, lined up with its first leg; end with one on safe floor past it.
+- Any `[POS]` position the player recorded on the path is exact: use it in place of the estimate nearest to it.
+
+**3. Send it.** Send the points as one `WAYPOINTS` line, never a single `WAYPOINT`: the game's router places points only at corners.
+
+**4. Read the result.** At the next call (a spawn after a fatal fall, or a stuck call in the hazard):
+- **Where it left the path.** The last `[POS]` lines before the fall are the trajectory: the last one on the path, and the first one off it. The leg it failed on is the pair of route points that last on-path position lies between. `[POS]` comes once a game second, so with no off-path position logged, take where it died or stands now.
+- **Which side.** Take the leg from point A to point B and the first off-path position P. The sign of `(Bx−Ax)(Py−Ay) − (By−Ay)(Px−Ax)` gives the side: positive means P is to the left of the leg's direction, negative to the right. Check it against the recent frames from before the fall: they show which way it slid.
+- **What held.** Every leg before the failed one worked, and every `[POS]` position on the path is an exact, safe point.
+
+**5. Refine and record.** Change one thing per attempt, so the next result tells you whether it helped:
+- keep every point before the failed leg exactly as it was;
+- move the failed leg's points 8 to 16 units away from the side it fell, or add a midpoint to that leg if it is longer than 48 units;
+- replace estimates with on-path `[POS]` positions near them.
+
+Write the attempt into the notebook as one line, with the points as sent and its result:
+`crossing A try 3: WAYPOINTS … -> off leg 4–5 to the left, last on-path (x,y)`
+
+Then return to step 2.
+
+**When it crosses.** Replace the crossing's attempt lines with one line: `crossing A: proven route WAYPOINTS …`. Reuse it whenever the way leads across again, in reverse for the way back.
 
 ### Building a Route
 
@@ -203,7 +241,7 @@ Example: the player stands at (1024, -512) in a hall; the door out is to its eas
 
 ### Damaging Floors
 
-Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
+Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. A narrow safe path across or beside one is Fine-Grained Navigation. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
 
 ### Reading a Failed Route
 
@@ -265,7 +303,7 @@ The level exit is usually a switch on a wall, a teleporter pad (glowing platform
 
 ### Death, Respawn and Saves
 
-- `SAVE` saves the game where the player stands. A death reloads your last save. The run's time limit saves and quits on its own.
+- `SAVE` saves the game where the player stands. A death reloads your last save. The game also autosaves on safe floor as play goes on, and logs each one as `[AUTOSAVE] storing level E<e>M<m> pos=(x,y,z)`: the last such line, or your last `SAVE`, is where a death reloads. The run's time limit saves and quits on its own.
 - Deaths are handled by the driver: it loads your last SAVE, or respawns the player at the map start when there is none, and then calls you (`why: spawn`) before the policy moves, so you set where it goes from there. `state.deaths` counts them.
 - A reload can undo a press, a pickup, or a crossing made after the save: the world is as the save left it.
 - After a respawn (not a load), your inventory and equipment are on your corpse at the death location.
@@ -274,7 +312,7 @@ The level exit is usually a switch on a wall, a teleporter pad (glowing platform
 
 ### The Notebook
 
-`~/workspace/MEMORY.md` is your short-term memory of this level: **the decisions you made and the observations they resulted in**: waypoints the policy could not reach, steps / ramps / ledges and floor-height changes, rooms reached, and the leads those drive. Do not keep a list of explored and unexplored areas: the overview map already shows that. Do not record frontier status in the notebook: no frontier spots tried, no flat verdicts on them, no fallback chain from a flat spot to another destination. Don't record states of the world in the notebook. The state of the game world comes from the console: the load-time log lines (`[SWITCH] mapped`, `[KEY] mapped`) and `state`; a state recorded as done may not be done in the current save (see Death, Respawn and Saves). Do not record probe directions or bearings either: a direction means nothing in a maze, and a list of flat bearings only steers the next probe away from black. Never record system, driver, crash, setup, or tooling issues there — those go in the run log, not the notebook. **Do not write rules into the notebook.** The notebook holds decisions and their results only — routes, coordinates, rooms, leads, recorded as facts. Never add standing instructions, rules, or prompt language to it: no "never do X", "always do Y", "RULE:" entries, and no "work only…" directives. If a standing rule from SYSTEM_PROMPT.md or PROMPT.md affects a decision, record only the fact that drove it (for example, a key is not held, a corpse is gone), never the rule itself. Rules live in SYSTEM_PROMPT.md and PROMPT.md only, and only the user adds or changes them. It is a scratch file, never committed, and fine to lose (a wipe just means you explore fresh). If it doesn't exist, create it from `agent/MEMORY_TEMPLATE.md` and start filling it in. The notebook's header names the level it describes. **New level = cleared notebook:** at the first request of a run, compare the level you are in (`state.episode` and `state.map`: E<episode>M<map>) with the level named in the notebook's header; if they differ, copy `agent/MEMORY_TEMPLATE.md` over `~/workspace/MEMORY.md` — replace the file entirely, do not clear the old notebook down in place (in-place clearing leaves stale lines behind) — put the new level's name in the header, and start fresh from the template. Geometry from another level is worse than no memory at all: its coordinates point at places that don't exist here, and its dead-ends would retire walls you have never seen in this level.
+`~/workspace/MEMORY.md` is your short-term memory of this level: **the decisions you made and the observations they resulted in**: waypoints the policy could not reach, steps / ramps / ledges and floor-height changes, rooms reached, and the leads those drive. Do not keep a list of explored and unexplored areas: the overview map already shows that. Do not record frontier status in the notebook: no frontier spots tried, no flat verdicts on them, no fallback chain from a flat spot to another destination. Crossing attempts and proven routes (see Fine-Grained Navigation) are recorded, unlike frontier spots: each attempt line is a decision and its result. Keep a crossing's last attempt and its proven route; drop its older attempts. Don't record states of the world in the notebook. The state of the game world comes from the console: the load-time log lines (`[SWITCH] mapped`, `[KEY] mapped`) and `state`; a state recorded as done may not be done in the current save (see Death, Respawn and Saves). Do not record probe directions or bearings either: a direction means nothing in a maze, and a list of flat bearings only steers the next probe away from black. Never record system, driver, crash, setup, or tooling issues there — those go in the run log, not the notebook. **Do not write rules into the notebook.** The notebook holds decisions and their results only — routes, coordinates, rooms, leads, recorded as facts. Never add standing instructions, rules, or prompt language to it: no "never do X", "always do Y", "RULE:" entries, and no "work only…" directives. If a standing rule from SYSTEM_PROMPT.md or PROMPT.md affects a decision, record only the fact that drove it (for example, a key is not held, a corpse is gone), never the rule itself. Rules live in SYSTEM_PROMPT.md and PROMPT.md only, and only the user adds or changes them. It is a scratch file, never committed, and fine to lose (a wipe just means you explore fresh). If it doesn't exist, create it from `agent/MEMORY_TEMPLATE.md` and start filling it in. The notebook's header names the level it describes. **New level = cleared notebook:** at the first request of a run, compare the level you are in (`state.episode` and `state.map`: E<episode>M<map>) with the level named in the notebook's header; if they differ, copy `agent/MEMORY_TEMPLATE.md` over `~/workspace/MEMORY.md` — replace the file entirely, do not clear the old notebook down in place (in-place clearing leaves stale lines behind) — put the new level's name in the header, and start fresh from the template. Geometry from another level is worse than no memory at all: its coordinates point at places that don't exist here, and its dead-ends would retire walls you have never seen in this level.
 
 - **Read it at the first request of a run, before your first action.** It is how you know where you've already been and what leads are open.
 - **Update it as you decide, in small edits.** Every decision and the observation it resulted in is a memory entry: a waypoint the policy could not reach (the point, and where it stalled), a step / ramp / ledge or floor-height change (where, how far it drops, whether you can climb back), a new room entered (its layout, what connects to it), a damaging floor.
