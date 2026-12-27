@@ -30,6 +30,7 @@ boolean D_OnMuseVM(void);
 void D_ProgressTick(void);
 
 void D_AutoSaveGame(void);
+const char *D_SaveUnsafe(void);   // why a save isn't safe now, NULL when it is (2026-12-27)
 void D_AutoSaveGameForce(void);   // no safety wait: level starts, explicit SAVE (2026-12-08)
 
 // Load Diablo progress from an auto-save slot (1-based).

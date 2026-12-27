@@ -72,7 +72,7 @@ After a respawn (not a load), your gear is on your corpse (System: Death, Respaw
 
 ## Saving
 
-SAVE (System: Death, Respawn and Saves) after real progress: a new room entered, a key picked up, an upgrade equipped. Never SAVE in a fight or on low health (`state.hp`): a death would reload into the same trouble.
+SAVE (System: Death, Respawn and Saves) after real progress: a new room entered, a key picked up, an upgrade equipped. Never SAVE in a fight or on low health (`state.hp`): a death would reload into the same trouble. The game refuses an unsafe SAVE anyway; after a refusal, save again once safe (System: Game Log Lines).
 
 ---
 

@@ -401,7 +401,8 @@ static int SafeHealthValue(mobj_t *mo)
 }
 
 // The reason the autosave isn't safe right now, or NULL when it is.
-static const char *AutoSaveUnsafe(void)
+// static const char *AutoSaveUnsafe(void)   (until 2026-12-27: the SAVE command checks it too)
+const char *D_SaveUnsafe(void)
 {
     player_t *pl = &players[consoleplayer];
     mobj_t *pmo = pl->mo;
@@ -494,7 +495,7 @@ void D_ProgressTick(void)
         printf("[AUTOSAVE] pending save dropped (player died)\n");
         return;
     }
-    if (AutoSaveUnsafe() == NULL)
+    if (D_SaveUnsafe() == NULL)
     {
         printf("[AUTOSAVE] pending save: safe now\n");
         D_AutoSaveGame();
@@ -557,7 +558,7 @@ static void AutoSave(boolean force)
 
     if (!force)
     {
-        const char *why = AutoSaveUnsafe();
+        const char *why = D_SaveUnsafe();
         if (why != NULL)
         {
             if (!autosave_pending)
@@ -634,7 +635,7 @@ static void AutoSave(boolean force)
 }
 
 // An autosave from the game's events (loot pickup, inventory change):
-// postponed while the situation is bad (AutoSaveUnsafe).
+// postponed while the situation is bad (D_SaveUnsafe).
 void D_AutoSaveGame(void)
 {
     AutoSave(false);

@@ -3189,9 +3189,18 @@ static void cmd_dispatch_one(const char *cmd)
         // Slots 3-5 are plain Doom savegames, like the menu's manual
         // slots. No rotation, by design.
         int n = 0;
+        const char *unsafe;
         if (sscanf(cmd + 4, "%d", &n) != 1)
             n = 0;
-        if (n == 0)
+        // The autosave's safety checks (2026-12-27, the user's): a save
+        // on a damaging floor, in a fight or on low health reloads a
+        // death into the same trouble. Refused, not postponed.
+        unsafe = gamestate == GS_LEVEL ? D_SaveUnsafe() : NULL;
+        if (unsafe != NULL)
+        {
+            printf("[SAVE] refused: %s; nothing saved\n", unsafe);
+        }
+        else if (n == 0)
         {
             // D_AutoSaveGame();
             D_AutoSaveGameForce();      // an explicit save never waits (2026-12-08)
@@ -3207,6 +3216,7 @@ static void cmd_dispatch_one(const char *cmd)
             printf("[SAVE] slot %d not writable (0 = autosave, 3-5 = manual)\n",
                    n);
         }
+        fflush(stdout);
     }
     else if (!strncmp(cmd, "LOAD", 4)
              && (cmd[4] == '\0' || cmd[4] == ' '))

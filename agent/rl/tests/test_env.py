@@ -3226,6 +3226,51 @@ def test_goto_hazard_escape():
         e.close()
 
 
+def test_save_refused_when_unsafe():
+    """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
+    would reload into the same trouble. On a damaging floor, [SAVE] refused
+    with the reason and no savegame; off it, once the floor's last hit is past
+    the checks' window, the same SAVE writes. Real game."""
+    import time as _time
+    e = Engine(EngineConfig(extra_args=["-rlposlog", "--eval"]))
+    try:
+        e.start()
+        _, ev = e.command("SPOT HURT 7 0 0 0")
+        sp = [v for v in ev if v.get("event") == "spot"][0]
+        assert sp["ok"]
+        ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
+        e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+        e.command("PRESS")
+
+        def save_line():
+            start = e.log_path.stat().st_size
+            e.command("SAVE 3")
+            for _ in range(50):
+                text = e.log_path.read_bytes()[start:].decode(errors="replace")
+                lines = [l for l in text.splitlines() if l.startswith("[SAVE]")]
+                if lines:
+                    return lines[0]
+                _time.sleep(0.1)
+            return None
+
+        line = save_line()
+        assert line is not None and line.startswith("[SAVE] refused: "), line
+        assert not (e.savedir / "doomsav3.dsg").exists()
+        e.command(f"GOTO {sp['x'] - ux * 32} {sp['y'] - uy * 32}")
+        refused = 0
+        for _ in range(20):
+            line = save_line()
+            if line is None or not line.startswith("[SAVE] refused"):
+                break
+            refused += 1
+            for _ in range(35):
+                e.command("PRESS")
+        assert line is not None and "written to slot 3" in line, line
+        assert (e.savedir / "doomsav3.dsg").exists()
+    finally:
+        e.close()
+
+
 def test_goto_interrupt():
     """A killable monster's landed hit ends a GOTO (2026-12-26, the user's): no
     walking past enemies. [GOTO] interrupted by <MONSTER> names it, and the
