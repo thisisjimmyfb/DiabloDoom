@@ -900,6 +900,10 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
                 log_from = engine.log_path.stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
+                if line.split()[0] == "GOTO":
+                    # The walk's tics: GOTO's one decision comes when it ends (2026-12-26).
+                    res.tics += max(int(d.get("tics") or 0), 0)
+                    log(f"[drive] GOTO walked {d.get('tics')} tics, now at ({d.get('x')}, {d.get('y')}) hp {d.get('hp')}")
                 if looking:
                     consult.note_look(engine, line, log_from, d)
                 if consult is not None:

@@ -834,6 +834,19 @@ static int goto_recenter_tics = 0;
 // while a walk is running; set when the walk ends so a caller that
 // handed GOTO a destination (COLLECT) can decide what to do next.
 static int goto_result = GOTO_RES_NONE;
+// GOTO x1 y1 x2 y2 ... (2026-12-26, the user's): the driver's points walked in
+// straight lines, no pathfinding -- the VLM plans, the game only steers. Each
+// point reached logs [GOTO] reached i/n; it slows before a sharp turn, never
+// re-centres onto the grid (a walkway's edge is no wall), and a killable
+// monster's landed hit ends it (T_GotoHit), so it can't walk past enemies.
+static boolean goto_straight = false;
+// A leg that moves but never reaches its point (sliding along a wall,
+// circling it) ends as blocked after its run time four times over plus 3 s.
+static int goto_leg_tics = 0, goto_leg_max = 0;
+#define GOTO_REACH 16                 // map units: a point reached
+#define GOTO_SLOW_DIST 64             // map units before a sharp turn: walk speed
+#define GOTO_SLOW_TURN 30             // degrees: a turn that sharp slows
+#define GOTO_SLOW_SPEED (8 * FRACUNIT)   // per tic: above it in the slow zone, brake
 
 boolean T_GotoActive(void)
 {
@@ -882,6 +895,7 @@ boolean T_GotoStart(fixed_t tx, fixed_t ty)
     int gx, gy;
 
     goto_active = false;
+    goto_straight = false;
     goto_wp_count = 0;
     goto_wp_index = 0;
     // GOTO overrides WALK.
@@ -996,6 +1010,8 @@ static void goto_finish(int result)
     goto_wp_index = 0;
     goto_stuck_tics = 0;
     goto_recenter_tics = 0;
+    goto_straight = false;
+    fflush(stdout);
     // Momentum movement: kill the GOTO-driven velocity so the player
     // stops instead of coasting on friction.
     if (mo != NULL)
@@ -1008,6 +1024,83 @@ static void goto_finish(int result)
 void T_GotoCancel(void)
 {
     goto_finish(GOTO_RES_CANCELLED);
+}
+
+static void T_GotoLegStart(fixed_t fx, fixed_t fy)
+{
+    int len = P_AproxDistance(goto_wp_x[goto_wp_index] - fx, goto_wp_y[goto_wp_index] - fy) >> 16;
+    goto_leg_tics = 0;
+    goto_leg_max = len / 4 + 3 * TICRATE;
+}
+
+boolean T_GotoPoints(const int *xs, const int *ys, int n)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    int i;
+    goto_active = false;
+    goto_straight = false;
+    T_WalkCancel();
+    if (mo == NULL || n <= 0)
+    {
+        goto_result = GOTO_RES_CANCELLED;
+        return false;
+    }
+    if (n > GOTO_MAX_WP)
+        n = GOTO_MAX_WP;
+    for (i = 0; i < n; i++)
+    {
+        goto_wp_x[i] = (fixed_t) xs[i] * FRACUNIT;
+        goto_wp_y[i] = (fixed_t) ys[i] * FRACUNIT;
+    }
+    goto_wp_count = n;
+    goto_wp_index = 0;
+    goto_active = true;
+    goto_straight = true;
+    goto_result = GOTO_RES_NONE;
+    goto_stuck_tics = 0;
+    goto_recenter_tics = 0;
+    goto_last_x = goto_start_x = mo->x;
+    goto_last_y = goto_start_y = mo->y;
+    goto_start_z = mo->floorz;
+    T_GotoLegStart(mo->x, mo->y);
+    printf("[GOTO] %d point%s from (%d,%d)\n", n, n == 1 ? "" : "s", mo->x >> 16, mo->y >> 16);
+    fflush(stdout);
+    return true;
+}
+
+void T_GotoHit(mobj_t *source)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    if (!goto_active || !goto_straight || mo == NULL)
+        return;
+    printf("[GOTO] interrupted by %s at (%d,%d), point %d/%d\n", T_TargetName(source),
+           mo->x >> 16, mo->y >> 16, goto_wp_index + 1, goto_wp_count);
+    fflush(stdout);
+    goto_finish(GOTO_RES_HIT);
+}
+
+// The thrust toward a straight GOTO's point: run, but before a turn sharper
+// than GOTO_SLOW_TURN, within GOTO_SLOW_DIST, brake to walk speed (the back
+// key's thrust while faster than GOTO_SLOW_SPEED, then the walk's).
+static void T_GotoStraightThrust(player_t *pl, angle_t aim, fixed_t dist)
+{
+    mobj_t *mo = pl->mo;
+    int i = goto_wp_index;
+    boolean slow = false;
+    if (i + 1 < goto_wp_count && dist < GOTO_SLOW_DIST * FRACUNIT)
+    {
+        angle_t next = R_PointToAngle2(goto_wp_x[i], goto_wp_y[i], goto_wp_x[i + 1], goto_wp_y[i + 1]);
+        angle_t d = next - aim;
+        slow = d > ANG1 * GOTO_SLOW_TURN && d < ANG1 * (360 - GOTO_SLOW_TURN);
+    }
+    if (i + 1 == goto_wp_count && dist < GOTO_SLOW_DIST * FRACUNIT)
+        slow = true;                // the last point: arrive, don't coast past it
+    if (!slow)
+        P_Thrust(pl, aim, forwardmove[1] * 2048);
+    else if (P_AproxDistance(mo->momx, mo->momy) > GOTO_SLOW_SPEED)
+        P_Thrust(pl, R_PointToAngle2(0, 0, mo->momx, mo->momy) + ANG180, forwardmove[1] * 2048);
+    else
+        P_Thrust(pl, aim, forwardmove[0] * 2048);
 }
 
 // ------------------------------------------------------------------
@@ -1411,7 +1504,10 @@ void T_GotoTick(void)
 
     if (goto_wp_index >= goto_wp_count)
     {
-        int moved = P_AproxDistance(mo->x - goto_start_x,
+        int moved;
+        if (goto_straight)
+            fflush(stdout);
+        moved = P_AproxDistance(mo->x - goto_start_x,
                                     mo->y - goto_start_y) >> 16;
         printf("[GOTO] arrived at (%d,%d,%d), moved %d from (%d,%d,%d)\n",
                mo->x >> 16, mo->y >> 16, mo->floorz >> 16, moved,
@@ -1441,9 +1537,24 @@ void T_GotoTick(void)
     dist_sq = (dx >> 16) * (dx >> 16) + (dy >> 16) * (dy >> 16);
 
     // Within 16 units: advance to next waypoint.
-    if (goto_recenter_tics == 0 && dist_sq < 256)
+    if (goto_recenter_tics == 0 && dist_sq < GOTO_REACH * GOTO_REACH)
     {
+        if (goto_straight)
+        {
+            printf("[GOTO] reached %d/%d at (%d,%d)\n", goto_wp_index + 1, goto_wp_count,
+                   mo->x >> 16, mo->y >> 16);
+            fflush(stdout);
+        }
         goto_wp_index++;
+        if (goto_straight && goto_wp_index < goto_wp_count)
+            T_GotoLegStart(goto_wp_x[goto_wp_index - 1], goto_wp_y[goto_wp_index - 1]);
+        return;
+    }
+    if (goto_straight && ++goto_leg_tics > goto_leg_max)
+    {
+        printf("[GOTO] blocked at (%d,%d) on the way to point %d/%d (not reached in %d s)\n",
+               mo->x >> 16, mo->y >> 16, goto_wp_index + 1, goto_wp_count, goto_leg_max / TICRATE);
+        goto_finish(GOTO_RES_BLOCKED);
         return;
     }
 
@@ -1463,7 +1574,9 @@ void T_GotoTick(void)
     // P_MovePlayer's thrust gate.
     {
         angle_t aim = R_PointToAngle2(mo->x, mo->y, wx, wy);
-        if (mo->z <= mo->floorz)
+        if (mo->z <= mo->floorz && goto_straight)
+            T_GotoStraightThrust(pl, aim, P_AproxDistance(dx, dy));
+        else if (mo->z <= mo->floorz)
             P_Thrust(pl, aim, forwardmove[1] * 2048);
         // Face movement direction for the viewmodel/HUD.
         mo->angle = aim;
@@ -1476,7 +1589,7 @@ void T_GotoTick(void)
                                         mo->y - goto_last_y);
         if (moved < 2 * FRACUNIT)
         {
-            if (goto_stuck_tics == 12 && goto_recenter_tics == 0)
+            if (goto_stuck_tics == 12 && goto_recenter_tics == 0 && !goto_straight)
             {
                 fixed_t ax, ay;
                 if (T_RecenterAim(mo, &ax, &ay))
@@ -1491,6 +1604,10 @@ void T_GotoTick(void)
             {
                 int moved = P_AproxDistance(mo->x - goto_start_x,
                                             mo->y - goto_start_y) >> 16;
+                if (goto_straight)
+                    printf("[GOTO] blocked at (%d,%d) on the way to point %d/%d\n",
+                           mo->x >> 16, mo->y >> 16, goto_wp_index + 1, goto_wp_count);
+                else
                 printf("[GOTO] blocked at waypoint %d, aborting"
                        " at (%d,%d,%d), moved %d from (%d,%d,%d)\n",
                        goto_wp_index, mo->x >> 16, mo->y >> 16, mo->floorz >> 16,

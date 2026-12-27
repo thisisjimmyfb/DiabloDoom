@@ -1604,6 +1604,13 @@ P_DamageMobj
 	if (player && damage > 0)
 	    D_WearRandomPiece(player);
 
+	// A killable monster's landed hit ends a straight GOTO (2026-12-26, the
+	// user's): no walking past enemies. A damaging floor (no source) and the
+	// player's own splash don't.
+	if (player && damage > 0 && source && source != target && !source->player
+	    && (source->flags & MF_SHOOTABLE))
+	    T_GotoHit(source);
+
 	if (player->armortype)
 	{
 	    if (player->armortype == 1)

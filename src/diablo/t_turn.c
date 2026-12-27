@@ -1170,7 +1170,8 @@ static int cmdfd = -2;  // -2 = uninitialized, -1 = failed/disabled
 // yet started simply stay in the pipe, unconsumed and in order.
 // No command is ever dropped for lack of room.
 #define CMD_QUEUE_MAX 128
-#define CMD_LINE_MAX 256
+// #define CMD_LINE_MAX 256   (until 2026-12-26: a 64-point GOTO or WAYPOINTS line runs to ~780)
+#define CMD_LINE_MAX 1024
 #define VISITED_HEX_MAX 3900    // VISITED bitmask digits (RL_Emit holds 4096 bytes)
 static char cmd_queue[CMD_QUEUE_MAX][CMD_LINE_MAX];
 static int cmd_q_head = 0;   // slot of the next command to execute
@@ -2176,6 +2177,9 @@ static void cmd_dispatch_one(const char *cmd)
             cmd_wait_tics = CMD_WAIT_MAX;
         printf("[WAIT] holding %d tics\n", cmd_wait_tics);
     }
+#endif
+    // GOTO back (2026-12-26, the user's): straight lines through the VLM's
+    // points, for crossings the policy's drift falls off.
     else if (!strncmp(cmd, "GOTO", 4))
     {
         // GOTO x y: move to ABSOLUTE map coordinates (explore mode
@@ -2184,7 +2188,11 @@ static void cmd_dispatch_one(const char *cmd)
         // stamps in the log (its own position trail, corpse and loot
         // positions it has seen stamped). The game pathfinds there
         // and walks the path over multiple tics. A new GOTO overrides.
+        // GOTO x1 y1 x2 y2 ... (2026-12-26, the user's): straight lines
+        // through the points, no pathfinding (T_GotoPoints); the policy
+        // has no input until the walk ends.
         player_t *pl = &players[consoleplayer];
+#if 0   // until 2026-12-26: one point, pathfound (T_GotoStart)
         if (pl->mo != NULL && T_InExplore())
         {
             int x, y;
@@ -2197,11 +2205,27 @@ static void cmd_dispatch_one(const char *cmd)
                 printf("[GOTO] usage: GOTO x y (absolute map coordinates)\n");
             }
         }
+#endif
+        if (pl->mo != NULL && T_InExplore())
+        {
+            int xs[64], ys[64], n = 0, used;
+            const char *p = cmd + 4;
+            while (n < 64 && sscanf(p, "%d %d%n", &xs[n], &ys[n], &used) == 2)
+            {
+                n++;
+                p += used;
+            }
+            if (n > 0)
+                T_GotoPoints(xs, ys, n);
+            else
+                printf("[GOTO] usage: GOTO x1 y1 [x2 y2 ...] (absolute map coordinates)\n");
+        }
         else
         {
             printf("[GOTO] blocked: explore mode only\n");
         }
     }
+#if 0 // removed 2026-12-03 (the user): the VLM only sets waypoints, the policy moves
     else if (!strcmp(cmd, "TURNL"))
     {
         player_t *pl = &players[consoleplayer];

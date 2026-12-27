@@ -232,7 +232,8 @@ def test_press():
     """E1M1, a decision every tic: PRESS W runs (accelerating, facing
     unchanged), PRESS L turns about 7 degrees a tic in place, PRESS WL
     does both at once, PRESS alone lets the player coast to a stop. The
-    removed commands (WALK, TURNL, GOTO; 2026-12-03) do nothing."""
+    removed commands (WALK, TURNL; 2026-12-03) do nothing. (GOTO is back,
+    2026-12-26: test_goto.)"""
     e = make_env(engine=EngineConfig(warp="1 1", extra_args=["--eval"]), max_tics=100000)
     try:
         def hold(name, n):
@@ -257,7 +258,8 @@ def test_press():
         # d, _ = e.engine.command("WALK 0")
         # assert d["tics"] > 10   (TURNL and WALK removed 2026-12-03)
         x, y, a = e.state["x"], e.state["y"], e.state["angle"]
-        for cmd in ("TURNL", "WALK 0", "GOTO 0 0"):
+        # for cmd in ("TURNL", "WALK 0", "GOTO 0 0"):   (until 2026-12-26: GOTO is back)
+        for cmd in ("TURNL", "WALK 0"):
             d, _ = e.engine.command(cmd)
             assert (d["x"], d["y"], d["angle"]) == (x, y, a), f"{cmd} is removed: it does nothing"
         hold("PRESS", 1)
@@ -3098,7 +3100,8 @@ def test_repair():
         _, ev = e.command("SPOT HURT 7 0 0 0")
         sp = [v for v in ev if v.get("event") == "spot"][0]
         assert sp["ok"], "a damaging floor on the map"
-        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 40} {sp['ty'] + (sp['ty'] - sp['y']) * 40}")
+        # e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 40} {sp['ty'] + (sp['ty'] - sp['y']) * 40}")
+        #   (a no-op while GOTO was removed; SPOT HURT alone puts the player on the floor. 2026-12-26)
         for _ in range(200):
             e.command("PRESS")
         worn, essence = gear(e.log_path.stat().st_size)
@@ -3133,13 +3136,13 @@ def test_death_cause():
     until it dies."""
     import re
     import time as _time
-    e = Engine(EngineConfig(extra_args=["-rlposlog"]))
+    e = Engine(EngineConfig(extra_args=["-rlposlog", "--eval"]))
     try:
         e.start()
         _, ev = e.command("SPOT HURT 7 0 0 0")
         sp = [v for v in ev if v.get("event") == "spot"][0]
         assert sp["ok"], "a damaging floor on the map"
-        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 40} {sp['ty'] + (sp['ty'] - sp['y']) * 40}")
+        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 48} {sp['ty'] + (sp['ty'] - sp['y']) * 48}")   # 48 in
         deaths = []
         for _ in range(5000):
             d, ev = e.command("PRESS")
@@ -3156,5 +3159,91 @@ def test_death_cause():
         assert f"[DEATH] at ({deaths[0]['x']},{deaths[0]['y']}): damaging floor" in text
         assert len(re.findall(r"^\[HAZARD\] onto damaging floor at \(-?\d+,-?\d+\) hp \d+$", text, re.M)) == 1, \
             "one line on stepping on, not one a tic"
+    finally:
+        e.close()
+
+
+def _goto_log(e, start, want=("[GOTO] arrived", "[GOTO] blocked", "[GOTO] interrupted")):
+    import time as _time
+    for _ in range(50):
+        text = e.log_path.read_bytes()[start:].decode(errors="replace")
+        if any(w in text for w in want):
+            break
+        _time.sleep(0.1)
+    return [line for line in text.splitlines() if line.startswith(("[GOTO]", "[HAZARD]"))]
+
+
+def test_goto():
+    """GOTO x1 y1 x2 y2 ... (2026-12-26): straight lines through the points, the
+    policy without input until the walk ends (the command's decision comes
+    after it): each point logs [GOTO] reached i/n within GOTO_REACH of it, then
+    [GOTO] arrived. A point inside a wall ends it as blocked. Real game, no monsters."""
+    import math
+    import re
+    e = Engine(EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        d0 = e.start()
+        x0, y0, a = d0["x"], d0["y"], math.radians(d0["angle"])
+        pts = [(round(x0 + 64 * math.cos(a)), round(y0 + 64 * math.sin(a))), (x0, y0)]
+        start = e.log_path.stat().st_size
+        d, _ = e.command("GOTO " + " ".join(f"{x} {y}" for x, y in pts))
+        lines = _goto_log(e, start)
+        reached = [tuple(map(int, m)) for m in re.findall(r"\[GOTO\] reached \d/2 at \((-?\d+),(-?\d+)\)", "\n".join(lines))]
+        assert len(reached) == 2 and any(l.startswith("[GOTO] arrived") for l in lines), lines
+        for (rx, ry), (px, py) in zip(reached, pts):
+            assert math.hypot(rx - px, ry - py) <= 16, (reached, pts)
+        assert d["tics"] > 10, "one decision for the whole walk"
+        assert math.hypot(d["x"] - x0, d["y"] - y0) <= 16, "back at the start"
+
+        start = e.log_path.stat().st_size
+        e.command(f"GOTO {round(x0 - 4000 * math.cos(a))} {round(y0 - 4000 * math.sin(a))}")
+        assert any("[GOTO] blocked" in l for l in _goto_log(e, start)), "a wall in the line"
+    finally:
+        e.close()
+
+
+def test_goto_hazard_escape():
+    """A damaging floor's damage never ends a GOTO (2026-12-26, the user's): a
+    walk off one, started on it, arrives. Real game."""
+    import math
+    e = Engine(EngineConfig(extra_args=["-rlposlog", "--eval"]))
+    try:
+        e.start()
+        _, ev = e.command("SPOT HURT 7 0 0 0")
+        sp = [v for v in ev if v.get("event") == "spot"][0]
+        assert sp["ok"]
+        ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]      # one unit across the edge
+        e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+        for _ in range(64):
+            d, _ = e.command("PRESS")
+        assert d["hp"] < 100, "standing on the damaging floor"
+        start = e.log_path.stat().st_size
+        e.command(f"GOTO {sp['x'] - ux * 32} {sp['y'] - uy * 32}")
+        lines = _goto_log(e, start)
+        assert any(l.startswith("[GOTO] arrived") for l in lines), lines
+        assert not any("interrupted" in l for l in lines)
+    finally:
+        e.close()
+
+
+def test_goto_interrupt():
+    """A killable monster's landed hit ends a GOTO (2026-12-26, the user's): no
+    walking past enemies. [GOTO] interrupted by <MONSTER> names it, and the
+    policy's decisions come back. Real game: the AMBUSH drill's attacker
+    behind the player while it walks back and forth."""
+    import math
+    e = Engine(EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        d0 = e.start()
+        e.command("DRILL ON AIM 100 AMBUSH 1 1 1 1")
+        x0, y0, a = d0["x"], d0["y"], math.radians(d0["angle"])
+        p = (round(x0 + 48 * math.cos(a)), round(y0 + 48 * math.sin(a)))
+        start = e.log_path.stat().st_size
+        e.command("GOTO " + " ".join(f"{x} {y}" for x, y in [p, (x0, y0)] * 32))
+        lines = _goto_log(e, start)
+        hit = [l for l in lines if l.startswith("[GOTO] interrupted by ")]
+        assert hit and not any(l.startswith("[GOTO] arrived") for l in lines), lines
+        d, _ = e.command("PRESS")
+        assert d["tics"] == 1, "the policy's decisions are back"
     finally:
         e.close()

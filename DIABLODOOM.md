@@ -796,6 +796,15 @@ at pickup via `P_GiveWeapon`'s Diablo item grant. (The
 magazine-cache path in `P_GiveAmmo` remains only as a backstop
 for ammo mobjs in old saves.)
 
+**GOTO now (2026-12-26):** `GOTO x1 y1 x2 y2 ...` walks straight lines
+through up to 64 points, with no pathfinding: the driver (the VLM) plans the
+points, the game only steers, and the policy has no input until the walk ends.
+It slows before sharp turns, logs `[GOTO] reached i/n at (x,y)` per point, and
+ends as arrived, blocked (no progress, or a leg not reached in its time) or
+`interrupted by <MONSTER>`: a killable monster's landed hit ends it, so it is
+no way past enemies, while a damaging floor never does (a way off one). The
+pathfinding GOTO described in the older sections below is gone.
+
 **Navigation awareness:** the agent drives from
 screenshots and the log, so the engine reports where movement
 actually went. WALK and GOTO results are position-stamped (start
