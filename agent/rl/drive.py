@@ -498,6 +498,11 @@ class Consult:
         self.pending: int | None = None
         self.last_tic = 0
         self.looks: dict[str, object] = {}   # what the answer's SURVEY / INSPECT / INVENTORY showed, for the next request
+        # CONSULT_ON_DONE (2026-12-27, the user's): a call (why: done) once every
+        # command in flight has finished -- no GOTO walking (GOTO's decision comes
+        # when it ends) and no waypoint or route set (reached or dropped). Once;
+        # a death drops it.
+        self.on_done = False
         self.spawned = True           # 2026-12-04: every spawn asks (the run's start, a respawn or LOAD after a death)
 
     @classmethod
@@ -511,7 +516,8 @@ class Consult:
         the timer (every > 0), a pickup of tier loot or better (one while a
         request is pending asks once it is answered), a pickup failing on a
         full backpack (full: the state's backpack_full turning on; once until
-        the backpack holds fewer items than at that request)."""
+        the backpack holds fewer items than at that request). (CONSULT_ON_DONE's
+        done call is done_now's, before the policy acts.)"""
         self.struggle.update(d, events, res.tics)
         self.note_death(events)
         if self.full:
@@ -566,12 +572,29 @@ class Consult:
             fh.seek(log_from)
             return fh.read().decode(errors="replace").splitlines()
 
+    def note_line(self, line: str) -> bool:
+        """An answer's line: True for CONSULT_ON_DONE (the driver's, not the
+        game's), which arms the done call."""
+        if line.split()[:1] == ["CONSULT_ON_DONE"]:
+            self.on_done = True
+            return True
+        return False
+
+    def done_now(self, d: dict) -> bool:
+        """Armed, no request open and nothing in flight (no waypoint set, alive):
+        the done call is due now; disarms."""
+        if not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None:
+            return False
+        self.on_done = False
+        return True
+
     def note_death(self, events: list[dict]) -> None:
         """The player's death, for the next request (2026-12-26): where, and its
         cause ("damaging floor", "killed by IMP", ...) -- a load wipes the frames."""
         for ev in events:
             if ev.get("event") == "death":
                 self.looks["death"] = {"x": ev["x"], "y": ev["y"], "cause": ev["cause"]}
+                self.on_done = False
 
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
@@ -861,6 +884,9 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 if dropping:
                     dropping = line.split()[0] != "RESUME"
                     continue
+                if consult is not None and consult.note_line(line):
+                    log(f"[drive] inbox: {line} (a call once the destination is reached)")
+                    continue
                 if line.split()[0] == "RESUME":
                     n = consult.answer() if consult is not None else None
                     if n is not None and consult.looks:          # a look asked for: its own consult, still frozen
@@ -929,6 +955,12 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 obs = obs_maker.push()
                 frozen_at = time.monotonic()
                 log(f"[drive] consult {consult.pending} (spawn): waiting for the VLM")
+                continue
+            if consult is not None and consult.done_now(d):
+                d = consult.ask(engine, d, res, "done")    # every command finished, before the policy moves
+                obs = obs_maker.push()
+                frozen_at = time.monotonic()
+                log(f"[drive] consult {consult.pending} (done): waiting for the VLM")
                 continue
             if d.get("dead"):
                 res.deaths += 1

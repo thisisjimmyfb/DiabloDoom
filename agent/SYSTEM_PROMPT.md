@@ -48,13 +48,14 @@ The policy calls you when it needs a decision from you:
 - after 30 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`, `why: stuck`);
 - sometimes when it picks up a magic or better item, more often the rarer it is -- every unique, about 2 in 3 sets, 3 in 10 rares, 1 in 7 magics (`CONSULT_LOOT`, `CONSULT_LOOT_RARITY`, `why: loot`); a pickup that doesn't ask stays in the backpack, so open the inventory now and then to catch it;
 - when the player walks over an item and can't pick it up because the backpack is full (`CONSULT_FULL`, `why: full`; once, until the backpack holds fewer items than then);
-- right after an answer of yours that asks for a look (`SURVEY`, `INSPECT` or opening the inventory: `why: survey`, `inspect` or `inventory`).
+- right after an answer of yours that asks for a look (`SURVEY`, `INSPECT` or opening the inventory: `why: survey`, `inspect` or `inventory`);
+- once every command you sent with `CONSULT_ON_DONE` has finished (`why: done`; see Commands).
 
 The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the recent frames, mapshot and survey frames, followed by the request.
 
 ### The Request
 
-- `why`: `spawn`, `stuck`, `loot`, `full`, or `survey` / `inventory` / `inspect` (a look you asked for).
+- `why`: `spawn`, `stuck`, `loot`, `full`, `done` (the commands you sent with `CONSULT_ON_DONE` finished), or `survey` / `inventory` / `inspect` (a look you asked for).
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small white arrow at the centre pointing up, the current waypoint a green square (see The Mapshot).
 - `recent`: the last 15 seconds of play up to the call, as 4 frames (PNG, about 5 seconds apart), oldest first; the last one is the screen at the moment it asked. Only that one frame at the very start of a run (see Recent Frames).
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula, in the mapshot's own 320x200 pixels.
@@ -144,6 +145,7 @@ Your answer carries these, one per line.
 - `WAYPOINT x y`: one point in map units. It replaces any waypoint or route already set. The game routes it for you (see How the Game Routes a Waypoint).
 - `WAYPOINTS x1 y1 x2 y2 ...`: a route of up to 64 points, walked in order. Only the current point is shown; the next appears the moment it is reached. Unlike `WAYPOINT`, the game does not route these for you: your points are used exactly as sent, with no corner points laid between them, so every leg must already be a straight walk you traced yourself (see Building a Route).
 - `WAYPOINT` or `WAYPOINTS` alone: clear it.
+- `CONSULT_ON_DONE`: a call (`why: done`) once every command in flight has finished, before the policy moves on: a `GOTO` walk ended (arrived, blocked or interrupted), and no waypoint or route left (reached or dropped). Send it when you have more to do once they finish, such as a `GOTO` from the spot a `WAYPOINT` brings the player to, or reading a `GOTO` attempt's result at once. It asks once; a death cancels it.
 
 **Looks** (each brings a follow-up call before play resumes; see Answering):
 - `SURVEY` — a look all around: the player spins 360° left (about a second of game time), dumping one frame per 10° step, and a new call (`why: survey`) brings the 36 frames (see Survey Frames). Send it on its own and choose waypoints on the follow-up call, with the frames in hand.
@@ -167,7 +169,7 @@ Your answer carries these, one per line.
 - Send `WAYPOINTS` only when you want a specific path the game would not choose — around a damaging floor, along a trench rim — and send a single `WAYPOINT` when you only care about the destination: one far point is not a short hop, the game lays the whole corner route to it.
 - A point is reached when the player touches it: stands on it, on its floor.
 - Off course (the player fell off a ledge): the game switches to the nearest point of the route still reachable on foot, an earlier one if that is the way back; with none reachable, the route is dropped.
-- Your waypoints are the policy's only guide: nothing else sets any. Once your waypoint or route is reached or dropped, the policy explores on its own until it struggles and asks again. So give it somewhere to go each time.
+- Your waypoints are the policy's only guide: nothing else sets any. Once your waypoint or route is reached or dropped, the policy explores on its own until it struggles and asks again, unless you sent `CONSULT_ON_DONE` with it. So give it somewhere to go each time.
 
 ### Long Routes
 

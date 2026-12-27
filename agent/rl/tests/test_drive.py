@@ -387,3 +387,36 @@ def test_consult_death(tmp_path):
     c = Consult(tmp_path)
     c.due({}, [{"event": "pickup", "kind": "health"}], res)
     assert "death" not in c.looks
+
+
+def test_consult_on_done(tmp_path):
+    """CONSULT_ON_DONE (2026-12-27): the driver's line, never the game's; armed,
+    the call (done_now) is due once nothing is in flight -- no waypoint or
+    route set, so a GOTO's walk (its decision comes when it ends) and a route
+    reached or dropped both finish it -- with no request open; once. Only a
+    death drops it; a call in between doesn't."""
+    res = DriveResult(tics=100)
+    c = Consult(tmp_path)
+    assert c.note_line("WAYPOINT 1 2") is False
+    assert c.done_now({}) is False, "not armed"
+    assert c.note_line("CONSULT_ON_DONE") is True
+    assert c.done_now({"waypoint": [1, 2]}) is False, "the route in flight"
+    assert c.done_now({"waypoint": None}) is True
+    assert c.done_now({"waypoint": None}) is False, "once"
+
+    c = Consult(tmp_path)
+    c.note_line("CONSULT_ON_DONE")
+    assert c.done_now({"x": 5, "y": 6}) is True, "after a GOTO alone: at once"
+
+    c = Consult(tmp_path)
+    c.note_line("CONSULT_ON_DONE")
+    c.pending = 1
+    assert c.done_now({}) is False, "a request open"
+    c.answer()
+    assert c.done_now({}) is True, "asks once it is answered"
+
+    c = Consult(tmp_path)
+    c.note_line("CONSULT_ON_DONE")
+    assert c.done_now({"dead": True}) is False
+    c.due({}, [{"event": "death", "x": 0, "y": 0, "cause": "killed by IMP"}], res)
+    assert c.done_now({}) is False, "a death drops it"
