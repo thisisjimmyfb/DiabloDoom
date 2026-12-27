@@ -184,10 +184,12 @@ Pick one destination, commit to it, and route the whole way there. When the dest
 
 The policy wanders a few units either side of the straight line between your points, more the longer the leg. On open floor that does no harm. On a narrow safe path, a few units off the line is a fall. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first route is exact. Instead you cross by attempts: each attempt is a route, each failure tells you where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
 
-**When it applies.** The safe path is under about 96 units across, and leaving it costs a fall or damage:
-- a walkway or bridge with a damaging floor on one or both sides (orange fill on the mapshot);
-- a rim or ledge path beside a drop the policy can't climb back from (brown ledge lines close together);
-- a path the policy has already fallen off.
+**When it applies.** What matters is what leaving the path costs, not how wide it is: a walkway 100 to 150 units wide is still a fall when the floor beside it is a pit. It applies to any path that runs beside:
+- a damaging floor below it (orange fill on the map beside a brown ledge line): a fall into nukage the policy can't climb out of kills it;
+- a drop the policy can't climb back from (more than 24 units, brown ledge lines);
+- and to any path the policy has already fallen off (see Death, Respawn and Saves: how to tell a fall from a fight).
+
+A far `WAYPOINT` can lead across such a path without your seeing it: the game lays the route, and the stretch may lie off the mapshot. Before you send one, read the overview along the way it will take, and where it runs beside orange fill or a drop, cross that stretch by this loop instead.
 
 Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way to the loop below.
 
@@ -307,6 +309,8 @@ The level exit is usually a switch on a wall, a teleporter pad (glowing platform
 - Deaths are handled by the driver: it loads your last SAVE, or respawns the player at the map start when there is none, and then calls you (`why: spawn`) before the policy moves, so you set where it goes from there. `state.deaths` counts them.
 - A reload can undo a press, a pickup, or a crossing made after the save: the world is as the save left it.
 - After a respawn (not a load), your inventory and equipment are on your corpse at the death location.
+- **What a death leaves you.** A load restarts the frame capture, so after a death that reloads a save, the spawn call's recent frames show the reloaded game, not the death. After a respawn they still show it. What every death leaves is the `[POS]` trail: the last `[POS]` lines before the `[CMD] LOAD` (or `[CMD] RESPAWN`) line are where the player was as it died.
+- **A fall or a fight.** Find those last positions on the overview. On or right beside orange fill, the player died on a damaging floor: it fell off the path, which is a crossing to work (see Fine-Grained Navigation), not a fight. Away from any orange fill, with health falling, it was a fight.
 
 ## Records
 
