@@ -1294,6 +1294,7 @@ P_KillMobj
 	    player_t *p = &players[pnum];
 	    int i;
 	    printf("[AGENT] PLAYER_DIED - dropping inventory on corpse\n");
+	    RL_PlayerDied(source, target);
 	    // Manual respawn: player stays dead at 0% until RESPAWN command.
 	    // Worker takes a regular SCREENSHOT for the death moment.
 	    // Store inventory on the corpse mobj

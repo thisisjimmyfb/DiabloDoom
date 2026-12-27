@@ -68,6 +68,7 @@ The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` m
 - `inventory` (an `inventory` or `loot` request): true; the last recent frame shows the open inventory, the backpack with its items.
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
 - `gear` (an `inventory`, `loot` or `full` request): the `[GEAR]` lines the game prints as the inventory opens: each equipped slot's item, its durability (`dur N/M`, then `repair C` when it has lost some: its Essence cost to full; see Salvage and Essence), its stats (a gun's `needs N STR`, `DISABLED (needs N STR)` when unmet) and modifiers, then `TOTALS`, your character's stats from gear: STR (see Strength), DEX, VIT, resistances, damage, Defense, leech, crit, AD/AP %, haste; then `[GEAR] ESSENCE N`, your Essence. Then the backpack as text: `[GEAR] backpack N items:` and one `[GEAR] BP <index>: <name> (<tier>) slot <n> <SLOT>` line per item (a consumable says so instead of a slot), with its durability, affixes and modifiers. The index is the one `EQUIP`, `SALVAGE`, `REPAIR` and `INSPECT` take; never read indexes off the screenshot.
+- `death` (the first call after a death): `x`, `y`, where the player died, and `cause`: `damaging floor` (it fell off a path or walked onto one), `killed by <MONSTER>`, `own attack` (a self-hit), or `the level` (a crusher or other level damage). See Death, Respawn and Saves.
 - `waypoint_moved` (after a `WAYPOINT x y` no walk reaches): `asked`, your point; `route_end`, the reachable spot the route went to instead; `moved`, how far apart they are in map units. Your point may need a key, a switch, a lift, or another way round; or pick another spot.
 
 ### Answering
@@ -119,6 +120,8 @@ A `SURVEY` (see Commands) brings 36 frames named `survey-<id>_NN_AAAdeg.png`: NN
 The request's `game_log` file is the engine log. Grep it for these lines:
 
 - **`[POS] gametic x y angle`**, once a game second: the player's trajectory. Grep the last 16 `[POS]` lines every consult -- they cover the same 15 seconds as the recent frames, oldest first, and the gametic differences (35 a second) say how long ago each was.
+- **`[HAZARD] onto damaging floor at (x,y) hp N`**: the player stepped onto a damaging floor there, with that health. One line each time it steps on, not one a tic. Off the route you sent, it means the policy drifted off the path: a crossing to work (see Fine-Grained Navigation).
+- **`[DEATH] at (x,y): <cause>`**: where the player died and why, the same as the request's `death`.
 - **`[SWITCH]`**: `[SWITCH] first seen: player at (x, y)` the first time the player sees one — the player's position, not the switch's — `[SWITCH] mapped: a switch has been seen` for every mapped switch when a level or save loads, and `[SWITCH] used: player at (x, y)` when the player presses one. A logged switch is a working switch the player has seen: a lead (it may open a door or a gate elsewhere). Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint past the switch from there; a mapped-only line as a lead that a switch has been seen somewhere, position unknown, until a sighting gives it one. A sighting already in open leads is not recorded again.
 - **`[KEY]`**, the same way: `[KEY] first seen: red keycard, player at (x, y)` the first time the player sees one — the player's position, not the key's — `[KEY] mapped: a red keycard has been seen` for every seen key still in the world when a level or save loads, and `[KEY] picked up: red keycard, player at (x, y)` when the player takes one. Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint into the room from there so the policy walks over the key; a mapped-only line as a lead that a key has been seen somewhere, position unknown, until a sighting gives it one. A picked-up key closes its lead.
 
@@ -187,7 +190,7 @@ The policy wanders a few units either side of the straight line between your poi
 **When it applies.** What matters is what leaving the path costs, not how wide it is: a walkway 100 to 150 units wide is still a fall when the floor beside it is a pit. It applies to any path that runs beside:
 - a damaging floor below it (orange fill on the map beside a brown ledge line): a fall into nukage the policy can't climb out of kills it;
 - a drop the policy can't climb back from (more than 24 units, brown ledge lines);
-- and to any path the policy has already fallen off (see Death, Respawn and Saves: how to tell a fall from a fight).
+- and to any path the policy has already fallen off: a `[HAZARD]` line, or a death whose cause is `damaging floor` (see Death, Respawn and Saves).
 
 A far `WAYPOINT` can lead across such a path without your seeing it: the game lays the route, and the stretch may lie off the mapshot. Before you send one, read the overview along the way it will take, and where it runs beside orange fill or a drop, cross that stretch by this loop instead.
 
@@ -309,8 +312,8 @@ The level exit is usually a switch on a wall, a teleporter pad (glowing platform
 - Deaths are handled by the driver: it loads your last SAVE, or respawns the player at the map start when there is none, and then calls you (`why: spawn`) before the policy moves, so you set where it goes from there. `state.deaths` counts them.
 - A reload can undo a press, a pickup, or a crossing made after the save: the world is as the save left it.
 - After a respawn (not a load), your inventory and equipment are on your corpse at the death location.
-- **What a death leaves you.** A load restarts the frame capture, so after a death that reloads a save, the spawn call's recent frames show the reloaded game, not the death. After a respawn they still show it. What every death leaves is the `[POS]` trail: the last `[POS]` lines before the `[CMD] LOAD` (or `[CMD] RESPAWN`) line are where the player was as it died.
-- **A fall or a fight.** Find those last positions on the overview. On or right beside orange fill, the player died on a damaging floor: it fell off the path, which is a crossing to work (see Fine-Grained Navigation), not a fight. Away from any orange fill, with health falling, it was a fight.
+- **What a death leaves you.** The spawn call after a death carries `death`: where the player died and its cause (see The Request); the game log has the same `[DEATH]` line. A load restarts the frame capture, so after a death that reloads a save, the spawn call's recent frames show the reloaded game, not the death; after a respawn they still show it.
+- **A fall or a fight.** A `damaging floor` death is a fall: the policy left the path, which is a crossing to work (see Fine-Grained Navigation), not a fight. The `[HAZARD]` lines before it show where it stepped off. A `killed by <MONSTER>` death was a fight.
 
 ## Records
 

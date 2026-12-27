@@ -105,6 +105,8 @@ void RL_RouteTick(void);
 // Copy the current screen (I_VideoBuffer, 320x200 8-bit), the
 // palette and the depth buffer into the -shm segment. No-op without -shm.
 void RL_PublishFrame(void);
+struct mobj_s;
+void RL_PlayerDied(struct mobj_s *source, struct mobj_s *mo);   // [DEATH] and a "death" event (2026-12-26)
 // Depth (2026-11-22): each pixel of the 3D view's distance from the
 // viewer along the view direction, in map units (1..65534), published
 // after the palette; 65535 where nothing was drawn (sky), 0 outside the

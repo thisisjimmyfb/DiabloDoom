@@ -3164,10 +3164,52 @@ static boolean RL_HurtTrapped(mobj_t *mo)
 // A "hurt_floor" event every tic the player stands on a damaging floor
 // (2026-12-04; P_PlayerInSpecialSector, so landed, as the game's own damage
 // rule): the env's per-tic penalty. The damage itself lands one tic in 32.
+#if 0   // until 2026-12-26: no game-log line
 void RL_HurtFloorTic(sector_t *s)
 {
     if (rlenv && s != NULL && RL_HurtFloor(s))
         RL_Emit("{\"event\":\"hurt_floor\",\"special\":%d,\"gametic\":%d}", s->special, gametic);
+}
+#endif
+// Under -rlposlog, a [HAZARD] game-log line on stepping onto one (2026-12-26):
+// the VLM's evidence of a fall.
+static int rl_hurt_tic = -100;
+
+void RL_HurtFloorTic(sector_t *s)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    if (s == NULL || !RL_HurtFloor(s))
+        return;
+    if (rlenv)
+        RL_Emit("{\"event\":\"hurt_floor\",\"special\":%d,\"gametic\":%d}", s->special, gametic);
+    if (rl_poslog && mo != NULL && gametic - rl_hurt_tic > 1)
+    {
+        printf("[HAZARD] onto damaging floor at (%d,%d) hp %d\n", (int) (mo->x >> FRACBITS),
+               (int) (mo->y >> FRACBITS), players[consoleplayer].health);
+        fflush(stdout);
+    }
+    rl_hurt_tic = gametic;
+}
+
+// The player's death and its cause (2026-12-26): a [DEATH] game-log line
+// and a "death" event. source as P_KillMobj's: NULL for the level's own
+// damage (a damaging floor, a crusher).
+void RL_PlayerDied(mobj_t *source, mobj_t *mo)
+{
+    const sector_t *s = mo->subsector->sector;
+    char cause[48];
+    int x = mo->x >> FRACBITS, y = mo->y >> FRACBITS;
+    if (source == NULL)
+        snprintf(cause, sizeof(cause), "%s", RL_HurtFloor(s) ? "damaging floor" : "the level");
+    else if (source == mo)
+        snprintf(cause, sizeof(cause), "own attack");
+    else
+        snprintf(cause, sizeof(cause), "killed by %s", T_TargetName(source));
+    printf("[DEATH] at (%d,%d): %s\n", x, y, cause);
+    fflush(stdout);
+    if (rlenv)
+        RL_Emit("{\"event\":\"death\",\"x\":%d,\"y\":%d,\"cause\":\"%s\",\"gametic\":%d}",
+                x, y, cause, gametic);
 }
 
 boolean RL_DoorSpot(unsigned seed, int min_dist, int max_dist, int jitter)

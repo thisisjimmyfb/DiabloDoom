@@ -3124,3 +3124,37 @@ def test_repair():
         assert slot not in worn and essence == paid - cost, "back to full: no repair cost left"
     finally:
         e.close()
+
+
+def test_death_cause():
+    """A death's cause (2026-12-26): under -rlposlog, stepping onto a damaging
+    floor logs one [HAZARD] line, and the death logs [DEATH] at (x,y): damaging
+    floor, with a matching "death" event. Real game: the player stands on one
+    until it dies."""
+    import re
+    import time as _time
+    e = Engine(EngineConfig(extra_args=["-rlposlog"]))
+    try:
+        e.start()
+        _, ev = e.command("SPOT HURT 7 0 0 0")
+        sp = [v for v in ev if v.get("event") == "spot"][0]
+        assert sp["ok"], "a damaging floor on the map"
+        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 40} {sp['ty'] + (sp['ty'] - sp['y']) * 40}")
+        deaths = []
+        for _ in range(5000):
+            d, ev = e.command("PRESS")
+            deaths += [v for v in ev if v.get("event") == "death"]
+            if d.get("dead"):
+                break
+        assert d.get("dead"), "the floor kills a player standing on it"
+        assert len(deaths) == 1 and deaths[0]["cause"] == "damaging floor"
+        for _ in range(50):
+            text = e.log_path.read_text(errors="replace")
+            if "[DEATH]" in text:
+                break
+            _time.sleep(0.1)
+        assert f"[DEATH] at ({deaths[0]['x']},{deaths[0]['y']}): damaging floor" in text
+        assert len(re.findall(r"^\[HAZARD\] onto damaging floor at \(-?\d+,-?\d+\) hp \d+$", text, re.M)) == 1, \
+            "one line on stepping on, not one a tic"
+    finally:
+        e.close()

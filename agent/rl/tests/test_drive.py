@@ -372,3 +372,18 @@ def test_run_summary():
     assert "3/100 steps behind" in text
     assert "consults 3 (spawn 1, timer 2), 10.0 s average wait" in text
 
+
+
+def test_consult_death(tmp_path):
+    """A "death" event goes into the next request's looks, from a policy step
+    (due) or an inbox command (note_route)."""
+    res = DriveResult(tics=100)
+    c = Consult(tmp_path)
+    c.due({}, [{"event": "death", "x": 5, "y": -7, "cause": "damaging floor", "gametic": 9}], res)
+    assert c.looks["death"] == {"x": 5, "y": -7, "cause": "damaging floor"}
+    c = Consult(tmp_path)
+    c.note_route([{"event": "death", "x": 1, "y": 2, "cause": "killed by IMP"}])
+    assert c.looks["death"]["cause"] == "killed by IMP"
+    c = Consult(tmp_path)
+    c.due({}, [{"event": "pickup", "kind": "health"}], res)
+    assert "death" not in c.looks

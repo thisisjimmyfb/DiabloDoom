@@ -513,6 +513,7 @@ class Consult:
         full backpack (full: the state's backpack_full turning on; once until
         the backpack holds fewer items than at that request)."""
         self.struggle.update(d, events, res.tics)
+        self.note_death(events)
         if self.full:
             now, count = bool(d.get("backpack_full")), d.get("bp_count")
             if self.full_count is not None and count is not None and count < self.full_count:
@@ -565,9 +566,17 @@ class Consult:
             fh.seek(log_from)
             return fh.read().decode(errors="replace").splitlines()
 
+    def note_death(self, events: list[dict]) -> None:
+        """The player's death, for the next request (2026-12-26): where, and its
+        cause ("damaging floor", "killed by IMP", ...) -- a load wipes the frames."""
+        for ev in events:
+            if ev.get("event") == "death":
+                self.looks["death"] = {"x": ev["x"], "y": ev["y"], "cause": ev["cause"]}
+
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
         (waypoint_moved: the asked point, the route's end instead, how far off)."""
+        self.note_death(events)
         for ev in events:
             if ev.get("event") == "routeto" and ev.get("clamped"):
                 self.looks["waypoint_moved"] = {"asked": [ev["x"], ev["y"]], "route_end": ev["to"],
@@ -653,8 +662,9 @@ class Consult:
             # every consult, with the ask to use it -- a bare path in the
             # JSON created no step in the VLM's loop (15:00 run: unread).
             "game_log": str(engine.log_path),
+            # "grep it for [SWITCH] and [KEY] lines, factor any "   (until 2026-12-26)
             "game_log_instruction": "Read the game_log file as part of this consult: "
-                                    "grep it for [SWITCH] and [KEY] lines, factor any "
+                                    "grep it for [SWITCH], [KEY], [HAZARD] and [DEATH] lines, factor any "
                                     "sighting into your decision, and record it in "
                                     "the notebook's open leads if it is not "
                                     "already recorded there. Also take the last "

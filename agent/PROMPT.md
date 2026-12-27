@@ -61,7 +61,7 @@ A pack full of junk is loot left on the ground later; salvaging also pays Essenc
 
 ## Death and Corpse Recovery
 
-- **After every death, find its cause first** (System: Death, Respawn and Saves). A death on a damaging floor is a fall: work that stretch as a crossing (see Narrow safe paths); avoiding the area or changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
+- **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall: work that stretch as a crossing (see Narrow safe paths); avoiding the area or changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
 
 After a respawn (not a load), your gear is on your corpse (System: Death, Respawn and Saves).
 
