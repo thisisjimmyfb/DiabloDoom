@@ -77,7 +77,7 @@ The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` m
 
 Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file holds your commands (see Commands), one per line; they run in order, then RESUME unfreezes the game on its own. The answer goes to the request `--monitor_consult` last handed you, and only once: if it comes back `"ok": false` with "commands not sent", that request is already answered, so run `--monitor_consult` for the open one and answer that instead of resending. The game stays frozen while you think, so nothing happens behind your back, but the run's clock keeps going: keep the thinking short (see Keep each call quick).
 
-**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `rooms_gained` and the struggle times. The one exception is a look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
+**How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `rooms_gained` and the struggle times. There are two exceptions. A look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed; send a look without waypoints, and decide those on the follow-up call. And `CONSULT_ON_DONE`: it brings a call once the answer's commands have finished, so you can act on how they went, such as a `GOTO` attempt's result (see Commands).
 
 The recent frames, the mapshot and the overview are prepared for you with every request: never send SCREENSHOT or MAPSHOT yourself. The policy does all the moving and all the pressing, except during a `GOTO` walk (see Commands).
 
@@ -219,7 +219,7 @@ Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way
 - **Which side.** The sign of `(Bx−Ax)(Py−Ay) − (By−Ay)(Px−Ax)` gives the side: positive means P is to the left of the leg's direction, negative to the right.
 - **Blocked after a `[HAZARD]`:** it fell off and then pressed against the pit's wall: read it as above (Where it left the path).
 - **Blocked with no `[HAZARD]`:** a wall or a closed door lies in the leg's line, or the point was not reached in time; move B toward the centre of the path.
-- **Interrupted by a monster:** not a failed crossing. Let the policy fight: send no `GOTO` while the monster is there, and once the fight is over, `GOTO` again from where the player stands, with the points still ahead.
+- **Interrupted by a monster:** not a failed crossing. Let the policy fight it: send a `WAYPOINT` back to the last point reached on safe floor (the crossing's start if none was), with `CONSULT_ON_DONE`. The policy fights there and walks to it; on the `done` call, `GOTO` the points still ahead from there.
 - **What held.** Every point reached was walked exactly; `[GOTO] reached` gives each one's position.
 
 **5. Refine and record.** Change one thing per attempt, so the next result tells you whether it helped:

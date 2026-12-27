@@ -68,7 +68,7 @@ After a respawn (not a load), your gear is on your corpse (System: Death, Respaw
 
 - **Recovering your corpse is the #1 priority**, after getting off a damaging floor. Your corpse lies where you died: the request's `death` `x`, `y`, which is where you route back to.
 - Route back to it immediately. Don't route toward new fights until you've recovered your corpse.
-- **Exception:** if no route reaches the corpse and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
+- **Exception:** if no route reaches the corpse and there are no visible weapons or loot to pick up (a corpse on a damaging floor with no way back up, such as a nukage pit, is out of reach: routing there only dies again), keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
 
 ## Saving
 
