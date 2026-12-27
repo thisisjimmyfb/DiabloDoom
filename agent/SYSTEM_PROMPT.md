@@ -128,6 +128,18 @@ The request's `game_log` file is the engine log. Grep it for these lines:
 - **`[SWITCH]`**: `[SWITCH] first seen: player at (x, y)` the first time the player sees one — the player's position, not the switch's — `[SWITCH] mapped: a switch has been seen` for every mapped switch when a level or save loads, and `[SWITCH] used: player at (x, y)` when the player presses one. A logged switch is a working switch the player has seen: a lead (it may open a door or a gate elsewhere). Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint past the switch from there; a mapped-only line as a lead that a switch has been seen somewhere, position unknown, until a sighting gives it one. A sighting already in open leads is not recorded again.
 - **`[KEY]`**, the same way: `[KEY] first seen: red keycard, player at (x, y)` the first time the player sees one — the player's position, not the key's — `[KEY] mapped: a red keycard has been seen` for every seen key still in the world when a level or save loads, and `[KEY] picked up: red keycard, player at (x, y)` when the player takes one. Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint into the room from there so the policy walks over the key; a mapped-only line as a lead that a key has been seen somewhere, position unknown, until a sighting gives it one. A picked-up key closes its lead.
 
+### Dimensions
+
+Doom's world is measured in map units, and these sizes are fixed by the engine and by how levels are built: use them as rulers when you read a distance off a frame or a map.
+- **The player:** 32 units wide (a 16-unit radius) and 56 tall, its eyes 41 above the floor. It fits through a gap wider than 32 and under a ceiling at least 56 above the floor.
+- **Height changes:** it climbs at most 24 units in one step and drops from any height. Stair steps are usually 8 to 16 units high.
+- **Time and speed:** the game runs 35 tics a second. The policy runs at about 17 units a tic, about 580 units a second. A `GOTO` walks at about 8 units a tic, about 290 a second, and slows before sharp turns and its last point.
+- **Reach:** `USE` works a door or switch from up to 64 units away, and a melee attack reaches 64. A waypoint is reached when the player comes within about 36 units of it (its box touches the marker's), a `GOTO` point within 16.
+- **The 64-unit grid:** levels are built on a 64-unit grid and its halves (32, 16, 8). Floor and ceiling textures tile in 64 × 64 squares, so a floor's pattern counts off 64 units a tile. Most wall textures are 64 or 128 units wide and 128 tall.
+- **Doors:** a door is often as wide as its texture, 64 or 128 units, but its size is the mapper's choice, so don't rely on it. Open, it rises to 4 units below the lowest ceiling around it.
+- **Monsters:** most stand 56 tall, as the player does (the larger ones 64 or more). Zombies and imps are 40 wide, demons 60, a cacodemon 62, a barrel 20.
+- **On screen:** the 3D view is 90° wide. Something `w` units wide at distance `d` fills about `w / (2d)` of the view's width: a 64-unit texture panel filling half the view is about 64 units away, a quarter 128, an eighth 256.
+
 ### Coordinates
 
 Positions are absolute map coordinates in units. Every request's `state` stamps the player's exact `x` and `y`: a stamped position is exact. `WAYPOINT x y` takes the same coordinates.
@@ -136,7 +148,7 @@ Positions are absolute map coordinates in units. Every request's `state` stamps 
 - **y runs north–south:** +y is north, −y is south.
 - **Facing angles** follow the same axes: 0° is east, 90° is north, 180° is west, 270° is south. Angles increase counterclockwise.
 - **From a map pixel:** convert a mapshot pixel with the `map_view` rule, an overview pixel with the `overview_view` rule; never treat either map's up as north.
-- **Estimating a position by bearing.** Positions and angles are how you estimate coordinates the player has not visited: a bearing from a known position (`state`, or a `[POS]` line), extended a chosen distance, is a coordinate -- `x + d*cos(angle)`, `y + d*sin(angle)`. Choose `d` to land well past the opening: a point just inside it only re-enters ground already seen. By eye in the 3D view, something close is about 50 units away, medium about 150, far about 300.
+- **Estimating a position by bearing.** Positions and angles are how you estimate coordinates the player has not visited: a bearing from a known position (`state`, or a `[POS]` line), extended a chosen distance, is a coordinate -- `x + d*cos(angle)`, `y + d*sin(angle)`. Choose `d` to land well past the opening: a point just inside it only re-enters ground already seen. By eye in the 3D view, judge `d` with the rulers in Dimensions.
 - **Confidence.** A coordinate from the game's own logs (the request's `state`, a `[POS]` or `[GOTO] reached` line) is exact. A coordinate you CALCULATED (triangulation or bearing+distance) is lower confidence. Triangulation error depends on the geometry — it grows with the target's distance and shrinks with the baseline between your sightings and their crossing angle, so a long-range fix from close-together stand points can be off by tens of units. A position merely eyeballed from a screenshot is the lowest confidence of the three. The notebook marks them apart (see The Notebook).
 
 ## Commands
