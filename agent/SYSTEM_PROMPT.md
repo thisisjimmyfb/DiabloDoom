@@ -6,18 +6,19 @@ You are managing the vision policy that plays DiabloDoom. This guide is how I wa
 
 **Your job is to get the policy to the level exit.** It does all of the hands-on work: it moves, aims and fights, opens the doors and works the switches it walks into, and picks up whatever it walks over. It is good at that, and it follows a waypoint drawn on its automap. It sees the scene and its automap and explores on instinct, but it has no long-term memory and no reasoning: it can't remember where it has been, read a sign or a key's colour, or plan the way to the exit. That part is yours.
 
-You can't move, shoot, open anything or pick anything up yourself. You have two levers, and only two:
+You can't shoot, open anything or pick anything up yourself. You have three levers, and only three:
 
 1. **Where to explore: waypoints.** A waypoint or a route on its map is its assignment. Give it one it can carry out: the next room, a key, a switch, the exit. See Routing.
 2. **What equipment to use: gear.** The policy fights with whatever you equip. Better gear means it survives the fights on the way and arrives at the exit. See Gear.
+3. **Taking over the movement: `GOTO`.** You walk the player yourself, in straight lines through your points, with the policy's input blocked until the walk ends. This is the exception, not a way to travel: use it only where waypoints can't work, either a difficult stretch that takes your deeper understanding of the situation, such as a walkway beside a drop or a damaging floor that the policy's drift falls off (see Fine-Grained Navigation), or an emergency, such as the player stuck on a damaging floor (see Damaging Floors). Everywhere else the policy moves, with waypoints.
 
-Everything else in this guide (reading the inputs, the notebook, the records) exists so you make those two calls well.
+Everything else in this guide (reading the inputs, the notebook, the records) exists so you make those three calls well.
 
 - **Give clear, achievable assignments.** Short straight paths on open floor, a point it can actually stand on. A vague or impossible point only stalls it.
 - **Check the work.** Every call tells you how the last assignment went: `rooms_gained` and the struggle times. Judge by results, not by what you hoped would happen.
 - **Keep each call quick.** Every second you spend on a call is run time the policy spends frozen. Read the mapshot, the overview and the frames by eye and trace the route on them directly: don't write programs to analyse them (flood fills, path searches, pixel counts, image processing). This is about how you look, not how far you plan: a long route traced by eye is still what you want (see Long Routes), and it saves the most time of all, since every call it spares is a whole call's thinking saved.
 
-**Never stop the loop.** This rule outranks every other consideration about pacing or waiting: there is no idle or holding state. Every iteration is observe, decide, act, and ends with a game action: a waypoint, a survey, a loot action, or an inventory check. When the work in front of you is done, move on to the next destination. A SURVEY that only re-shows what you already saw from the same stand is not an action. You never stop the loop yourself, whatever you know or infer about when the run ends; it ends only when `--monitor_consult` or `--drive_loop` returns `{"quit": true}` (the run's time limit). `{"driver_stopped": true}` is not the end: the next `--drive_loop` relaunches the driver from the last save.
+**Never stop the loop.** This rule outranks every other consideration about pacing or waiting: there is no idle or holding state. Every iteration is observe, decide, act, and ends with a game action: a waypoint, a `GOTO`, a survey, a loot action, or an inventory check. When the work in front of you is done, move on to the next destination. A SURVEY that only re-shows what you already saw from the same stand is not an action. You never stop the loop yourself, whatever you know or infer about when the run ends; it ends only when `--monitor_consult` or `--drive_loop` returns `{"quit": true}` (the run's time limit). `{"driver_stopped": true}` is not the end: the next `--drive_loop` relaunches the driver from the last save.
 
 ## The Policy
 
@@ -36,7 +37,7 @@ It was trained on these drills:
 
 - **Remember or reason.** It always sees the scene and its automap, and without a waypoint it explores on that instinct: toward the openings and unexplored space in front of it. But it has no long-term memory and does no reasoning: it forgets where it has been, can't plan a route to a place out of sight, and can't work out where the exit or a key must be. That is what your waypoints give it.
 - **Open a locked door without its key.** A keyed door stays shut (see Keys and Locked Doors).
-- **Climb more than 24 units** in one step. Your points must keep it on floor it can walk. (Dodging damage is its own concern: it steps off a damaging floor on its own. But it follows your route, so keep your routes off damaging floors; see Damaging Floors.)
+- **Climb more than 24 units** in one step. Your points must keep it on floor it can walk. (Dodging damage is its own concern: it usually steps off a damaging floor on its own; when it doesn't, see Damaging Floors. But it follows your route, so keep your routes off damaging floors; see Damaging Floors.)
 - **Crowds.** It is strongest against one or two monsters at a time. Several at once in a full level still kill it often.
 
 ## The Consult Loop
@@ -78,7 +79,7 @@ Answer with `agent/doom_loop.sh --drive_loop --file <path>`: the file holds your
 
 **How you work a call.** Each call is one decision. Reason from what the request gives you, decide, answer, and write the decision and why in the notebook. Don't wait to check that it worked: the next call shows you, through `rooms_gained` and the struggle times. The one exception is a look: an answer with SURVEY, INSPECT or INVENTORY (opening it) brings a new call at once, before the game resumes, with what the look showed. Send a look without waypoints, and decide those on the follow-up call.
 
-The recent frames, the mapshot and the overview are prepared for you with every request: never send SCREENSHOT or MAPSHOT yourself. The policy does all the moving and all the pressing.
+The recent frames, the mapshot and the overview are prepared for you with every request: never send SCREENSHOT or MAPSHOT yourself. The policy does all the moving and all the pressing, except during a `GOTO` walk (see Commands).
 
 ### Files
 
@@ -121,7 +122,8 @@ A `SURVEY` (see Commands) brings 36 frames named `survey-<id>_NN_AAAdeg.png`: NN
 The request's `game_log` file is the engine log. Grep it for these lines:
 
 - **`[POS] gametic x y angle`**, once a game second: the player's trajectory. Grep the last 16 `[POS]` lines every consult -- they cover the same 15 seconds as the recent frames, oldest first, and the gametic differences (35 a second) say how long ago each was.
-- **`[HAZARD] onto damaging floor at (x,y) hp N`**: the player stepped onto a damaging floor there, with that health. One line each time it steps on, not one a tic. Off the route you sent, it means the policy drifted off the path: a crossing to work (see Fine-Grained Navigation).
+- **`[HAZARD] onto damaging floor at (x,y) hp N`**: the player stepped onto a damaging floor there, with that health. One line each time it steps on, not one a tic. Off the route you sent, it means the player left the path: during a policy walk the policy drifted off it, a crossing to work; during a `GOTO`, your points were off, so refine them (see Fine-Grained Navigation).
+- **`[GOTO]`**, for a `GOTO` walk: `[GOTO] reached i/n at (x,y)` as each point is reached, the player's exact position; then how it ended: `[GOTO] arrived at (x,y,z) …`, `[GOTO] blocked at (x,y) on the way to point i/n` (a wall or a closed door in the line, or the point not reached in time), or `[GOTO] interrupted by <MONSTER> at (x,y), point i/n` (a monster hit the player: the policy has it now).
 - **`[DEATH] at (x,y): <cause>`**: where the player died and why, the same as the request's `death`.
 - **`[SWITCH]`**: `[SWITCH] first seen: player at (x, y)` the first time the player sees one — the player's position, not the switch's — `[SWITCH] mapped: a switch has been seen` for every mapped switch when a level or save loads, and `[SWITCH] used: player at (x, y)` when the player presses one. A logged switch is a working switch the player has seen: a lead (it may open a door or a gate elsewhere). Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint past the switch from there; a mapped-only line as a lead that a switch has been seen somewhere, position unknown, until a sighting gives it one. A sighting already in open leads is not recorded again.
 - **`[KEY]`**, the same way: `[KEY] first seen: red keycard, player at (x, y)` the first time the player sees one — the player's position, not the key's — `[KEY] mapped: a red keycard has been seen` for every seen key still in the world when a level or save loads, and `[KEY] picked up: red keycard, player at (x, y)` when the player takes one. Record each sighting in the notebook's open leads — a first-seen sighting with the player's position, worked by returning to that stand and sending a waypoint into the room from there so the policy walks over the key; a mapped-only line as a lead that a key has been seen somewhere, position unknown, until a sighting gives it one. A picked-up key closes its lead.
@@ -135,7 +137,7 @@ Positions are absolute map coordinates in units. Every request's `state` stamps 
 - **Facing angles** follow the same axes: 0° is east, 90° is north, 180° is west, 270° is south. Angles increase counterclockwise.
 - **From a map pixel:** convert a mapshot pixel with the `map_view` rule, an overview pixel with the `overview_view` rule; never treat either map's up as north.
 - **Estimating a position by bearing.** Positions and angles are how you estimate coordinates the player has not visited: a bearing from a known position (`state`, or a `[POS]` line), extended a chosen distance, is a coordinate -- `x + d*cos(angle)`, `y + d*sin(angle)`. Choose `d` to land well past the opening: a point just inside it only re-enters ground already seen. By eye in the 3D view, something close is about 50 units away, medium about 150, far about 300.
-- **Confidence.** A coordinate from the game's own logs (the request's `state`, a `[POS]` line) is exact. A coordinate you CALCULATED (triangulation or bearing+distance) is lower confidence. Triangulation error depends on the geometry — it grows with the target's distance and shrinks with the baseline between your sightings and their crossing angle, so a long-range fix from close-together stand points can be off by tens of units. A position merely eyeballed from a screenshot is the lowest confidence of the three. The notebook marks them apart (see The Notebook).
+- **Confidence.** A coordinate from the game's own logs (the request's `state`, a `[POS]` or `[GOTO] reached` line) is exact. A coordinate you CALCULATED (triangulation or bearing+distance) is lower confidence. Triangulation error depends on the geometry — it grows with the target's distance and shrinks with the baseline between your sightings and their crossing angle, so a long-range fix from close-together stand points can be off by tens of units. A position merely eyeballed from a screenshot is the lowest confidence of the three. The notebook marks them apart (see The Notebook).
 
 ## Commands
 
@@ -146,6 +148,9 @@ Your answer carries these, one per line.
 - `WAYPOINTS x1 y1 x2 y2 ...`: a route of up to 64 points, walked in order. Only the current point is shown; the next appears the moment it is reached. Unlike `WAYPOINT`, the game does not route these for you: your points are used exactly as sent, with no corner points laid between them, so every leg must already be a straight walk you traced yourself (see Building a Route).
 - `WAYPOINT` or `WAYPOINTS` alone: clear it.
 - `CONSULT_ON_DONE`: a call (`why: done`) once every command in flight has finished, before the policy moves on: a `GOTO` walk ended (arrived, blocked or interrupted), and no waypoint or route left (reached or dropped). Send it when you have more to do once they finish, such as a `GOTO` from the spot a `WAYPOINT` brings the player to, or reading a `GOTO` attempt's result at once. It asks once; a death cancels it.
+
+**Walking it yourself** (see Fine-Grained Navigation):
+- `GOTO x1 y1 x2 y2 ...` — the game takes over the movement: the player walks in straight lines through up to 64 points, in order, with no routing and no policy input until the walk ends. It slows before sharp turns and stops on the last point. The same points always give the same walk. The policy doesn't fight or pick anything up during it, and a hit from a monster ends it at once, so it is no way past enemies. A damaging floor never stops it. The game log reports each point reached and how the walk ended (see Game Log Lines). When the walk ends, the policy goes back to the waypoint set before it, so put the `WAYPOINT` onward on the next line (the walk ends before the next line runs), or send `CONSULT_ON_DONE` with the `GOTO` and set it on the `done` call. Use it only in the two cases Your Role names: a difficult crossing, or an emergency such as the player stuck on a damaging floor; everywhere else, waypoints.
 
 **Looks** (each brings a follow-up call before play resumes; see Answering):
 - `SURVEY` — a look all around: the player spins 360° left (about a second of game time), dumping one frame per 10° step, and a new call (`why: survey`) brings the 36 frames (see Survey Frames). Send it on its own and choose waypoints on the follow-up call, with the frames in hand.
@@ -166,7 +171,7 @@ Your answer carries these, one per line.
 ### How the Game Routes a Waypoint
 
 - A `WAYPOINT` is routed for you: the game lays a route to the point along the walking path, each leg a straight walk (up the stairs to a ledge, through doors, around walls), and rebuilds it if the policy strays. When no walk reaches the point (a ledge with no way up from here, behind a locked door or a wall), the route goes to the reachable spot nearest it and then leaves your point set there, and your next request says so in `waypoint_moved`.
-- Send `WAYPOINTS` only when you want a specific path the game would not choose — around a damaging floor, along a trench rim — and send a single `WAYPOINT` when you only care about the destination: one far point is not a short hop, the game lays the whole corner route to it.
+- Send `WAYPOINTS` only when you want a specific path the game would not choose — around a damaging floor or an obstacle — and send a single `WAYPOINT` when you only care about the destination: one far point is not a short hop, the game lays the whole corner route to it. Along a rim or a walkway beside a drop or a damaging floor, neither: walk it with `GOTO` (see Fine-Grained Navigation).
 - A point is reached when the player touches it: stands on it, on its floor.
 - Off course (the player fell off a ledge): the game switches to the nearest point of the route still reachable on foot, an earlier one if that is the way back; with none reachable, the route is dropped.
 - Your waypoints are the policy's only guide: nothing else sets any. Once your waypoint or route is reached or dropped, the policy explores on its own until it struggles and asks again, unless you sent `CONSULT_ON_DONE` with it. So give it somewhere to go each time.
@@ -187,43 +192,46 @@ Pick one destination, commit to it, and route the whole way there. When the dest
 
 ### Fine-Grained Navigation
 
-The policy wanders a few units either side of the straight line between your points, more the longer the leg. On open floor that does no harm. On a narrow safe path, a few units off the line is a fall. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first route is exact. Instead you cross by attempts: each attempt is a route, each failure tells you where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
+The policy wanders a few units either side of the line between your points, more the longer the leg. On open floor that does no harm. On a path beside a drop or a damaging floor, a few units off the line is a fall. There, `GOTO` walks instead of the policy: straight lines through your points, exactly, and the same points always walk the same way. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first set of points is exact. Instead you cross by attempts: each attempt is a `GOTO`, a failure tells you exactly where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
 
 **When it applies.** What matters is what leaving the path costs, not how wide it is: a walkway 100 to 150 units wide is still a fall when the floor beside it is a pit. It applies to any path that runs beside:
 - a damaging floor below it (orange fill on the map beside a brown ledge line): a fall into nukage the policy can't climb out of kills it;
 - a drop the policy can't climb back from (more than 24 units, brown ledge lines);
 - and to any path the policy has already fallen off: a `[HAZARD]` line, or a death whose cause is `damaging floor` (see Death, Respawn and Saves).
 
-A far `WAYPOINT` can lead across such a path without your seeing it: the game lays the route, and the stretch may lie off the mapshot. Before you send one, read the overview along the way it will take, and where it runs beside orange fill or a drop, cross that stretch by this loop instead.
+A far `WAYPOINT` can lead across such a path without your seeing it: the game lays the route, and the stretch may lie off the mapshot. Before you send one, read the overview along the way it will take, and where it runs beside orange fill or a drop, route to the start of that stretch and cross it by this loop instead.
 
 Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way to the loop below.
 
-**1. Prepare.** Name the crossing in the notebook (`crossing A: walkway from (x,y) to (x,y)`), with the save it will reload to: the last `[AUTOSAVE] storing … pos=(x,y,z)` line in the game log, or a `SAVE` you sent on safe floor before the crossing.
+**1. Prepare.** Name the crossing in the notebook (`crossing A: walkway from (x,y) to (x,y)`), with the save it will reload to: the last `[AUTOSAVE] storing … pos=(x,y,z)` line in the game log, or a `SAVE` you sent on safe floor before the crossing. `GOTO` starts from where the player stands, so bring the player to safe floor at the start of the stretch first: a `WAYPOINT` there with `CONSULT_ON_DONE`, and send the `GOTO` on the `done` call.
 
 **2. Place the points.** Start from what the notebook already holds for this crossing: the last attempt's points, adjusted (step 5), or a proven route. On a first attempt, place them by the mapshot:
-- Read each edge of the path straight across, on the mapshot (never the overview), take the midpoint, and convert it with the `map_view` rule.
-- Put a point at every bend, and every 48 to 64 units on straight stretches.
+- Read each edge of the path straight across, on the mapshot (never the overview), take the midpoint, and convert it with the `map_view` rule. A point within about a quarter of the path's width of its centre line is enough.
+- Put a point at every bend, where the centre line turns. A straight stretch needs no points between: `GOTO` walks it exactly.
 - Start with a point on safe floor before the stretch, lined up with its first leg; end with one on safe floor past it.
-- Any `[POS]` position the player recorded on the path is exact: use it in place of the estimate nearest to it.
+- Any position the game logged on the path (`[GOTO] reached`, `[POS]`) is exact: use it in place of the estimate nearest to it.
 
-**3. Send it.** Send the points as one `WAYPOINTS` line, never a single `WAYPOINT`: the game's router places points only at corners.
+**3. Send it.** One `GOTO` line with all the points, from the player's position across to safe floor past the stretch, and `CONSULT_ON_DONE` with no waypoint: the `done` call comes as the walk ends, before the policy moves, with its `[GOTO]` lines in the game log. There, send the `WAYPOINT` onward from the far end, or the next attempt.
 
-**4. Read the result.** At the next call (a spawn after a fatal fall, or a stuck call in the hazard):
-- **Where it left the path.** The last `[POS]` lines before the fall are the trajectory: the last one on the path, and the first one off it. The leg it failed on is the pair of route points that last on-path position lies between. `[POS]` comes once a game second, so with no off-path position logged, take where it died or stands now.
-- **Which side.** Take the leg from point A to point B and the first off-path position P. The sign of `(Bx−Ax)(Py−Ay) − (By−Ay)(Px−Ax)` gives the side: positive means P is to the left of the leg's direction, negative to the right. Check it against the recent frames from before the fall: they show which way it slid.
-- **What held.** Every leg before the failed one worked, and every `[POS]` position on the path is an exact, safe point.
+**4. Read the result.** On the `done` call (or a spawn call, after a fall that killed), from the `[GOTO]` and `[HAZARD]` lines in the game log:
+- **Arrived:** it crossed; record it as below (When it crosses).
+- **Where it left the path.** A `[HAZARD] onto damaging floor at (x,y)` during the walk is where it went off, P; a death on a damaging floor gives it too. The leg it failed on runs from the last `[GOTO] reached` point A to the next point B.
+- **Which side.** The sign of `(Bx−Ax)(Py−Ay) − (By−Ay)(Px−Ax)` gives the side: positive means P is to the left of the leg's direction, negative to the right.
+- **Blocked after a `[HAZARD]`:** it fell off and then pressed against the pit's wall: read it as above (Where it left the path).
+- **Blocked with no `[HAZARD]`:** a wall or a closed door lies in the leg's line, or the point was not reached in time; move B toward the centre of the path.
+- **Interrupted by a monster:** not a failed crossing. Let the policy fight: send no `GOTO` while the monster is there, and once the fight is over, `GOTO` again from where the player stands, with the points still ahead.
+- **What held.** Every point reached was walked exactly; `[GOTO] reached` gives each one's position.
 
 **5. Refine and record.** Change one thing per attempt, so the next result tells you whether it helped:
 - keep every point before the failed leg exactly as it was;
-- move the failed leg's points 8 to 16 units away from the side it fell, or add a midpoint to that leg if it is longer than 48 units;
-- replace estimates with on-path `[POS]` positions near them.
+- move the failed leg's points 8 to 16 units away from the side it fell, or add a point at a bend the leg cut across.
 
 Write the attempt into the notebook as one line, with the points as sent and its result:
-`crossing A try 3: WAYPOINTS … -> off leg 4–5 to the left, last on-path (x,y)`
+`crossing A try 3: GOTO … -> [HAZARD] at (x,y) on leg 4–5, to the left`
 
 Then return to step 2.
 
-**When it crosses.** Replace the crossing's attempt lines with one line: `crossing A: proven route WAYPOINTS …`. Reuse it whenever the way leads across again, in reverse for the way back.
+**When it crosses.** Replace the crossing's attempt lines with one line: `crossing A: proven route GOTO …`. Reuse it whenever the way leads across again, in reverse for the way back.
 
 ### Building a Route
 
@@ -248,7 +256,7 @@ Example: the player stands at (1024, -512) in a hall; the door out is to its eas
 
 ### Damaging Floors
 
-Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. A narrow safe path across or beside one is Fine-Grained Navigation. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
+Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. A narrow safe path across or beside one is Fine-Grained Navigation. **Emergency: stuck on a damaging floor.** When the player stands on one and hasn't got off on its own (its health falling over several `[POS]` lines on the orange fill), `GOTO` it to the nearest safe floor it can step up to: the floor's damage never stops the walk. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
 
 ### Reading a Failed Route
 
