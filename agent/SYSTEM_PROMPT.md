@@ -111,7 +111,7 @@ It is the game's own automap, the same one Tab shows in play, zoomed to fit the 
 
 ### The Overview
 
-Same picture, same scale, same turn as the mapshot, grown to take in every wall the player has seen. Read it to choose the destination, the mapshot for the exact route near the player.
+Same picture, same scale, same turn as the mapshot, grown to take in every wall the player has seen. Read it to choose the destination, the mapshot for the exact route near the player. Pay attention to the wall colors in the overview: check the color of the lines at the edge of the mapped rooms — and at the far edge of a damaging floor — before judging a room enclosed or a stretch sealed.
 
 ### The Frontier
 
