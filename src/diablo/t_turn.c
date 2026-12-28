@@ -1553,12 +1553,14 @@ static boolean rl_decision_due(void)
         return true;
     if (cmd_wait_tics > 0 || cmd_turn_tics_left > 0 || cmd_survey_log_pending)
         return false;
-    // A GOTO walk no longer withholds decisions (2026-12-27, the user's): the
-    // driver's lockstep paces the game between decisions, so a walk with
-    // none ran unpaced. PRESS drops the policy's keys during it instead.
-    // return !(T_WalkActive() || T_GotoActive() || T_CollectActive());
+    // A GOTO walk withholds decisions again (2026-12-28, the user's): the
+    // engine keeps real time under drive.py (-rlrealtime), so a lasting
+    // command no longer runs unpaced. From 2026-12-27 until then decisions
+    // kept coming, the policy's keys dropped:
+    // if (T_InExplore())
+    //     return !(T_WalkActive() || T_CollectActive());
     if (T_InExplore())
-        return !(T_WalkActive() || T_CollectActive());
+        return !(T_WalkActive() || T_GotoActive() || T_CollectActive());
     if ((turnctrl.state == TS_PLANNING || turnctrl.state == TS_TARGETING
          || turnctrl.state == TS_CONFIRM) && !turnctrl.executing)
         return true;
@@ -2265,14 +2267,13 @@ static void cmd_dispatch_one(const char *cmd)
         {
             if (T_WalkActive())
                 T_WalkCancel();
-#if 0       // until 2026-12-27: a press cancelled a running GOTO
             if (T_GotoActive())
                 T_GotoCancel();
             T_PressAdd(cmd + 5);
-#endif
-            // A GOTO walk masks the policy's input: its keys are dropped.
+#if 0       // 2026-12-27 to 12-28: a GOTO walk dropped the policy's keys
             if (!T_GotoActive())
                 T_PressAdd(cmd + 5);
+#endif
         }
         else if (gamestate == GS_INTERMISSION)
             T_PressAdd(cmd + 5);    // fire skips it (T_DriverPress, 2026-12-09)

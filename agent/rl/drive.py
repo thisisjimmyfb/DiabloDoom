@@ -596,9 +596,8 @@ class Consult:
     def done_now(self, d: dict) -> bool:
         """Armed, no request open and nothing in flight (no waypoint set, alive):
         the done call is due now; disarms."""
-        # if not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None:   (until 2026-12-27)
-        if (not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None
-                or d.get("goto")):
+        # (2026-12-27 to 12-28 also d.get("goto"): a GOTO walk withholds decisions again)
+        if not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None:
             return False
         self.on_done = False
         return True
@@ -945,10 +944,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
                 log_from = engine.log_path.stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
-                # if line.split()[0] == "GOTO":   (until 2026-12-27: the walk was one decision; now the
-                #     policy's steps play it, their keys dropped, paced by lockstep as any others)
-                #     res.tics += max(int(d.get("tics") or 0), 0)
-                #     log(f"[drive] GOTO walked {d.get('tics')} tics, now at ({d.get('x')}, {d.get('y')}) hp {d.get('hp')}")
+                # The walk's tics: GOTO's one decision comes when it ends (2026-12-26; from
+                # 2026-12-27 to 12-28 the policy's steps played it, their keys dropped).
+                if line.split()[0] == "GOTO":
+                    res.tics += max(int(d.get("tics") or 0), 0)
+                    log(f"[drive] GOTO walked {d.get('tics')} tics, now at ({d.get('x')}, {d.get('y')}) hp {d.get('hp')}")
                 if looking:
                     consult.note_look(engine, line, log_from, d)
                 if consult is not None:

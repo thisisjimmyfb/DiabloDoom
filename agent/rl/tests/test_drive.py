@@ -478,8 +478,7 @@ def test_consult_on_done(tmp_path):
 
     c = Consult(tmp_path)
     c.note_line("CONSULT_ON_DONE")
-    assert c.done_now({"goto": True}) is False, "a GOTO walk in flight (2026-12-27)"
-    assert c.done_now({"x": 5, "y": 6}) is True, "after a GOTO alone: once it ends"
+    assert c.done_now({"x": 5, "y": 6}) is True, "after a GOTO alone: at once (its decision comes when it ends)"
 
     c = Consult(tmp_path)
     c.note_line("CONSULT_ON_DONE")
