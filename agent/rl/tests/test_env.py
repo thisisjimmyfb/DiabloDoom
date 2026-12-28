@@ -3171,7 +3171,7 @@ def _goto_log(e, start, want=("[GOTO] arrived", "[GOTO] blocked", "[GOTO] interr
         if any(w in text for w in want):
             break
         _time.sleep(0.1)
-    return [line for line in text.splitlines() if line.startswith(("[GOTO]", "[HAZARD]"))]
+    return [line for line in text.splitlines() if line.startswith(("[GOTO]", "[HAZARD]", "[WAIT]"))]
 
 
 def test_goto():
@@ -3236,6 +3236,31 @@ def test_realtime_pacing():
         e.start()
         wall, tics = timed(e, "PRESS", 70)
         assert wall < 0.5 * tics / 35, ("training paced", wall, tics)
+    finally:
+        e.close()
+
+
+def test_wait():
+    """WAIT (back 2026-12-28, the user's): holds every later command for its
+    70-tic beat while the world ticks; under -rlrealtime the beat lasts its 2 s.
+    A GOTO queued behind it starts only once [WAIT] elapsed, its walk the one
+    decision after. Real game, no monsters."""
+    import math
+    import time as _time
+    e = Engine(EngineConfig(warp="1 1", extra_args=["--eval", "-rlrealtime"]))
+    try:
+        d0 = e.start()
+        x0, y0, a = d0["x"], d0["y"], math.radians(d0["angle"])
+        p = (round(x0 + 64 * math.cos(a)), round(y0 + 64 * math.sin(a)))
+        t0 = _time.monotonic()
+        e.send("WAIT")
+        e.send(f"GOTO {p[0]} {p[1]}")
+        d, _ = e.wait_decision()
+        wall = _time.monotonic() - t0
+        assert d["tics"] > 70 and wall >= 0.9 * d["tics"] / 35, (d["tics"], wall)
+        lines = [l for l in _goto_log(e, 0) if l.startswith(("[WAIT] elapsed", "[GOTO] 1 point", "[GOTO] arrived"))]
+        assert [l.split()[1] for l in lines] == ["elapsed", "1", "arrived"], lines
+        assert math.hypot(d["x"] - p[0], d["y"] - p[1]) <= 16
     finally:
         e.close()
 

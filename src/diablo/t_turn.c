@@ -1803,7 +1803,10 @@ static void cmd_drain(void (*dispatch)(const char *))
     {
         cmd_wait_tics--;
         if (cmd_wait_tics == 0)
+        {
             printf("[WAIT] elapsed\n");
+            fflush(stdout);
+        }
         return;
     }
 
@@ -2171,6 +2174,9 @@ static void cmd_dispatch_one(const char *cmd)
         else
             printf("[SNAP_WALL] ignored (explore mode only)\n");
     }
+#endif
+    // WAIT back (2026-12-28, the user's): the engine keeps real time under
+    // drive.py now (-rlrealtime), so its beat lasts its 2 s there too.
     else if (!strcmp(cmd, "WAIT"))
     {
         // Hold all later commands for one fixed beat while the
@@ -2184,8 +2190,8 @@ static void cmd_dispatch_one(const char *cmd)
         if (cmd_wait_tics > CMD_WAIT_MAX)
             cmd_wait_tics = CMD_WAIT_MAX;
         printf("[WAIT] holding %d tics\n", cmd_wait_tics);
+        fflush(stdout);
     }
-#endif
     // GOTO back (2026-12-26, the user's): straight lines through the VLM's
     // points, for crossings the policy's drift falls off.
     else if (!strncmp(cmd, "GOTO", 4))
