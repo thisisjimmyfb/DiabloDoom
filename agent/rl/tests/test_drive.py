@@ -361,6 +361,49 @@ def test_farm_driver(tmp_path, checkpoint):
     assert player.read_bytes() == b"a player's save", "a player's save in --savedir untouched"
 
 
+@pytest.mark.game
+def test_consult_done_resumes(tmp_path, checkpoint):
+    """An answer's GOTO plays after its RESUME (2026-12-27, the user's): the
+    consult resumes as any other (the replay's skip lifted, the automap shown),
+    then the walk, then the done call -- itself a normal consult whose answer can
+    send GOTO and CONSULT_ON_DONE again."""
+    import math
+    consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
+    p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
+                          "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
+                          "--consult-every", "1000", "--seed", "1", "--capture-dir", str(tmp_path / "shots")],
+                         cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def next_request(n):
+        for _ in range(120):
+            if (consult / f"request-{n}.json").exists():
+                return json.loads((consult / f"request-{n}.json").read_text())
+            time.sleep(1)
+        raise AssertionError(f"no request {n}")
+    try:
+        st = next_request(1)["state"]
+        a = math.radians(st["angle"])
+        ahead = (round(st["x"] + 48 * math.cos(a)), round(st["y"] + 48 * math.sin(a)))
+        inbox.write_text(f"ANSWER 1\nGOTO {ahead[0]} {ahead[1]}\nCONSULT_ON_DONE\nRESUME\n")
+        req = next_request(2)
+        assert req["why"] == "done"
+        assert math.hypot(req["state"]["x"] - ahead[0], req["state"]["y"] - ahead[1]) < 24, "walked before the call"
+        inbox.write_text(f"ANSWER 2\nGOTO {st['x']} {st['y']}\nCONSULT_ON_DONE\nRESUME\n")
+        req = next_request(3)
+        assert req["why"] == "done", "a done call's answer can ask again"
+        with open(inbox, "a") as f:
+            f.write("QUIT\n")
+        out, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0, out[-3000:]
+    for n in (1, 2):
+        part = out.split(f"consult {n} answered; driving on")[1]
+        assert "the automap shown" in part.split("GOTO walked")[0], f"consult {n}: resumed before the walk"
+        assert "after the resume: 2 line(s) from GOTO" in out.split(f"consult {n} answered")[1].split("GOTO walked")[0]
+
+
 def test_run_summary():
     """run_summary (2026-12-05): inference time a decision and a tic from the
     run's sums, the VLM's wait taken out of the pace, consults by why."""
