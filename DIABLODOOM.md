@@ -802,11 +802,12 @@ points, the game only steers, and the policy has no input until the walk ends.
 It slows before sharp turns, logs `[GOTO] reached i/n at (x,y)` per point, and
 ends as arrived, blocked (no progress, or a leg not reached in its time) or
 `interrupted by <MONSTER>`: a killable monster's landed hit ends it, so it is
-no way past enemies, while a damaging floor never does (a way off one). Under
-`-rlenv` the policy's decisions keep coming during the walk, their keys dropped,
-and the state carries `"goto":true` (2026-12-27). Under drive.py the engine keeps
-35 tics a second itself (`-rlrealtime`, 2026-12-28), every command included;
-training passes nothing and runs as fast as it can. The
+no way past enemies, while a damaging floor never does (a way off one). The
+walk is one command: no decision until it ends, like `WAIT`. Under drive.py
+the engine keeps 35 tics a second itself (`-rlrealtime`, 2026-12-28), every
+command included; training passes nothing and runs as fast as it can. drive.py
+runs an answer's commands after its consult resumes and the map has shown
+(`MAP`, then `WAIT`), looks excepted, so a walk plays in the scene. The
 pathfinding GOTO described in the older sections below is gone.
 
 **Navigation awareness:** the agent drives from

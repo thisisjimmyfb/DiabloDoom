@@ -391,10 +391,11 @@ def test_farm_driver(tmp_path, checkpoint):
 
 @pytest.mark.game
 def test_consult_done_resumes(tmp_path, checkpoint):
-    """A done call is a normal consult (2026-12-27, the user's): an answer's GOTO
-    walks in the policy's paced steps after the RESUME (its keys dropped), and the
-    done call comes when it ends -- its answer can send GOTO and CONSULT_ON_DONE
-    again. The walk is paced: it takes about its game time on the wall clock."""
+    """A done call is a normal consult (2026-12-27, the user's): an answer's lines
+    run after its RESUME and the map (2026-12-28, the user's: MAP and WAIT, then
+    the GOTO in the scene), and the done call comes when the walk ends -- its
+    answer can send GOTO and CONSULT_ON_DONE again. The walk is paced: it takes
+    about its game time on the wall clock (the engine's -rlrealtime)."""
     import math
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
     p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
@@ -431,6 +432,9 @@ def test_consult_done_resumes(tmp_path, checkpoint):
             p.kill()
     assert p.returncode == 0, out[-3000:]
     assert "consult 2 (done)" in out and "consult 3 (done)" in out, out[-3000:]
+    for n in (1, 2):
+        part = out.split(f"consult {n} answered; driving on")[1]
+        assert part.index("the automap shown") < part.index("inbox: GOTO") < part.index("GOTO walked"), part[:2000]
 
 
 def test_run_summary():

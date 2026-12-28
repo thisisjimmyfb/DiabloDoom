@@ -93,6 +93,8 @@ MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_c
 EXIT_REACHED = 3      # the script's exit code when the policy reached the level's exit (doom_loop.sh ends its run)
 GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
 GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
+LOOKS = ("SURVEY", "INSPECT", "INVENTORY")   # answer commands run in place, while frozen: their call is the follow-up
+WAIT_TICS = 70        # the game's WAIT beat (CMD_WAIT_TICS, t_turn.c)
 SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
 # AUTO_SLOT = 0       (auto slot 1, until 2026-12-07)
 AUTO_SLOT = 2         # the game's autosave pair: doomsav2.dsg + progress_auto3.dat, LOAD 2 (-rlautosave)
@@ -807,25 +809,26 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
 
 
 def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float) -> dict:
-    """After a consult (2026-12-20, the user's): the automap up for `seconds` (MAP),
-    the player standing still (PRESS) until the game closes it -- or combat, a death
-    or Tab does. The tics are paced by wall clock (2026-12-21): lockstep's hold only
-    sleeps when the run is ahead of game speed, and at ~0.7x it never is after spawn,
-    so the map flashed for a frame in the replay."""
-    tics = max(1, round(seconds * 35))
+    """After a consult (2026-12-20, the user's): the automap up for `seconds`, the
+    player standing still. Driver commands since 2026-12-28 (the user's): MAP for
+    whole WAIT beats, then the WAITs -- the engine keeps real time (-rlrealtime),
+    and they hold the answer's lines behind them."""
+    beats = max(1, round(seconds * 35 / WAIT_TICS))
     if d.get("automap") or d.get("mode") != EXPLORE or d.get("dead"):
         return d
-    d, _ = _latest(engine, *engine.command(f"MAP {tics}"))
-    # start = time.monotonic()   (its hold, until 2026-12-28)
-    for i in range(tics + 35):
+    d, _ = _latest(engine, *engine.command(f"MAP {beats * WAIT_TICS}"))
+    res.tics += max(int(d.get("tics") or 0), 0)
+    for _ in range(beats):
         if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
             break
-        d, _ = _latest(engine, *engine.command("PRESS"))
+        d, _ = _latest(engine, *engine.command("WAIT"))
         res.tics += max(int(d.get("tics") or 0), 0)
-        # hold = start + (i + 1) / 35.0 - time.monotonic()   (paced here until 2026-12-28: -rlrealtime)
-        # if hold > 0:
-        #     time.sleep(hold)
-        #     res.timing["sleep"] += hold
+    # Until 2026-12-28: a PRESS a tic (no keys), paced by wall clock here:
+    # for i in range(tics + 35):
+    #     if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
+    #         break
+    #     d, _ = _latest(engine, *engine.command("PRESS"))
+    #     res.tics += max(int(d.get("tics") or 0), 0)
     return d
 
 
@@ -876,6 +879,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
+    held: list[str] = []              # an answer's lines but its looks, until the RESUME that drives on
+    after_resume: list[str] = []      # those lines, run once the consult has resumed and the map shown
 
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
@@ -883,7 +888,9 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if stop is not None and stop():
                 res.why = "stopped"
                 break
-            outside = inbox.take() if inbox else []
+            # outside = inbox.take() if inbox else []   (until 2026-12-28)
+            outside = after_resume + (inbox.take() if inbox else [])
+            after_resume = []
             if "QUIT" in outside:
                 outside = outside[:outside.index("QUIT")]
                 quitting = True
@@ -901,6 +908,13 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     continue
                 if dropping:
                     dropping = line.split()[0] != "RESUME"
+                    continue
+                # An answer's lines run after its RESUME (2026-12-28, the user's): the
+                # consult resumes, the map shows, then they play in order in the scene.
+                # Looks run in place: their call comes while still frozen.
+                if (consult is not None and consult.pending is not None
+                        and line.split()[0] not in ("RESUME",) + LOOKS):
+                    held.append(line)
                     continue
                 if consult is not None and consult.note_line(line):
                     log(f"[drive] inbox: {line} (a call once the destination is reached)")
@@ -934,6 +948,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                             d = _show_map(engine, d, res, cfg.consult_map)
                             log(f"[drive] the automap shown {res.tics - t0_map} tics")
                             obs = obs_maker.push()
+                        after_resume, held = held, []
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
@@ -965,6 +980,8 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if quitting:
                 res.why = "QUIT"
                 break
+            if after_resume:
+                continue              # the resumed answer's lines run first
             if consult is not None and consult.pending is not None:
                 time.sleep(0.1)       # frozen: the game waits for the VLM's answer
                 continue
