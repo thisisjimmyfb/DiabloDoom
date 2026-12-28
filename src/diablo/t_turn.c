@@ -1582,6 +1582,7 @@ static void rl_decision_point(void)
     rl_fmap_frame = false;
     rl_last_decision_tic = gametic;
     RL_DecisionMade();
+    RL_PaceWait(true, false);
     pfd.fd = cmdfd;
     pfd.events = POLLIN;
     while (cmd_q_count == 0)
@@ -1604,6 +1605,7 @@ static void rl_decision_point(void)
         I_PauseAudio(false);
         D_ReplayClockPause(0);
     }
+    RL_PaceWait(false, paused);
 }
 
 // -rldrive: the same decision points, published without blocking -- the

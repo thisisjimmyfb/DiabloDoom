@@ -3215,6 +3215,42 @@ def test_goto():
         e.close()
 
 
+def test_realtime_pacing():
+    """-rlrealtime (2026-12-28, the user's: drive.py's game runs): the engine
+    keeps 35 tics a second itself -- a policy's steps, and a command that holds
+    decisions back (SURVEY's 36-tic spin) alike. A consult-long wait between
+    decisions is taken out of the clock, so no sprint after it. Without the flag
+    (training) it runs as fast as it can. Real game."""
+    import time as _time
+
+    def timed(e, line, n=1):
+        t0, tics = _time.monotonic(), 0
+        for _ in range(n):
+            d, _ = e.command(line)
+            tics += d["tics"]
+        return _time.monotonic() - t0, tics
+
+    e = Engine(EngineConfig(warp="1 1", extra_args=["--eval", "-rlrealtime"]))
+    try:
+        e.start()
+        wall, tics = timed(e, "PRESS", 70)
+        assert wall >= 0.9 * tics / 35, (wall, tics)
+        wall, tics = timed(e, "SURVEY")
+        assert tics >= 30 and wall >= 0.9 * tics / 35, (wall, tics)
+        _time.sleep(1.5)                        # a consult
+        wall, tics = timed(e, "PRESS", 35)
+        assert wall >= 0.9 * tics / 35, ("sprinted after the wait", wall, tics)
+    finally:
+        e.close()
+    e = Engine(EngineConfig(warp="1 1", extra_args=["--eval"]))
+    try:
+        e.start()
+        wall, tics = timed(e, "PRESS", 70)
+        assert wall < 0.5 * tics / 35, ("training paced", wall, tics)
+    finally:
+        e.close()
+
+
 def test_goto_hazard_escape():
     """A damaging floor's damage never ends a GOTO (2026-12-26, the user's): a
     walk off one, started on it, arrives. Real game."""

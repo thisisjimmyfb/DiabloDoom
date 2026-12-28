@@ -91,6 +91,8 @@ boolean rl_depth_psprite = false;
 boolean rl_depth_skip = false;
 static uint32_t rl_frame_seq = 0;
 
+static boolean rl_realtime = false;   // -rlrealtime: RL_PaceTic keeps 35 tics a second
+
 void RL_Init(void)
 {
     int p;
@@ -179,6 +181,10 @@ void RL_Init(void)
         singletics = true;
         // ENDOOM waits for a keypress nobody will send.
         show_endoom = 0;
+        // -rlrealtime (2026-12-28, the user's): game runs (drive.py) keep
+        // 35 tics a second here (RL_PaceTic), one clock for every command;
+        // training passes nothing and runs as fast as it can.
+        rl_realtime = M_ParmExists("-rlrealtime");
         // -nodraw (vanilla reads it only under -timedemo): no D_Display
         // and no I_FinishUpdate at all. Game logic is unaffected, but the
         // published frame and any replay capture are never drawn.
@@ -191,6 +197,41 @@ void RL_Init(void)
 
     printf("[RL] %s on: cmdpipe %s, state %s\n", rlenv ? "rlenv" : "rldrive",
            rl_cmdpipe, rl_statefd >= 0 ? "pipe" : "stdout");
+}
+
+// The game's clock under -rlrealtime: tic N runs at N/35 s after the clock
+// started, less the consult waits. A wait for the driver's answer counts as
+// real time (inference), except one long enough to pause the audio (a
+// consult): that one is taken out whole, from the decision's publish on.
+// Far behind (a load, a hitch), it starts over rather than sprint.
+static int rl_pace_base = 0, rl_pace_tics = -1, rl_pace_wait_at = 0;
+
+void RL_PaceTic(void)
+{
+    int now, due;
+    if (!rl_realtime)
+        return;
+    now = I_GetTimeMS();
+    if (rl_pace_tics < 0)
+    {
+        rl_pace_base = now;
+        rl_pace_tics = 0;
+    }
+    due = rl_pace_base + (int) ((long long) rl_pace_tics * 1000 / TICRATE);
+    if (due > now)
+        I_Sleep(due - now);
+    else if (now - due > 1000)
+        rl_pace_base = now - (int) ((long long) rl_pace_tics * 1000 / TICRATE);
+    rl_pace_tics++;
+}
+
+void RL_PaceWait(boolean begin, boolean consult)
+{
+    int now = I_GetTimeMS();
+    if (begin)
+        rl_pace_wait_at = now;
+    else if (consult && rl_pace_tics >= 0)
+        rl_pace_base += now - rl_pace_wait_at;
 }
 
 const char *RL_CmdPipePath(void)

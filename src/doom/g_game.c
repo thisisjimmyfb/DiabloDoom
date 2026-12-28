@@ -1029,6 +1029,8 @@ void G_Ticker (void)
     int		buf; 
     ticcmd_t*	cmd;
     
+    RL_PaceTic();            // -rlrealtime only (2026-12-28)
+
     // do player reborns if needed
     for (i=0 ; i<MAXPLAYERS ; i++) 
 	if (playeringame[i] && players[i].playerstate == PST_REBORN) 

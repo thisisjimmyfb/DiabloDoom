@@ -804,8 +804,9 @@ ends as arrived, blocked (no progress, or a leg not reached in its time) or
 `interrupted by <MONSTER>`: a killable monster's landed hit ends it, so it is
 no way past enemies, while a damaging floor never does (a way off one). Under
 `-rlenv` the policy's decisions keep coming during the walk, their keys dropped,
-and the state carries `"goto":true` (2026-12-27): drive.py's lockstep paces the
-game between decisions, so a walk that withheld them ran unpaced. The
+and the state carries `"goto":true` (2026-12-27). Under drive.py the engine keeps
+35 tics a second itself (`-rlrealtime`, 2026-12-28), every command included;
+training passes nothing and runs as fast as it can. The
 pathfinding GOTO described in the older sections below is gone.
 
 **Navigation awareness:** the agent drives from

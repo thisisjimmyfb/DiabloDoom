@@ -54,6 +54,8 @@ extern boolean rldrive;
 // after M_LoadDefaults (it overrides config values such as
 // show_endoom). No-op without -rlenv or -rldrive.
 void RL_Init(void);
+void RL_PaceTic(void);                          // -rlrealtime: hold the tic to 35 a second (2026-12-28)
+void RL_PaceWait(boolean begin, boolean consult); // a decision wait; a consult's is taken out of the clock
 
 // Command FIFO path for the driver: -cmdpipe, else /tmp/doom_cmd.txt.
 const char *RL_CmdPipePath(void);

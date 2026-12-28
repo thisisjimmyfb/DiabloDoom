@@ -817,16 +817,16 @@ def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float) -> di
     if d.get("automap") or d.get("mode") != EXPLORE or d.get("dead"):
         return d
     d, _ = _latest(engine, *engine.command(f"MAP {tics}"))
-    start = time.monotonic()
+    # start = time.monotonic()   (its hold, until 2026-12-28)
     for i in range(tics + 35):
         if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
             break
         d, _ = _latest(engine, *engine.command("PRESS"))
         res.tics += max(int(d.get("tics") or 0), 0)
-        hold = start + (i + 1) / 35.0 - time.monotonic()
-        if hold > 0:
-            time.sleep(hold)
-            res.timing["sleep"] += hold
+        # hold = start + (i + 1) / 35.0 - time.monotonic()   (paced here until 2026-12-28: -rlrealtime)
+        # if hold > 0:
+        #     time.sleep(hold)
+        #     res.timing["sleep"] += hold
     return d
 
 
@@ -1040,14 +1040,15 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 cfg.save_hook()           # the game's autosaves since (-rlautosave): only newer files are copied
             step_tics = max(int(d.get("tics") or 0), 0)
             res.tics += step_tics
-            if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
-                # time.sleep(max(0.0, res.tics / 35.0 - (time.monotonic() - t_start)))   (before the timing, 2026-12-05)
-                hold = res.tics / 35.0 - (time.monotonic() - t_start)
-                if hold > 0:
-                    time.sleep(hold)
-                    res.timing["sleep"] += hold
-                else:
-                    res.late += 1
+            # Lockstep's hold to game speed, until 2026-12-28: the engine paces
+            # itself now (-rlrealtime), commands that withhold decisions too.
+            # if cfg.lockstep:      # -rlenv runs as fast as it can: hold it to game speed
+            #     hold = res.tics / 35.0 - (time.monotonic() - t_start)
+            #     if hold > 0:
+            #         time.sleep(hold)
+            #         res.timing["sleep"] += hold
+            #     else:
+            #         res.late += 1
             # Reached: only the waypoint counted as set (wp_cur), once.
             if wp_cur is not None and any(ev.get("event") == "waypoint_reached" for ev in events):
                 res.wp_stats[1] += 1
@@ -1241,7 +1242,10 @@ def main(argv=None) -> int:
                        + (["-rlautosave"] if args.autosave else [])
                        # -rlposlog: the engine logs [POS] a second; the VLM
                        # greps them from the game log itself.
-                       + (["-rlposlog"] if args.consult_dir else []),
+                       + (["-rlposlog"] if args.consult_dir else [])
+                       # -rlrealtime (2026-12-28, the user's): the engine keeps
+                       # 35 tics a second itself, every command included.
+                       + (["-rlrealtime"] if args.lockstep else []),
                        step_timeout=120.0, capture_dir=args.capture_dir, sound=True,
                        game_log="/tmp/doom_game.log",
                        # savedir_template=str(savedir) if savedir is not None else None)   (copied in and out until 2026-12-23)
