@@ -808,28 +808,33 @@ def _latest(engine: Engine, d: dict, events: list[dict]) -> tuple[dict, list[dic
     return d, events
 
 
-def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float) -> dict:
+def _show_map(engine: Engine, d: dict, res: "DriveResult", seconds: float) -> tuple[dict, list[dict]]:
     """After a consult (2026-12-20, the user's): the automap up for `seconds`, the
     player standing still. Driver commands since 2026-12-28 (the user's): MAP for
     whole WAIT beats, then the WAITs -- the engine keeps real time (-rlrealtime),
-    and they hold the answer's lines behind them."""
+    and they hold the answer's lines behind them. Returns the state and the
+    events (2026-12-28: a death under the map was lost)."""
     beats = max(1, round(seconds * 35 / WAIT_TICS))
+    events: list[dict] = []
     if d.get("automap") or d.get("mode") != EXPLORE or d.get("dead"):
-        return d
-    d, _ = _latest(engine, *engine.command(f"MAP {beats * WAIT_TICS}"))
+        return d, events
+    d, ev = _latest(engine, *engine.command(f"MAP {beats * WAIT_TICS}"))
+    events += ev
     res.tics += max(int(d.get("tics") or 0), 0)
     for _ in range(beats):
         if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
             break
-        d, _ = _latest(engine, *engine.command("WAIT"))
+        d, ev = _latest(engine, *engine.command("WAIT"))
+        events += ev
         res.tics += max(int(d.get("tics") or 0), 0)
     # Until 2026-12-28: a PRESS a tic (no keys), paced by wall clock here:
     # for i in range(tics + 35):
     #     if not d.get("automap") or d.get("dead") or d.get("mode") != EXPLORE:
     #         break
-    #     d, _ = _latest(engine, *engine.command("PRESS"))
+    #     d, ev = _latest(engine, *engine.command("PRESS"))
+    #     events += ev
     #     res.tics += max(int(d.get("tics") or 0), 0)
-    return d
+    return d, events
 
 
 INTERMISSION_MAX = 35 * 60   # tics: give up on getting past the intermission after a minute
@@ -945,7 +950,10 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                         frozen_at = None
                         if cfg.consult_map > 0:
                             t0_map = res.tics
-                            d = _show_map(engine, d, res, cfg.consult_map)
+                            # d = _show_map(engine, d, res, cfg.consult_map)   (its events dropped, until 2026-12-28)
+                            d, map_events = _show_map(engine, d, res, cfg.consult_map)
+                            if consult is not None:
+                                consult.note_route(map_events)    # a death under the map reaches the next request
                             log(f"[drive] the automap shown {res.tics - t0_map} tics")
                             obs = obs_maker.push()
                         after_resume, held = held, []
