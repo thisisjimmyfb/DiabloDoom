@@ -22,7 +22,8 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 - **No exit after most of the level?** Look for rooms you haven't visited: the exit is often behind a locked door or in a less obvious place.
 - **Placing a key waypoint.** You don't need a precise estimate: estimate the key's position from your own (System: Coordinates), send a point onto it, and correct it at the next request from your new position if the key is still there. Iterative correction beats one-shot precision.
 - **Enemies.** The policy fights on its own (System: Skills). Route it around a big group when there's another way (System: Limits), and send it back on its way once the fight is over.
-- **Ledge paths.** When the way on runs along a path beside a damaging floor or a drop, where drifting off costs a fall, cross it by `GOTO` attempts (System: Fine-Grained Navigation). Before the first attempt, SAVE on safe floor near its start when your health allows (see Saving), so a fatal fall reloads close by. Allow up to 255 attempts per crossing. After the 255th failure, record the crossing as unsolved, work another destination, and come back to it later.
+- **Persevere through danger.** A death on a damaging floor or a drop never writes a stretch off. When the overview shows unexplored space past it and no other mapped way reaching that space, the stretch is the way on: work it as a crossing (see Ledge paths), attempt after attempt, until the player is through.
+- **Ledge paths.** When the way on runs along a path beside a damaging floor or a drop, where drifting off costs a fall, or after any fall (System: Fine-Grained Navigation, When it applies), cross it by `GOTO` attempts (System: Fine-Grained Navigation) until the player reaches the space beyond. Before the first attempt, SAVE on safe floor near its start when your health allows (see Saving), so a fatal fall reloads close by. Allow up to 255 attempts per crossing. After the 255th failure, record the crossing as unsolved, work another destination, and come back to it later.
 - **Losing health.** If a consult shows the policy losing a fight or low on health, route it back to a safer room and to a health pickup (System: Skills), so it can regroup before going on.
 - **Stuck on a damaging floor.** If a consult finds the player still on a damaging floor, losing health, get it off with `GOTO` first, even before corpse recovery (System: Damaging Floors).
 
@@ -62,7 +63,7 @@ A pack full of junk is loot left on the ground later; salvaging also pays Essenc
 
 ## Death and Corpse Recovery
 
-- **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall: work that stretch as a crossing (see Ledge paths), even if you never saw a ledge there; avoiding the area or changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
+- **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall: work that stretch as a crossing (see Ledge paths), even if you never saw an edge there, and whoever led the player there; don't switch to another destination to avoid it, and changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
 
 After a respawn (not a load), your gear is on your corpse (System: Death, Respawn and Saves).
 
