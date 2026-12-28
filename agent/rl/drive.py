@@ -93,7 +93,6 @@ MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_c
 EXIT_REACHED = 3      # the script's exit code when the policy reached the level's exit (doom_loop.sh ends its run)
 GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
 GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
-PLAYS = {"GOTO"}      # answer commands that play game time: run after the consult resumes (2026-12-27)
 SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
 # AUTO_SLOT = 0       (auto slot 1, until 2026-12-07)
 AUTO_SLOT = 2         # the game's autosave pair: doomsav2.dsg + progress_auto3.dat, LOAD 2 (-rlautosave)
@@ -584,7 +583,9 @@ class Consult:
     def done_now(self, d: dict) -> bool:
         """Armed, no request open and nothing in flight (no waypoint set, alive):
         the done call is due now; disarms."""
-        if not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None:
+        # if not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None:   (until 2026-12-27)
+        if (not self.on_done or self.pending is not None or d.get("dead") or d.get("waypoint") is not None
+                or d.get("goto")):
             return False
         self.on_done = False
         return True
@@ -860,8 +861,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
-    held: list[str] = []              # an answer's lines from its first that plays game time, until its RESUME
-    after_resume: list[str] = []      # those lines, run once the consult has resumed like any other
 
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
@@ -869,9 +868,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if stop is not None and stop():
                 res.why = "stopped"
                 break
-            # outside = inbox.take() if inbox else []   (until 2026-12-27)
-            outside = after_resume + (inbox.take() if inbox else [])
-            after_resume = []
+            outside = inbox.take() if inbox else []
             if "QUIT" in outside:
                 outside = outside[:outside.index("QUIT")]
                 quitting = True
@@ -889,13 +886,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     continue
                 if dropping:
                     dropping = line.split()[0] != "RESUME"
-                    continue
-                # A command that plays game time (2026-12-27, the user's: a GOTO walk ran frozen,
-                # cut from the replay as the consult's frames): it and the answer's lines after
-                # it wait for the RESUME, so the consult resumes as any other and they play after.
-                if (consult is not None and consult.pending is not None and line.split()[0] != "RESUME"
-                        and (held or line.split()[0] in PLAYS)):
-                    held.append(line)
                     continue
                 if consult is not None and consult.note_line(line):
                     log(f"[drive] inbox: {line} (a call once the destination is reached)")
@@ -929,9 +919,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                             d = _show_map(engine, d, res, cfg.consult_map)
                             log(f"[drive] the automap shown {res.tics - t0_map} tics")
                             obs = obs_maker.push()
-                        if held:
-                            log(f"[drive] after the resume: {len(held)} line(s) from {held[0].split()[0]}")
-                            after_resume, held = held, []
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
@@ -942,10 +929,10 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
                 log_from = engine.log_path.stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
-                if line.split()[0] == "GOTO":
-                    # The walk's tics: GOTO's one decision comes when it ends (2026-12-26).
-                    res.tics += max(int(d.get("tics") or 0), 0)
-                    log(f"[drive] GOTO walked {d.get('tics')} tics, now at ({d.get('x')}, {d.get('y')}) hp {d.get('hp')}")
+                # if line.split()[0] == "GOTO":   (until 2026-12-27: the walk was one decision; now the
+                #     policy's steps play it, their keys dropped, paced by lockstep as any others)
+                #     res.tics += max(int(d.get("tics") or 0), 0)
+                #     log(f"[drive] GOTO walked {d.get('tics')} tics, now at ({d.get('x')}, {d.get('y')}) hp {d.get('hp')}")
                 if looking:
                     consult.note_look(engine, line, log_from, d)
                 if consult is not None:
@@ -962,8 +949,6 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if quitting:
                 res.why = "QUIT"
                 break
-            if after_resume:
-                continue              # the resumed answer's held lines run first
             if consult is not None and consult.pending is not None:
                 time.sleep(0.1)       # frozen: the game waits for the VLM's answer
                 continue

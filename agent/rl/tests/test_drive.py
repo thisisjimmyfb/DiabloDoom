@@ -363,10 +363,10 @@ def test_farm_driver(tmp_path, checkpoint):
 
 @pytest.mark.game
 def test_consult_done_resumes(tmp_path, checkpoint):
-    """An answer's GOTO plays after its RESUME (2026-12-27, the user's): the
-    consult resumes as any other (the replay's skip lifted, the automap shown),
-    then the walk, then the done call -- itself a normal consult whose answer can
-    send GOTO and CONSULT_ON_DONE again."""
+    """A done call is a normal consult (2026-12-27, the user's): an answer's GOTO
+    walks in the policy's paced steps after the RESUME (its keys dropped), and the
+    done call comes when it ends -- its answer can send GOTO and CONSULT_ON_DONE
+    again. The walk is paced: it takes about its game time on the wall clock."""
     import math
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
     p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
@@ -384,10 +384,14 @@ def test_consult_done_resumes(tmp_path, checkpoint):
         st = next_request(1)["state"]
         a = math.radians(st["angle"])
         ahead = (round(st["x"] + 48 * math.cos(a)), round(st["y"] + 48 * math.sin(a)))
-        inbox.write_text(f"ANSWER 1\nGOTO {ahead[0]} {ahead[1]}\nCONSULT_ON_DONE\nRESUME\n")
+        pts = [ahead, (st["x"], st["y"])] * 8 + [ahead]
+        inbox.write_text(f"ANSWER 1\nGOTO {' '.join(f'{x} {y}' for x, y in pts)}\nCONSULT_ON_DONE\nRESUME\n")
         req = next_request(2)
         assert req["why"] == "done"
         assert math.hypot(req["state"]["x"] - ahead[0], req["state"]["y"] - ahead[1]) < 24, "walked before the call"
+        game = req["state"]["game_seconds"] - st["game_seconds"]
+        wall = (consult / "request-2.json").stat().st_mtime - (consult / "request-1.answered").stat().st_mtime
+        assert game > 3 and wall >= 0.8 * game, f"paced: {wall:.1f} s on the wall clock for {game:.1f} game seconds"
         inbox.write_text(f"ANSWER 2\nGOTO {st['x']} {st['y']}\nCONSULT_ON_DONE\nRESUME\n")
         req = next_request(3)
         assert req["why"] == "done", "a done call's answer can ask again"
@@ -398,10 +402,7 @@ def test_consult_done_resumes(tmp_path, checkpoint):
         if p.poll() is None:
             p.kill()
     assert p.returncode == 0, out[-3000:]
-    for n in (1, 2):
-        part = out.split(f"consult {n} answered; driving on")[1]
-        assert "the automap shown" in part.split("GOTO walked")[0], f"consult {n}: resumed before the walk"
-        assert "after the resume: 2 line(s) from GOTO" in out.split(f"consult {n} answered")[1].split("GOTO walked")[0]
+    assert "consult 2 (done)" in out and "consult 3 (done)" in out, out[-3000:]
 
 
 def test_run_summary():
@@ -449,7 +450,8 @@ def test_consult_on_done(tmp_path):
 
     c = Consult(tmp_path)
     c.note_line("CONSULT_ON_DONE")
-    assert c.done_now({"x": 5, "y": 6}) is True, "after a GOTO alone: at once"
+    assert c.done_now({"goto": True}) is False, "a GOTO walk in flight (2026-12-27)"
+    assert c.done_now({"x": 5, "y": 6}) is True, "after a GOTO alone: once it ends"
 
     c = Consult(tmp_path)
     c.note_line("CONSULT_ON_DONE")

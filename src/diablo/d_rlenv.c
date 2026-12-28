@@ -3946,6 +3946,8 @@ void RL_EmitState(const char *why, int tics)
             int wx, wy;
             if (D_WaypointGet(&wx, &wy))
                 RL_PUT(",\"waypoint\":[%d,%d]", wx, wy);   // WAYPOINT set, not yet reached
+            if (T_GotoActive())
+                RL_PUT(",\"goto\":true");                   // a GOTO walk under way (2026-12-27)
             if (D_WaypointGetNext(&wx, &wy))
                 RL_PUT(",\"waypoint_next\":[%d,%d]", wx, wy);   // a route's next point, drawn (2026-11-30)
             if (RL_RouteGet(&wx, &wy))

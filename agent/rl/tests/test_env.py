@@ -3163,21 +3163,31 @@ def test_death_cause():
         e.close()
 
 
-def _goto_log(e, start, want=("[GOTO] arrived", "[GOTO] blocked", "[GOTO] interrupted")):
+def _goto_log(e, start, want=("[GOTO] arrived", "[GOTO] blocked", "[GOTO] interrupted"), keys="W"):
+    """Step the policy (PRESS <keys>, dropped during the walk, 2026-12-27) until
+    the walk's end is logged; its [GOTO] and [HAZARD] lines."""
     import time as _time
-    for _ in range(50):
+    text = ""
+    for _ in range(3000):
+        e.command(f"PRESS {keys}")
         text = e.log_path.read_bytes()[start:].decode(errors="replace")
         if any(w in text for w in want):
             break
+    for _ in range(20):                     # the line's flush
+        if any(w in text for w in want):
+            break
         _time.sleep(0.1)
+        text = e.log_path.read_bytes()[start:].decode(errors="replace")
     return [line for line in text.splitlines() if line.startswith(("[GOTO]", "[HAZARD]"))]
 
 
 def test_goto():
     """GOTO x1 y1 x2 y2 ... (2026-12-26): straight lines through the points, the
-    policy without input until the walk ends (the command's decision comes
-    after it): each point logs [GOTO] reached i/n within GOTO_REACH of it, then
-    [GOTO] arrived. A point inside a wall ends it as blocked. Real game, no monsters."""
+    policy's keys dropped until the walk ends; its decisions keep coming
+    (2026-12-27: the driver's lockstep paces the game between them), the state
+    carrying "goto" meanwhile. Each point logs [GOTO] reached i/n within
+    GOTO_REACH of it, then [GOTO] arrived. A point inside a wall ends it as
+    blocked. Real game, no monsters."""
     import math
     import re
     e = Engine(EngineConfig(warp="1 1", extra_args=["--eval"]))
@@ -3187,13 +3197,16 @@ def test_goto():
         pts = [(round(x0 + 64 * math.cos(a)), round(y0 + 64 * math.sin(a))), (x0, y0)]
         start = e.log_path.stat().st_size
         d, _ = e.command("GOTO " + " ".join(f"{x} {y}" for x, y in pts))
+        assert d.get("goto") and d["tics"] <= 1, "the walk under way, the decision right back"
         lines = _goto_log(e, start)
         reached = [tuple(map(int, m)) for m in re.findall(r"\[GOTO\] reached \d/2 at \((-?\d+),(-?\d+)\)", "\n".join(lines))]
         assert len(reached) == 2 and any(l.startswith("[GOTO] arrived") for l in lines), lines
         for (rx, ry), (px, py) in zip(reached, pts):
             assert math.hypot(rx - px, ry - py) <= 16, (reached, pts)
-        assert d["tics"] > 10, "one decision for the whole walk"
-        assert math.hypot(d["x"] - x0, d["y"] - y0) <= 16, "back at the start"
+        # assert d["tics"] > 10, "one decision for the whole walk"   (until 2026-12-27)
+        d, _ = e.command("PRESS")
+        assert not d.get("goto")
+        assert math.hypot(d["x"] - x0, d["y"] - y0) <= 16, "back at the start: the W presses dropped"
 
         start = e.log_path.stat().st_size
         e.command(f"GOTO {round(x0 - 4000 * math.cos(a))} {round(y0 - 4000 * math.sin(a))}")
@@ -3240,7 +3253,9 @@ def test_save_refused_when_unsafe():
         assert sp["ok"]
         ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
         e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
-        e.command("PRESS")
+        # e.command("PRESS")   (until 2026-12-27: the walk was the GOTO's one decision)
+        for _ in range(64):
+            e.command("PRESS")
 
         def save_line():
             start = e.log_path.stat().st_size
@@ -3288,7 +3303,9 @@ def test_goto_interrupt():
         lines = _goto_log(e, start)
         hit = [l for l in lines if l.startswith("[GOTO] interrupted by ")]
         assert hit and not any(l.startswith("[GOTO] arrived") for l in lines), lines
+        # d, _ = e.command("PRESS")
+        # assert d["tics"] == 1, "the policy's decisions are back"   (until 2026-12-27: they never stop now)
         d, _ = e.command("PRESS")
-        assert d["tics"] == 1, "the policy's decisions are back"
+        assert not d.get("goto"), "the walk ended: the policy's keys count again"
     finally:
         e.close()
