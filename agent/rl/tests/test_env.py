@@ -3239,6 +3239,33 @@ def test_goto_hazard_escape():
         e.close()
 
 
+def test_hurt_trapped():
+    """hurt_trapped (the state, drive.py's emergency call since 2026-12-28): on a
+    damaging floor with no walk off it. Real game, Freedoom E1M3: a sealed
+    nukage pit beside the walkway is a trap; a pool with a way off is not."""
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    seen = {}
+    for seed in (0, 1):            # SPOT HURT's pick on this map: a pit, then a pool
+        e = Engine(EngineConfig(iwad=str(wad), warp="1 3", extra_args=["--eval"]))
+        try:
+            e.start()
+            _, ev = e.command(f"SPOT HURT {seed} 0 0 0")
+            sp = [v for v in ev if v.get("event") == "spot"][0]
+            assert sp["ok"]
+            ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
+            e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+            for _ in range(30):
+                d, _ = e.command("PRESS")
+            assert d["hurt_floor"], "on the damaging floor"
+            seen[seed] = d["hurt_trapped"]
+        finally:
+            e.close()
+    assert seen == {0: True, 1: False}, seen
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused

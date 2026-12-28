@@ -54,13 +54,14 @@ The policy calls you when it needs a decision from you:
 - sometimes when it picks up a magic or better item, more often the rarer it is -- every unique, about 2 in 3 sets, 3 in 10 rares, 1 in 7 magics (`CONSULT_LOOT`, `CONSULT_LOOT_RARITY`, `why: loot`); a pickup that doesn't ask stays in the backpack, so open the inventory now and then to catch it;
 - when the player walks over an item and can't pick it up because the backpack is full (`CONSULT_FULL`, `why: full`; once, until the backpack holds fewer items than then);
 - right after an answer of yours that asks for a look (`SURVEY`, `INSPECT` or opening the inventory: `why: survey`, `inspect` or `inventory`);
-- once every command you sent with `CONSULT_ON_DONE` has finished (`why: done`; see Commands).
+- once every command you sent with `CONSULT_ON_DONE` has finished (`why: done`; see Commands);
+- the moment the player lands on a damaging floor with no walk off it, an emergency (`why: trapped`; see Damaging Floors): no safe floor within about 768 units by a walk it can make, up steps of 24 at most. Once each time it gets onto one; never during a `GOTO` walk, but when one ends there.
 
 The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` message naming why it asks and the paths of the recent frames, mapshot and survey frames, followed by the request.
 
 ### The Request
 
-- `why`: `spawn`, `stuck`, `loot`, `full`, `done` (the commands you sent with `CONSULT_ON_DONE` finished), or `survey` / `inventory` / `inspect` (a look you asked for).
+- `why`: `spawn`, `stuck`, `loot`, `full`, `done` (the commands you sent with `CONSULT_ON_DONE` finished), `trapped` (on a damaging floor with no walk off it), or `survey` / `inventory` / `inspect` (a look you asked for).
 - `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small white arrow at the centre pointing up, the current waypoint a green square (see The Mapshot).
 - `recent`: the last 15 seconds of play up to the call, as 4 frames (PNG, about 5 seconds apart), oldest first; the last one is the screen at the moment it asked. Only that one frame at the very start of a run (see Recent Frames).
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula, in the mapshot's own 320x200 pixels.
@@ -75,6 +76,7 @@ The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` m
 - `inspect` (an `inspect` request): the `[INSPECT]` lines of the items you inspected.
 - `gear` (an `inventory`, `loot` or `full` request): the `[GEAR]` lines the game prints as the inventory opens: each equipped slot's item, its durability (`dur N/M`, then `repair C` when it has lost some: its Essence cost to full; see Salvage and Essence), its stats (a gun's `needs N STR`, `DISABLED (needs N STR)` when unmet) and modifiers, then `TOTALS`, your character's stats from gear: STR (see Strength), DEX, VIT, resistances, damage, Defense, leech, crit, AD/AP %, haste; then `[GEAR] ESSENCE N`, your Essence. Then the backpack as text: `[GEAR] backpack N items:` and one `[GEAR] BP <index>: <name> (<tier>) slot <n> <SLOT>` line per item (a consumable says so instead of a slot), with its durability, affixes and modifiers. The index is the one `EQUIP`, `SALVAGE`, `REPAIR` and `INSPECT` take; never read indexes off the screenshot.
 - `death` (the first call after a death): `x`, `y`, where the player died, and `cause`: `damaging floor` (it fell off a path or walked onto one), `killed by <MONSTER>`, `own attack` (a self-hit), or `the level` (a crusher or other level damage). See Death, Respawn and Saves.
+- `trapped` (a `trapped` call): `x`, `y` and `hp` as the player got trapped.
 - `waypoint_moved` (after a `WAYPOINT x y` no walk reaches): `asked`, your point; `route_end`, the reachable spot the route went to instead; `moved`, how far apart they are in map units. Your point may need a key, a switch, a lift, or another way round; or pick another spot.
 
 ### Answering
@@ -268,7 +270,14 @@ Example: the player stands at (1024, -512) in a hall; the door out is to its eas
 
 ### Damaging Floors
 
-Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. A narrow safe path across or beside one is Fine-Grained Navigation. **Emergency: stuck on a damaging floor.** When the player stands on one and hasn't got off on its own (its health falling over several `[POS]` lines on the orange fill), `GOTO` it to the nearest safe floor it can step up to: the floor's damage never stops the walk. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
+Nukage, slime, lava and other hazardous floors hurt the policy for every moment it stands on them. Plan routes that keep to safe floor, even when the safe way is longer. Route across a damaging floor only when there is no other way, and then by the shortest crossing, straight over its narrowest part, never along it. A narrow safe path across or beside one is Fine-Grained Navigation. Judge them from what you see: a solid orange fill on the mapshot, hazardous-looking floors in the recent and survey frames, and in the recent frames the screen's red flashes and the health falling where the policy crossed one. Record each damaging floor you find in the notebook, so later routes avoid it.
+
+**Emergency: stuck on a damaging floor.** When the player stands on one and hasn't got off on its own (its health falling over several `[POS]` lines on the orange fill), `GOTO` it to the nearest safe floor it can step up to: the floor's damage never stops the walk. A `trapped` call is this emergency at its worst: no safe floor within about 768 units that it can step up to, so a `GOTO` can't simply walk it out, since it climbs no more than the policy does. Work it in this order:
+- **Find the mechanism.** Many such pits have a way out built in: a lift, a switch or a door in the pit's wall, or stairs or a ramp at its far end. Look for it in the recent frames, the mapshot (a door or a step line in the pit's wall) and, if you need one, a `SURVEY`.
+- **Walk the player to it with `GOTO`,** ending in front of it (within 64 units, `USE` reach) or on a lift's floor. When the walk ends, the policy works it: it presses switches and opens doors it stands at (see Skills). Set the `WAYPOINT` out of the pit on the next line, so the policy heads up and out once it's open.
+- **No way out.** Rarely, a pit has none. Record it in the notebook as a trap (`trap: nukage pit at (x,y), no way out`), so later routes keep clear of it.
+
+Either way, the fall is a crossing to work (see Fine-Grained Navigation).
 
 ### Reading a Failed Route
 

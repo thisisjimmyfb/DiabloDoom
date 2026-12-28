@@ -210,6 +210,34 @@ def test_consult_full(tmp_path):
     assert c.due(full(True, 40), [], res) == "full"
 
 
+def test_consult_trapped(tmp_path):
+    """An emergency call (2026-12-28, the user's): hurt_trapped turning on asks
+    (why: trapped) ahead of the other triggers, with where and the health in the
+    request; once until it turns off; never during a GOTO walk (a walk that
+    ends trapped asks then); a death drops it."""
+    res = DriveResult(tics=100)
+    on = lambda **k: {"hurt_trapped": True, "x": 5, "y": 6, "hp": 70, **k}
+    c = Consult(tmp_path, full=True)
+    assert c.due({"hurt_trapped": False}, [], res) is None
+    assert c.due(on(backpack_full=True, bp_count=40), [], res) == "trapped", "first of the triggers"
+    assert c.trapped == {"x": 5, "y": 6, "hp": 70}
+    c.trapped = None                              # as ask() leaves it
+    assert c.due(on(), [], res) == "full", "the same fall: no second call"
+    c.full_due = False
+    assert c.due({"hurt_trapped": False}, [], res) is None
+    assert c.due(on(), [], res) == "trapped", "again after it got off"
+
+    c = Consult(tmp_path)
+    assert c.due(on(goto=True), [], res) is None, "the VLM is walking it"
+    assert c.due(on(), [], res) == "trapped", "the walk ended trapped"
+    c = Consult(tmp_path)
+    c.pending = 1
+    c.due(on(), [], res)
+    c.due(on(), [{"event": "death", "x": 0, "y": 0, "cause": "damaging floor"}], res)
+    c.answer()
+    assert c.due(on(dead=True), [], res) is None, "a death drops it"
+
+
 def test_consult_loot_rarity(tmp_path):
     """--consult-loot-rarity: a pickup asks with a chance from its tier's drop
     odds -- the rarest tier always, a commoner tier less often; without it,

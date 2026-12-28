@@ -503,6 +503,11 @@ class Consult:
         # when it ends) and no waypoint or route set (reached or dropped). Once;
         # a death drops it.
         self.on_done = False
+        # Trapped (2026-12-28, the user's): an emergency call (why: trapped) as the
+        # state's hurt_trapped turns on -- a damaging floor with no walk off it
+        # (RL_HurtTrapped) -- outside a GOTO walk; once until it turns off.
+        self.trapped_was = False
+        self.trapped: dict | None = None     # where it was trapped, for the request
         self.spawned = True           # 2026-12-04: every spawn asks (the run's start, a respawn or LOAD after a death)
 
     @classmethod
@@ -516,10 +521,16 @@ class Consult:
         the timer (every > 0), a pickup of tier loot or better (one while a
         request is pending asks once it is answered), a pickup failing on a
         full backpack (full: the state's backpack_full turning on; once until
-        the backpack holds fewer items than at that request). (CONSULT_ON_DONE's
+        the backpack holds fewer items than at that request), and first of all
+        the state's hurt_trapped turning on outside a GOTO walk (2026-12-28: an
+        emergency; once until it turns off, a death drops it). (CONSULT_ON_DONE's
         done call is done_now's, before the policy acts.)"""
         self.struggle.update(d, events, res.tics)
         self.note_death(events)
+        now = bool(d.get("hurt_trapped")) and not d.get("goto") and not d.get("dead")
+        if now and not self.trapped_was:
+            self.trapped = {"x": d.get("x"), "y": d.get("y"), "hp": d.get("hp")}
+        self.trapped_was = now
         if self.full:
             now, count = bool(d.get("backpack_full")), d.get("bp_count")
             if self.full_count is not None and count is not None and count < self.full_count:
@@ -535,6 +546,8 @@ class Consult:
                             and (not self.loot_rarity or self.rng.random() < self.loot_chance(ev["tier"]))]
         if self.pending is not None:
             return None
+        if self.trapped is not None:
+            return "trapped"
         if self.picked:
             return "loot"
         if self.full_due:
@@ -597,6 +610,7 @@ class Consult:
             if ev.get("event") == "death":
                 self.looks["death"] = {"x": ev["x"], "y": ev["y"], "cause": ev["cause"]}
                 self.on_done = False
+                self.trapped = None
 
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
@@ -701,6 +715,8 @@ class Consult:
             req["loot_tiers"], self.picked = self.picked, []    # 2 rare, 3 set, 4 unique
         if why == "full":
             self.full_due, self.full_count = False, d2.get("bp_count", d.get("bp_count"))
+        if why == "trapped":
+            req["trapped"], self.trapped = self.trapped, None
         req.update(self.looks)
         self.looks = {}
         # if engine.cfg.capture_dir:   (every request, until 2026-12-06)
