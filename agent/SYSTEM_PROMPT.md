@@ -117,9 +117,7 @@ Same picture, same scale, same turn as the mapshot, grown to take in every wall 
 
 **The frontier is just outside the mapped rooms.** Space just outside the mapped rooms is space the player has never seen. Only red lines enclose a room: a room bounded by yellow lines is not enclosed, and a yellow line can be crossed.
 
-**A frontier waypoint.** Judge the overview for where the frontier is. Set a waypoint just outside the mapped rooms, but not too close to walls, because that can misroute: convert a pixel just outside the mapped rooms with the `overview_view` rule, and send one `WAYPOINT` there. A frontier waypoint is a guess and can misroute: when it does, simply try again with another spot just outside the mapped rooms. Do not probe by compass direction: a direction means nothing in a maze.
-
-**When the way there risks a fall.** Where the way to the frontier runs beside a damaging floor or a drop, or the policy has already fallen on it, `GOTO` across that stretch instead (see Fine-Grained Navigation), then send the frontier waypoint from the far side.
+**Reaching it.** No point there is known before the player stands in it: reach it by probes from the mapped side (see Probing).
 
 ### Survey Frames
 
@@ -212,25 +210,51 @@ Pick one destination, commit to it, and route the whole way there. When the dest
 - Put points on open floor, about 32 units or more from walls. Never on a floor more than 24 units above the floor the player comes from (it can't step up higher), and not on a damaging floor (it would only have to step off again).
 - To explore a direction, set a waypoint toward the opening you want; the policy turns and walks there itself.
 
+### Probing
+
+Some places no single command can be sent to exactly: unseen space past the frontier has no known point, and a path beside a damaging floor or a drop has no point exact enough to walk it right the first time (see Fine-Grained Navigation). Reach either by probes, each starting where the last one got to: a probe that falls short still tells you exactly how far the way goes, and the next one starts there. Any way of walking can carry a probe, chosen by the ground on the way as anywhere else: `WAYPOINT` or `WAYPOINTS` on safe ground, `GOTO` beside a hazard. The loop is the same for each.
+
+**1. Anchor.** The exact position nearest the target (see Coordinates, Confidence): the player's `state`, a `[POS]` line, a `[GOTO] reached` or `blocked` position, a `route_end`. Beside a hazard it must lie on safe floor.
+
+**2. Aim.** The command's last point, on safe ground past what's in the way:
+- **Past the frontier's edge:** take the bearing from the anchor to the middle of the opening on the overview (a yellow line, a gap in the walls, away from its walls), and put the aim on that bearing past the edge: `x + d·cos a`, `y + d·sin a` (see Coordinates). The bearing points at an opening you see on the map, never at a compass direction, and only places the aim: it is never recorded.
+- **Past a hazard:** the safe floor beyond the stretch; where that is unseen, an aim past the edge as above.
+
+Then the command:
+- **`WAYPOINT`**, the aim alone, 128–256 units past the edge. The game routes it, and when no walk reaches it, goes to the reachable spot nearest it.
+- **`WAYPOINTS`**, when the path matters: your traced points from the anchor, then the aim.
+- **`GOTO`**, beside a hazard: it walks your points exactly, so place them by Fine-Grained Navigation. Into ground you haven't seen, put the aim only 64–128 units past the last exact point, and step further with each probe.
+
+**3. Read how far it got.** The probe's furthest exact position: the aim reached, the `route_end` of a `waypoint_moved`, the last `[GOTO] reached` or `blocked` line, or the next call's `state` and `[POS]` lines. A `GOTO` tells more: where and to which side it left the path (Fine-Grained Navigation, Read the result).
+- **Reached, or `rooms_gained` above 0:** the way moved on. That position is the next anchor.
+- **Closer to the aim than the anchor:** progress. It is the next anchor.
+- **No closer:** this aim is closed from here. For an edge, read the overview again and aim at another point of the same opening, or from another anchor along the edge. For a `GOTO`, refine its points (Fine-Grained Navigation, Refine and record).
+- **A fall** (a `[HAZARD]` line, a death on a damaging floor, a `trapped` call): the way runs past a hazard. From here the probes across that stretch are `GOTO`s, toward the same aim.
+
+**4. Record it** over the notebook's `Last try:` (see The Notebook): the anchor, the command with its points, and how far it got. The next probe works from that one line:
+`Last try: from (x,y): WAYPOINT (x,y) -> route_end (x,y), 90 short of the edge`
+
+**When to stop.** An edge stays open (see The Frontier). A hazard's stretch stays open until 255 failed `GOTO` probes (see Fine-Grained Navigation).
+
 ### Fine-Grained Navigation
 
-The policy wanders a few units either side of the line between your points, more the longer the leg. On open floor that does no harm. On a path beside a drop or a damaging floor, a few units off the line is a fall. There, `GOTO` walks instead of the policy: straight lines through your points, exactly, and the same points always walk the same way. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first set of points is exact. Instead you cross by attempts: each attempt is a `GOTO`, a failure tells you exactly where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
+The policy wanders a few units either side of the line between your points, more the longer the leg. On open floor that does no harm. On a path beside a drop or a damaging floor, a few units off the line is a fall. There, `GOTO` walks instead of the policy: straight lines through your points, exactly, and the same points always walk the same way. A coordinate read off the mapshot is only an estimate, a few units per pixel off at best, so no first set of points is exact. Instead you cross by attempts: each attempt is a `GOTO` probe (see Probing), a failure tells you exactly where it went wrong, and the notebook carries what you learned across deaths, because a fall that kills reloads the last save (see Death, Respawn and Saves).
 
 **When it applies.** After a fall: the player dropped from higher safe ground onto a damaging floor it can't climb back from, and the overview shows no other way on than past that hazard. Where the overview shows a safe way round to the same destination, route that way instead (see Damaging Floors). The game shows a fall as a death whose cause is `damaging floor`, a `trapped` call, or a `[HAZARD]` line during a policy walk. It applies whoever put the player there: your `GOTO` or route, a moved waypoint's route end, or the policy exploring on its own. You don't need to have seen the edge: the fall shows one was there. The path is the safe ground beside it, whatever its shape, and what matters is what leaving it costs, not how wide it is: a walkway 100 to 150 units wide is still a fall when the floor beside it is a pit. Where the overview or mapshot already shows the way running beside orange fill or a drop the policy can't climb back from (brown ledge lines), you may cross it this way before any fall.
 
-Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way to the loop below.
+Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way to the points below. The attempts run the probe loop (see Probing), every probe a `GOTO`: its anchor the last exact position on safe floor, its aim the space past the stretch. What follows is what a `GOTO` probe adds to that loop: preparing the crossing, placing its points, reading its result and refining it.
 
-**1. Locate and prepare.** After a fall, the crossing runs from where the player stands (after a death, the reload position) past the fall to the space beyond it: the notebook's `Destination:`, or, if that never lay across it, the nearest unexplored space past the fall. Its dangerous stretch is the part of that way nearest the fall: the death's `x`, `y`, the `trapped` position, or the `[HAZARD]` position. Every fall at the same stretch, however it came about, is an attempt at the same crossing. The destination stays (see The Notebook): however far the reload lands, route back to the crossing's start rather than switch to another destination. Name the crossing in the notebook (`crossing A: from (x,y) to (x,y)`), with the save it will reload to: the last `[AUTOSAVE] storing … pos=(x,y,z)` line in the game log, or a `SAVE` you sent on safe floor before the crossing. `GOTO` starts from where the player stands, so bring the player to safe floor short of the stretch first: a `WAYPOINT` there with `CONSULT_ON_DONE`, never at the fall's position itself, which lies in the pit. On the `done` call the mapshot is centred on the path: place the points from it (step 2) and send the `GOTO`.
+**Prepare.** After a fall, the crossing runs from where the player stands (after a death, the reload position) past the fall to the space beyond it: the notebook's `Destination:`, or, if that never lay across it, the nearest unexplored space past the fall. Where that space is unseen, the aim of the probe that fell is its far end (see Probing). Its dangerous stretch is the part of that way nearest the fall: the death's `x`, `y`, the `trapped` position, or the `[HAZARD]` position. Every fall at the same stretch, however it came about, is an attempt at the same crossing. The destination stays (see The Notebook): however far the reload lands, route back to the crossing's start rather than switch to another destination. Name the crossing in the notebook (`crossing A: from (x,y) to (x,y)`), with the save it will reload to: the last `[AUTOSAVE] storing … pos=(x,y,z)` line in the game log, or a `SAVE` you sent on safe floor before the crossing. `GOTO` starts from where the player stands, so bring the player to safe floor short of the stretch first: a `WAYPOINT` there with `CONSULT_ON_DONE`, never at the fall's position itself, which lies in the pit. On the `done` call the mapshot is centred on the path: place the points from it (Place the points) and send the `GOTO`.
 
-**2. Place the points.** Start from what the notebook already holds for this crossing: its `Last try:` points, adjusted (step 5), or a proven route. On a first attempt, place them by the mapshot:
+**Place the points.** Start from what the notebook already holds for this crossing: its `Last try:` points, adjusted (Refine and record), or a proven route. On a first attempt, place them by the mapshot:
 - Read each edge of the path straight across, on the mapshot (never the overview), take the midpoint, and convert it with the `map_view` rule. A point within about a quarter of the path's width of its centre line is enough.
 - Put a point at every bend, where the centre line turns. A straight stretch needs no points between: `GOTO` walks it exactly.
 - Start with a point on safe floor before the stretch, lined up with its first leg; end with one on safe floor past it.
 - Any position the game logged on the path (`[GOTO] reached`, `[POS]`) is exact: use it in place of the estimate nearest to it.
 
-**3. Send it.** One `GOTO` line with all the points, from the player's position across to safe floor past the stretch, and `CONSULT_ON_DONE` with no waypoint: the `done` call comes as the walk ends, before the policy moves, with its `[GOTO]` lines in the game log. There, send the `WAYPOINT` onward from the far end, or the next attempt.
+**Send it.** One `GOTO` line with all the points, from the player's position across to safe floor past the stretch, and `CONSULT_ON_DONE` with no waypoint: the `done` call comes as the walk ends, before the policy moves, with its `[GOTO]` lines in the game log. There, read how far it got (Read the result).
 
-**4. Read the result.** On the `done` call (or a spawn call, after a fall that killed), from the `[GOTO]` and `[HAZARD]` lines in the game log:
+**Read the result.** On the `done` call (or a spawn call, after a fall that killed), from the `[GOTO]` and `[HAZARD]` lines in the game log:
 - **Arrived:** it crossed; record it as below (When it crosses).
 - **Where it left the path.** A `[HAZARD] onto damaging floor at (x,y)` during the walk is where it went off, P; a death on a damaging floor gives it too. The leg it failed on runs from the last `[GOTO] reached` point A to the next point B.
 - **Which side.** The sign of `(Bx−Ax)(Py−Ay) − (By−Ay)(Px−Ax)` gives the side: positive means P is to the left of the leg's direction, negative to the right.
@@ -239,16 +263,14 @@ Here the 100–300 spacing and the 32-unit wall margin (Placing Points) give way
 - **Interrupted by a monster:** not a failed crossing. Let the policy fight it: send a `WAYPOINT` back to the last point reached on safe floor (the crossing's start if none was), with `CONSULT_ON_DONE`. The policy fights there and walks to it; on the `done` call, `GOTO` the points still ahead from there.
 - **What held.** Every point reached was walked exactly; `[GOTO] reached` gives each one's position.
 
-**5. Refine and record.** Change one thing per attempt, so the next result tells you whether it helped:
+**Refine and record.** Change one thing per attempt, so the next result tells you whether it helped:
 - keep every point before the failed leg exactly as it was;
 - move the failed leg's points 8 to 16 units away from the side it fell, or add a point at a bend the leg cut across.
 
 Write the attempt over the notebook's `Last try:` line, with its number, the points as sent and its result, so the next attempt starts from it:
 `Last try: crossing A try 3: GOTO … -> [HAZARD] at (x,y) on leg 4–5, to the left`
 
-Then return to step 2.
-
-**When it crosses.** Record one line: `crossing A: proven route GOTO …`. Reuse it whenever the way leads across again, in reverse for the way back.
+**When it crosses.** Record one line: `crossing A: proven route GOTO …`. Reuse it whenever the way leads across again, in reverse for the way back. Then probe on from the far side.
 
 ### Building a Route
 

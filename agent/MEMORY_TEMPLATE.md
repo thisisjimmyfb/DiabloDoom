@@ -7,7 +7,7 @@ DECISIONS AND THEIR RESULTS ONLY — routes, coordinates, rooms. No system, driv
 Last updated: YYYY-MM-DD ~HH:MM PDT
 Save anchor: (x,y) <area>, <level>, <HP>% HP, <kit>.
 Destination: <where the player is heading and why, in words, no coordinates>
-Last try: <the last command sent toward it, with its points> -> <its result>
+Last try: <the last command sent toward it, with its points> -> <how far it got>
 
 ## Notes (YYYY-MM-DD ~HH:MM) — <summary> [newest first]
 - Trail: ...
