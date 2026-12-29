@@ -31,6 +31,7 @@
 #include "doomtype.h"
 
 extern boolean rlenv;
+void RL_LogCorpses(void);             // [CORPSE] lines: the player's corpse, on load and respawn (2026-12-28)
 
 // -rlautosave (2026-12-07): with -rlenv, the game's own autosaves
 // (D_AutoSaveGame: loot pickups, level starts, ...) still run -- the farm

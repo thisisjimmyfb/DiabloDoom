@@ -2348,7 +2348,10 @@ static void cmd_dispatch_one(const char *cmd)
         // Manual respawn after death (requires confirmation).
         // Player stays dead at 0% until this is sent.
         if (P_DoCorpseRespawn())
+        {
             printf("[AGENT] RESPAWN confirmed - player reborn\n");
+            RL_LogCorpses();    // where its gear now lies (2026-12-28)
+        }
         else
             printf("[AGENT] RESPAWN failed - no dead player found (pending_corpse=%p, playerstate=%d)\n",
                    (void *) pending_corpse, players[consoleplayer].playerstate);

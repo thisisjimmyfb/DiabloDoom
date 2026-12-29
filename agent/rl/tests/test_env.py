@@ -3317,6 +3317,55 @@ def test_hurt_trapped():
     assert seen == {0: True, 1: False}, seen
 
 
+def test_corpse_logged():
+    """[CORPSE] (2026-12-28, the user's): where the player's corpse lies, at a respawn
+    and at every load, "in a trap" when it lies on a damaging floor with no walk off
+    it. Real game, no monsters: dying in Freedoom E1M3's sealed nukage pit leaves
+    a trapped corpse, on a damaging floor with a way off a plain one; a save after
+    the respawn logs it again on LOAD."""
+    import re
+    from pathlib import Path
+    wad = Path(__file__).resolve().parents[3] / "wad" / "FreedoomPhase1" / "FREEDOOM1.WAD"
+    if not wad.exists():
+        pytest.skip("needs wad/FreedoomPhase1/FREEDOOM1.WAD")
+    # E1M3's sealed pit; the default map's floor from test_save_refused_when_unsafe, which has a
+    # way off (E1M3's pool with one, SPOT HURT 1, never hurts: hp stays 100)
+    for cfg, seed, trapped in ((dict(iwad=str(wad), warp="1 3"), 0, True), (dict(), 7, False)):
+        e = Engine(EngineConfig(**cfg, extra_args=["--eval"]))
+        try:
+            e.start()
+            _, ev = e.command(f"SPOT HURT {seed} 0 0 0")
+            sp = [v for v in ev if v.get("event") == "spot"][0]
+            ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
+            e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+            for _ in range(5000):
+                d, _ = e.command("PRESS")
+                if d.get("dead"):
+                    break
+            assert d.get("dead"), "the floor killed it"
+            x, y = d["x"], d["y"]
+            start = e.log_path.stat().st_size
+            e.command("RESPAWN")
+            for _ in range(140):            # past SAVE's 3 s since the last hit
+                e.command("PRESS")
+            e.command("SAVE 3")             # drive.py's slot: a plain SAVE writes no world under -rlenv
+            for _ in range(5):
+                e.command("PRESS")
+            assert "[SAVE] Doom savegame written to slot 3" in e.log_path.read_bytes()[start:].decode(errors="replace")
+            e.command("LOAD 3")
+            for _ in range(5):
+                e.command("PRESS")
+            lines = [ln for ln in e.log_path.read_bytes()[start:].decode(errors="replace").splitlines()
+                     if ln.startswith("[CORPSE]")]
+            assert len(lines) >= 2, ("at the respawn and the load", lines)
+            for ln in lines:
+                cx, cy = map(int, re.search(r"at \((-?\d+),(-?\d+)\)", ln).groups())
+                assert abs(cx - x) <= 2 and abs(cy - y) <= 2, (ln, x, y)
+                assert ("in a trap" in ln) == trapped, (seed, ln)
+        finally:
+            e.close()
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused

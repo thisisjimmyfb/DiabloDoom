@@ -3202,6 +3202,28 @@ static boolean RL_HurtTrapped(mobj_t *mo)
     return !out;
 }
 
+// The player's corpse in the game log (2026-12-28, the user's): where it lies, on
+// every level or save load and at a respawn, so the VLM knows a corpse is pending
+// without the notebook keeping it; "in a trap" when it lies on a damaging floor
+// with no walk off it (RL_HurtTrapped), where going back for it only dies again.
+void RL_LogCorpses(void)
+{
+    thinker_t *th;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        mobj_t *mo;
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+            continue;
+        mo = (mobj_t *) th;
+        if (!mo->is_player_corpse)
+            continue;
+        printf("[CORPSE] your gear lies on your corpse at (%d,%d)%s\n",
+               mo->x >> FRACBITS, mo->y >> FRACBITS,
+               rlenv && RL_HurtTrapped(mo) ? ", in a trap: a damaging floor with no walk off it" : "");
+        fflush(stdout);
+    }
+}
+
 // A "hurt_floor" event every tic the player stands on a damaging floor
 // (2026-12-04; P_PlayerInSpecialSector, so landed, as the game's own damage
 // rule): the env's per-tic penalty. The damage itself lands one tic in 32.
