@@ -805,9 +805,10 @@ ends as arrived, blocked (no progress, or a leg not reached in its time) or
 no way past enemies, while a damaging floor never does (a way off one). The
 walk is one command: no decision until it ends, like `WAIT`. Under drive.py
 the engine keeps 35 tics a second itself (`-rlrealtime`, 2026-12-28), every
-command included; training passes nothing and runs as fast as it can. drive.py
-runs an answer's commands after its consult resumes and the map has shown
-(`MAP`, then `WAIT`), looks excepted, so a walk plays in the scene. The
+command included; training passes nothing and runs as fast as it can. An
+answer resumes its consult first and shows the map (`MAP`, then `WAIT`; not
+over an open inventory), then drive.py runs its commands in order, looks
+included, so a walk plays in the scene. The
 pathfinding GOTO described in the older sections below is gone.
 
 **Navigation awareness:** the agent drives from

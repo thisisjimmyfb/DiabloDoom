@@ -284,8 +284,9 @@ def test_struggle():
 def test_consult_freeze(tmp_path, checkpoint):
     """drive.py with --consult-dir: a spawn request first (2026-12-04), then a timer request (the recent frames, the
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives
-    in the inbox, the VLM's commands before it. An answer with SURVEY, INSPECT or INVENTORY (opening it)
-    gets a request of its own at once, still frozen, with the frames or the
+    in the inbox, the VLM's commands before it. An answer resumes the game first (2026-12-28, the user's), the
+    automap shown unless the inventory is open, then its lines run in order; one with SURVEY, INSPECT or
+    INVENTORY (opening it) gets a request of its own at its RESUME, with the frames or the
     [INSPECT] lines; a plain answer closes an open inventory and drives on. An answer headed ANSWER <id>
     for a request not open is dropped whole (2026-12-09)."""
     consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
@@ -327,7 +328,8 @@ def test_consult_freeze(tmp_path, checkpoint):
         assert (consult / "request-2.answered").exists() and req["why"] == "survey"
         assert len(req["survey"]) == 36 and all(Path(f).exists() for f in req["survey"]), "the spin's frames, in turn order"
         assert req["recent"] and "screenshot" not in req, "the recent frames replace the screenshot"
-        assert req["state"]["game_seconds"] < 3 + 3, "still frozen: the look didn't resume play"
+        # assert req["state"]["game_seconds"] < 3 + 3, "still frozen: the look didn't resume play"   (until 2026-12-28)
+        assert req["state"]["game_seconds"] < 3 + 6, "the look ran in play, the map's 2 s and the spin's second"
         inbox.write_text("INVENTORY\nRESUME\n")                  # opening the inventory is a look too (2026-12-04)
         req = next_request(4)
         assert req["why"] == "inventory" and req["inventory"] is True

@@ -28,12 +28,13 @@
   backpack, 2026-12-11; every spawn, the run's start and each
   respawn or LOAD after a death, 2026-12-04), the screen and the automap (MAPSHOT) are
   saved and a numbered request written into --consult-dir, and the driver
-  freezes -- the game waits -- until the inbox says RESUME, the VLM's commands
-  before it (headed ANSWER <id> since 2026-12-09: a batch for a request not open is
-  dropped). An answer that SURVEYs or INSPECTs is followed at once by another
-  request with what the look showed (2026-12-03), still frozen. Once answered, the
-  automap is up for --consult-map game seconds (2 by default, 2026-12-20), the player
-  standing still, then the policy drives on. doom_loop.sh --subagent drive_loop hands requests to the VLM and
+  freezes -- the game waits -- until the VLM's answer comes into the inbox (headed
+  ANSWER <id> since 2026-12-09: a batch for a request not open is dropped; RESUME
+  ends it). An answer resumes the game first (2026-12-28): the automap up for
+  --consult-map game seconds (2 by default, 2026-12-20; not over an open inventory),
+  the player standing still, then its commands in order, looks too. One that
+  SURVEYs or INSPECTs is followed at its RESUME by another request with what the
+  look showed (2026-12-03); otherwise the policy drives on. doom_loop.sh --subagent drive_loop hands requests to the VLM and
   its commands back.
 
 As a script it is the farm's driver: it launches the game under -rlenv (or
@@ -93,7 +94,7 @@ MAX_DROPPED = 20      # policy steps in combat before giving up (EnvConfig.max_c
 EXIT_REACHED = 3      # the script's exit code when the policy reached the level's exit (doom_loop.sh ends its run)
 GAME_QUIT = 4         # ... when the game was quit (the player closed it; doom_loop.sh ends its run, no relaunch)
 GAME_ERROR = 5        # ... when the game crashed or stopped answering (the only stop doom_loop.sh relaunches)
-LOOKS = ("SURVEY", "INSPECT", "INVENTORY")   # answer commands run in place, while frozen: their call is the follow-up
+# LOOKS = ("SURVEY", "INSPECT", "INVENTORY")   (run in place while frozen, the rest held, until 2026-12-28)
 WAIT_TICS = 70        # the game's WAIT beat (CMD_WAIT_TICS, t_turn.c)
 SAVE_SLOT = 3         # the driver's save slot: a plain Doom savegame (SAVE 0 writes nothing under -rlenv)
 # AUTO_SLOT = 0       (auto slot 1, until 2026-12-07)
@@ -451,8 +452,8 @@ class Consult:
     driver are marked answered (stale) at start.
 
     A look the VLM asks for (2026-12-03) is a consult of its own: an answer that
-    SURVEYs, INSPECTs or opens the inventory (2026-12-04) is followed at once,
-    still frozen, by a request with what it showed -- survey, the 36 frames
+    SURVEYs, INSPECTs or opens the inventory (2026-12-04) is followed at its
+    RESUME (once its commands have run, the game ticking, 2026-12-28) by a request with what it showed -- survey, the 36 frames
     survey-<n>_NN_AAAdeg.png in turn order; inspect, the [INSPECT] lines; gear, the [GEAR] lines of an INVENTORY opened;
     inventory, true (the last recent frame shows the backpack) -- instead of resuming
     (note_look, then ask)."""
@@ -873,8 +874,62 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
     t_start = time.monotonic()
     t_wall = t_start                  # the run's start (res.timing["wall"]); t_start moves with lockstep's pauses
     dropping = False                  # inside an ANSWER batch for a request not open, through its RESUME
-    held: list[str] = []              # an answer's lines but its looks, until the RESUME that drives on
-    after_resume: list[str] = []      # those lines, run once the consult has resumed and the map shown
+    # held / after_resume: an answer's lines held until its RESUME (2026-12-28, a day): the game resumes first now
+    answering = None                  # the request whose answer is running, the game resumed, until its RESUME
+    looked: list[str] = []            # the looks the running answer asked for (SURVEY, INSPECT, INVENTORY)
+    mapped = False                    # the running answer's automap shown
+
+    def resume(n: int) -> None:
+        """An answer opens (2026-12-28, the user's: RESUME first, then MAP and WAIT,
+        then the VLM's lines in order, looks too, the game ticking): request n
+        answered, the frozen time booked, the automap shown unless the inventory
+        covers it (then at the answer's end, once it is closed)."""
+        nonlocal d, obs, frozen_at, t_start, answering, looked, mapped
+        answering, looked, mapped = n, [], False
+        log(f"[drive] consult {n} answered; driving on")
+        if engine.cfg.capture_dir:
+            d, _ = _latest(engine, *engine.command("REPLAYSKIP 0"))
+        if frozen_at is not None:
+            res.timing["frozen"] += time.monotonic() - frozen_at
+            if cfg.lockstep:
+                t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
+        frozen_at = None
+        if not d.get("inventory"):
+            show_map()
+
+    def show_map() -> None:
+        nonlocal d, obs, mapped
+        mapped = True
+        if cfg.consult_map > 0:
+            t0_map = res.tics
+            # d = _show_map(engine, d, res, cfg.consult_map)   (its events dropped, until 2026-12-28)
+            d, map_events = _show_map(engine, d, res, cfg.consult_map)
+            if consult is not None:
+                consult.note_route(map_events)    # a death under the map reaches the next request
+            log(f"[drive] the automap shown {res.tics - t0_map} tics")
+            obs = obs_maker.push()
+
+    def answer_end() -> None:
+        """The answer's RESUME: a look asked for brings its own consult now, the
+        game frozen again; otherwise an open inventory closes and the policy drives on."""
+        nonlocal d, obs, frozen_at, answering
+        n, answering = answering, None
+        if looked:
+            why = "+".join(k for k in ("survey", "inventory", "inspect") if k in consult.looks)
+            if why:
+                d = consult.ask(engine, d, res, why)
+                obs = obs_maker.push()
+                frozen_at = time.monotonic()
+                log(f"[drive] consult {n} answered with a look; consult {consult.pending} ({why})")
+                return
+        if d.get("inventory"):                   # never drive with the character screen up
+            # WAIT holds the close for its fixed 2 s beat with the
+            # inventory on screen, so the replay shows it.
+            d, _ = _latest(engine, *engine.command("WAIT"))
+            log("[drive] closing the inventory left open")
+            d, _ = _latest(engine, *engine.command("INVENTORY"))
+        if not mapped:
+            show_map()
 
     (engine.workdir / "doomshots").mkdir(exist_ok=True)   # SURVEY's frames (the game writes there, never makes it)
     try:
@@ -882,9 +937,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if stop is not None and stop():
                 res.why = "stopped"
                 break
-            # outside = inbox.take() if inbox else []   (until 2026-12-28)
-            outside = after_resume + (inbox.take() if inbox else [])
-            after_resume = []
+            outside = inbox.take() if inbox else []
             if "QUIT" in outside:
                 outside = outside[:outside.index("QUIT")]
                 quitting = True
@@ -899,53 +952,24 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     if dropping:
                         log(f"[drive] dropped an answer to request {want}: "
                             + (f"request {consult.pending} is open" if consult is not None and consult.pending is not None else "none is open"))
-                    continue
+                        continue
                 if dropping:
                     dropping = line.split()[0] != "RESUME"
                     continue
-                # An answer's lines run after its RESUME (2026-12-28, the user's): the
-                # consult resumes, the map shows, then they play in order in the scene.
-                # Looks run in place: their call comes while still frozen.
-                if (consult is not None and consult.pending is not None
-                        and line.split()[0] not in ("RESUME",) + LOOKS):
-                    held.append(line)
+                # The answer opens with the game resumed (2026-12-28, the user's): its
+                # header, or its first line when it comes unheaded.
+                if consult is not None and consult.pending is not None and answering is None:
+                    resume(consult.answer())
+                    if line.split()[0] == "ANSWER":
+                        continue
+                if line.split()[0] == "ANSWER":
                     continue
                 if consult is not None and consult.note_line(line):
                     log(f"[drive] inbox: {line} (a call once the destination is reached)")
                     continue
                 if line.split()[0] == "RESUME":
-                    n = consult.answer() if consult is not None else None
-                    if n is not None and consult.looks:          # a look asked for: its own consult, still frozen
-                        # why = "+".join(k for k in ("survey", "inspect") if k in consult.looks)   (until 2026-12-04)
-                        why = "+".join(k for k in ("survey", "inventory", "inspect") if k in consult.looks)
-                        d = consult.ask(engine, d, res, why)
-                        obs = obs_maker.push()
-                        log(f"[drive] consult {n} answered with a look; consult {consult.pending} ({why})")
-                        continue
-                    if n is not None:
-                        log(f"[drive] consult {n} answered; driving on")
-                        if engine.cfg.capture_dir:
-                            d, _ = _latest(engine, *engine.command("REPLAYSKIP 0"))
-                        if d.get("inventory"):                   # never drive with the character screen up
-                            # WAIT holds the close for its fixed 2 s beat with the
-                            # inventory on screen, so the replay shows it.
-                            d, _ = _latest(engine, *engine.command("WAIT"))
-                            log("[drive] closing the inventory left open")
-                            d, _ = _latest(engine, *engine.command("INVENTORY"))
-                        if frozen_at is not None:
-                            res.timing["frozen"] += time.monotonic() - frozen_at
-                            if cfg.lockstep:
-                                t_start += time.monotonic() - frozen_at    # the pause isn't game time to catch up
-                        frozen_at = None
-                        if cfg.consult_map > 0:
-                            t0_map = res.tics
-                            # d = _show_map(engine, d, res, cfg.consult_map)   (its events dropped, until 2026-12-28)
-                            d, map_events = _show_map(engine, d, res, cfg.consult_map)
-                            if consult is not None:
-                                consult.note_route(map_events)    # a death under the map reaches the next request
-                            log(f"[drive] the automap shown {res.tics - t0_map} tics")
-                            obs = obs_maker.push()
-                        after_resume, held = held, []
+                    if answering is not None:
+                        answer_end()
                     continue
                 if line in ("SAVE", "SAVE 0"):
                     line = f"SAVE {SAVE_SLOT}"
@@ -953,7 +977,9 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 log(f"[drive] inbox: {line}")
                 res.inbox += 1
                 res.reloads += line.split()[0] in ("LOAD", "RESPAWN")
-                looking = consult is not None and consult.pending is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
+                looking = answering is not None and line.split()[0] in ("SURVEY", "INSPECT", "INVENTORY")
+                if looking:
+                    looked.append(line.split()[0])
                 log_from = engine.log_path.stat().st_size if looking else 0
                 d, events = _latest(engine, *engine.command(line))
                 # The walk's tics: GOTO's one decision comes when it ends (2026-12-26; from
@@ -977,10 +1003,11 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             if quitting:
                 res.why = "QUIT"
                 break
-            if after_resume:
-                continue              # the resumed answer's lines run first
             if consult is not None and consult.pending is not None:
                 time.sleep(0.1)       # frozen: the game waits for the VLM's answer
+                continue
+            if answering is not None:
+                time.sleep(0.05)      # the answer's lines still coming: its RESUME ends it
                 continue
             if consult is not None and consult.spawned and not d.get("dead"):
                 consult.spawned = False
