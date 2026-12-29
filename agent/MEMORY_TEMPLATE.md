@@ -6,6 +6,8 @@ DECISIONS AND THEIR RESULTS ONLY — routes, coordinates, rooms, leads. No syste
 
 Last updated: YYYY-MM-DD ~HH:MM PDT
 Save anchor: (x,y) <area>, <level>, <HP>% HP, <kit>. No corpse pending. / Corpse pending at (x,y).
+Destination: <where the player is heading and why, in words, no coordinates>
+Last try: <the last command sent toward it, with its points> -> <its result>
 
 ## Open leads [top first]
 

@@ -11,6 +11,8 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 
 ## Exploration
 
+**Keep the destination you hold** (the notebook's `Destination:`; System: The Notebook), and try again toward it after a death or any failure. Pick a new one only when none is held, or evidence changes it.
+
 **Pick the destination that does the most for the level, in this order,** reading the overview (System: The Overview), and route the whole way there (System: Long Routes):
 
 1. **A key.** A key you have seen (System: Game Log Lines) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all: route onto it at once.
@@ -23,7 +25,7 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 - **Placing a key waypoint.** You don't need a precise estimate: estimate the key's position from your own (System: Coordinates), send a point onto it, and correct it at the next request from your new position if the key is still there. Iterative correction beats one-shot precision.
 - **Enemies.** The policy fights on its own (System: Skills). Route it around a big group when there's another way (System: Limits), and send it back on its way once the fight is over.
 - **Persevere through danger.** A death on a damaging floor or a drop never writes a stretch off. When the overview shows unexplored space past it and no other mapped way reaching that space, the stretch is the way on: work it as a crossing (see Ledge paths), attempt after attempt, until the player is through.
-- **Ledge paths.** When the way on runs along a path beside a damaging floor or a drop, where drifting off costs a fall, or after any fall (System: Fine-Grained Navigation, When it applies), cross it by `GOTO` attempts (System: Fine-Grained Navigation) until the player reaches the space beyond. Before the first attempt, SAVE on safe floor near its start when your health allows (see Saving), so a fatal fall reloads close by. Allow up to 255 attempts per crossing. After the 255th failure, record the crossing as unsolved, work another destination, and come back to it later.
+- **Ledge paths.** When the way on runs along a path beside a damaging floor or a drop, where drifting off costs a fall, or after any fall (System: Fine-Grained Navigation, When it applies), cross it by `GOTO` attempts (System: Fine-Grained Navigation) until the player reaches the space beyond. Before the first attempt, SAVE on safe floor near its start when your health allows (see Saving), so a fatal fall reloads close by. Allow up to 255 attempts per crossing; only a `GOTO` attempt counts, not a policy walk that fell. Until the 255th failed `GOTO`, the crossing is open, never unsolved. After it, record the crossing as unsolved, work another destination, and come back to it later.
 - **Losing health.** If a consult shows the policy losing a fight or low on health, route it back to a safer room and to a health pickup (System: Skills), so it can regroup before going on.
 - **Stuck on a damaging floor.** If a consult finds the player still on a damaging floor, losing health, get it off with `GOTO` first, even before corpse recovery (System: Damaging Floors).
 
