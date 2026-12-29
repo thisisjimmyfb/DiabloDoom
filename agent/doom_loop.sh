@@ -648,7 +648,7 @@ pending_request() {
 # A consult request (its number) as a plain-language call for help: why it
 # asks and where its recent frames, mapshot and survey frames are.
 consult_message() {
-    python3 - "$CONSULT_DIR/request-$1.json" <<'PY'
+    python3 - "$CONSULT_DIR/request-$1.json" "${NOTEBOOK:-$HOME/workspace/MEMORY.md}" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
 why = {"stuck": "the policy is stuck (no new room, no waypoint progress)", "loot": "the policy picked up a rare or better item",
@@ -665,6 +665,15 @@ if r.get("overview"):
 if r.get("survey"):
     print(f"  survey:     {len(r['survey'])} frames, {r['survey'][0]} ...")
 print(f"  request:    {sys.argv[1]}")
+# The notebook with every call (2026-12-28, the user's): its destination, last try and
+# notes in front of each decision, not only at a run's first request.
+try:
+    notebook = open(sys.argv[2], encoding="utf-8", errors="replace").read().rstrip()
+except OSError:
+    notebook = ""
+if notebook:
+    print(f"NOTEBOOK ({sys.argv[2]}):")
+    print(notebook)
 PY
 }
 
