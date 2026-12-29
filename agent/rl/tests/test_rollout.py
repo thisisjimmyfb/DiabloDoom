@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from env import ACTIONS, KEYS
+from env import N_ACTIONS
 from rollout import eval_delta_lines, sample_group_options
 from model import DEFAULT_OBS_FRAMES, WARMUP_ACTIONS
 
@@ -25,7 +25,8 @@ def test_group_starts_shared():
 
 def test_warmup_moves_only():
     """Warm-up actions never fire."""
-    assert not any(ACTIONS[a].endswith("CTRL") for a in WARMUP_ACTIONS)
+    from env.env import fires
+    assert not any(fires(a) for a in WARMUP_ACTIONS)
     # assert len(WARMUP_ACTIONS) == len(ACTIONS) - 1 - 27   (a count; the USE combos, 2026-11-29, changed it)
     opts = sample_group_options(np.random.default_rng(0), 20, 1, [], warmup_max=40)
     assert all(a in WARMUP_ACTIONS for o in opts for a in o["warmup"])
@@ -87,33 +88,31 @@ def test_reward_back():
     assert r["len"] == 4 and r["rew"] == [7.0, 1.0, 1.0, 1.0], r["rew"]
     assert r["rew_immediate"] == [6.0, 0.0, 0.0, 0.0] and r["step_terms"][0] == {"proj": 6.0}
     assert r["terms"] == {"proj": 6.0} and r["ret"] == 10.0
-    assert len(r["logits"]) == r["len"] and len(r["logits"][0]) == len(KEYS)   # the exact KLs' (2026-12-19)
+    assert len(r["logits"]) == r["len"] and len(r["logits"][0]) == N_ACTIONS   # the exact KLs' (2026-12-19)
 
 
-def test_keys_to_actions():
-    """The per-key head (2026-11-28): opposite keys cancel, USE goes with the PRESS keys in one batch line (2026-11-29) and
-    still fires, turns and uses as the env scores it, and the keys survive packing for the batch;
-    at temperature 0 a key is on when its chance is over half."""
+def test_actions():
+    """The policy's actions (2026-12-28; keys folded into a table before): a decision is a
+    packed int; opposite actions cancel, USE goes with the movement in one batch line,
+    and a decision fires, turns and uses as the env scores it; packing round-trips;
+    at temperature 0 an action is on when its chance is over half."""
     import torch
-    from env import KEYS
-    from model import keys_to_actions, pack_keys, unpack_keys
-    from rollout import pick_keys
-
-    def act(*on):
-        return ACTIONS[int(keys_to_actions(torch.tensor([[float(k in on) for k in KEYS]]))[0])]
-    assert act() == "PRESS" and act("W") == "PRESS W" and act("W", "S") == "PRESS"
-    assert act("S", "A", "R", "CTRL") == "PRESS SAR CTRL" and act("A", "D", "L") == "PRESS L"
-    # assert act("W", "USE", "CTRL") == "USE" and act("USE", "CONSULT") == "CONSULT"   (USE alone, before 2026-11-29)
-    # assert act("USE") == "USE" and act("USE", "CONSULT") == "CONSULT"   (CONSULT removed 2026-11-30)
-    assert act("USE") == "USE"
-    assert act("W", "L", "USE", "CTRL") == "PRESS WL CTRL;USE" and act("W", "S", "USE") == "USE"
-    from env.env import FIRES, ORBITS, TURNS, USES
-    i = ACTIONS.index
-    assert i("PRESS WL CTRL;USE") in FIRES & TURNS & USES and i("PRESS AR;USE") in ORBITS - FIRES
-    assert i("PRESS S;USE") in USES - TURNS and i("PRESS WL CTRL") not in USES
-    k = torch.bernoulli(torch.full((64, len(KEYS)), 0.5))
-    assert torch.equal(unpack_keys(pack_keys(k)), k)
-    assert pick_keys(torch.tensor([[2.0, -2.0] * 4 + [0.5]]), 0).tolist() == [[1.0, 0.0] * 4 + [1.0]]
+    from env import action, command
+    from env.env import fires, orbits, turns, uses
+    from model import pack_actions, unpack_actions
+    from rollout import pick_actions
+    assert command(action()) == "PRESS" and command(action("FORWARD")) == "PRESS W"
+    assert command(action("FORWARD", "BACK")) == "PRESS"
+    assert command(action("BACK", "STRAFE_LEFT", "TURN_RIGHT", "FIRE")) == "PRESS SAR CTRL"
+    assert command(action("STRAFE_LEFT", "STRAFE_RIGHT", "TURN_LEFT")) == "PRESS L"
+    assert command(action("USE")) == "USE" and command(action("FORWARD", "BACK", "USE")) == "USE"
+    a = action("FORWARD", "TURN_LEFT", "USE", "FIRE")
+    assert command(a) == "PRESS WL CTRL;USE" and fires(a) and turns(a) and uses(a)
+    assert orbits(action("STRAFE_LEFT", "TURN_RIGHT", "USE")) and not fires(action("STRAFE_LEFT", "TURN_RIGHT"))
+    assert not turns(action("TURN_LEFT", "TURN_RIGHT")) and not uses(action("FORWARD", "FIRE"))
+    k = torch.bernoulli(torch.full((64, N_ACTIONS), 0.5))
+    assert torch.equal(unpack_actions(pack_actions(k)), k)
+    assert pick_actions(torch.tensor([[2.0, -2.0] * 4]), 0).tolist() == [[1.0, 0.0] * 4]
 
 
 def test_heldout_eval_seeds(monkeypatch):

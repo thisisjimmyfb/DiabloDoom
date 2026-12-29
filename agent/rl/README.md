@@ -35,13 +35,13 @@ from this directory: `.venv/bin/python training/train.py`, `./train.sh`.
 
 ```python
 import gymnasium as gym
-from env import EnvConfig, EngineConfig  # registers DiabloDoom-v0
+from env import EnvConfig, EngineConfig, action  # registers DiabloDoom-v0
 
 game = gym.make("DiabloDoom-v0", config=EnvConfig(
     engine=EngineConfig(warp="1 1", skill=2),
 ))
 obs, info = game.reset(options={"slot": 5, "seed": 17, "group": 0})
-obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward for one tic
+obs, reward, terminated, truncated, info = game.step(action("FORWARD"))   # run forward for one tic
 ```
 
 - **Observation:** `uint8 (8, 80, 128)`, the last 4 decision frames, each
@@ -50,19 +50,16 @@ obs, reward, terminated, truncated, info = game.step(9)   # PRESS W: run forward
   each output pixel's area, log-coded near-bright (`env.obs.depth_code`).
   Needs an engine with `-shm` version 2; a checkpoint records it
   (`obs_depth`), and a resumed run keeps its own.
-- **Actions:** `Discrete(108)` (109 with CONSULT, until 2026-11-30), one decision every game tic, see
-  `env.ACTIONS`: `PRESS <keys>`, the keys held for the next tic, in every
-  combination of one key or none from each pair (W/S run forward/back, A/D
-  strafe, L/R turn about 7° a tic; `PRESS` alone holds nothing), each without
-  and with `CTRL`, the fire key; then `USE`; then (2026-11-29)
-  each `PRESS` action with `;USE`, held keys and USE in the same tic. The
-  policy picks keys, not actions (the per-key head, 2026-11-28): an on/off for
-  each of `env.KEYS` (W, S, A, D, L, R, CTRL, USE), and
-  `model.keys_to_actions` maps them to the action sent: W+S, A+D and L+R
-  cancel as held keys do, USE goes with the
-  other keys (until 2026-11-29 it overrode them, throwing away the step's
-  movement and shot, and its share crept to about 20% of drill steps). So a
-  lesson about one key, such as when to fire, holds whatever the others do.
+- **Actions:** eight, `env.ACTIONS` (2026-12-28; until then 8 keys folded into a
+  108-entry table of `PRESS` strings): `FORWARD`, `BACK`, `STRAFE_LEFT`,
+  `STRAFE_RIGHT`, `TURN_LEFT`, `TURN_RIGHT`, `FIRE`, `USE`. One decision every
+  game tic turns each on or off for the next tic (the per-action head,
+  2026-11-28): one int, bit i `ACTIONS[i]` (`env.action("FORWARD", "FIRE")`,
+  `Discrete(256)`). Opposite actions cancel, as held keys do; USE goes with the
+  movement (until 2026-11-29 it overrode it, throwing away the step's movement
+  and shot, and its share crept to about 20% of drill steps); `env.command`
+  gives the engine's `PRESS` line. So a lesson about one action, such as when
+  to fire, holds whatever the others do.
   The engine's multi-tic commands (`WALK`, `GOTO`, the 45° `TURNL`/`TURNR`,
   ...) stay for the farm driver; training never shows the automap. In turn-based
   combat (`-turnbased` only) every action is dropped: no command is sent, no
@@ -594,7 +591,7 @@ gained, and the end of the drive prints its stats:
 [eval]   sectors gained +5 (12.9 a minute), exit no, died no
 [eval]   health 100 -> 100, keys none, distance 3054 units (131 a second)
 [eval]   forward 36%  back 26%  strafe 72%  turn L 31%  turn R 39%  fire 4%  idle 2%  USE 0
-[eval]   top actions: PRESS DR 8%, PRESS WA 7%, PRESS AR 6%, PRESS WAR 5%, PRESS WAL 5%
+[eval]   top actions: STRAFE_RIGHT+TURN_RIGHT 8%, FORWARD+STRAFE_LEFT 7%, STRAFE_LEFT+TURN_RIGHT 6%, FORWARD+STRAFE_LEFT+TURN_RIGHT 5%, FORWARD+STRAFE_LEFT+TURN_LEFT 5%
 ```
 
 Differences from training: `-rldrive` keeps normal play's on-screen `CMD`

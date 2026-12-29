@@ -167,7 +167,7 @@ def test_frontier_start(monkeypatch):
     reset from it puts the player at that rollout's end position; the map
     start is in slot 4 before, and again once the frontier is cleared."""
     monkeypatch.setattr("model.Frontier._safe", staticmethod(lambda state: True))   # the walker gets hurt and hunted on E1M1
-    from env import ACTIONS
+    from env import action
     from env.vector import GroupVecEnv
     from model import FRONTIER_SLOT, Frontier, make_env
     import functools
@@ -181,7 +181,7 @@ def test_frontier_start(monkeypatch):
         starts = [i["state"]["sectors"] for i in infos]
         assert all(i["slot"] == FRONTIER_SLOT for i in infos), "the map start is slot 4 too"
         start = (infos[0]["state"]["x"], infos[0]["state"]["y"])
-        walk, turn = ACTIONS.index("PRESS W"), ACTIONS.index("PRESS L")
+        walk, turn = action("FORWARD"), action("TURN_LEFT")
         recs, ends, active = [], [None, None], [0, 1]
         rets = [0.0, 0.0]
         while active:                    # env 0 walks, env 1 turns in place

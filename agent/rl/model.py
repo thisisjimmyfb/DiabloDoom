@@ -18,15 +18,17 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from env import ACTIONS, KEYS  # noqa: E402
-from env.env import N_MOVE, USE, USE_PRESS  # noqa: E402
+from env import ACTIONS, N_ACTIONS, action  # noqa: E402
+from env.env import net  # noqa: E402
 
 # Warm-up uses movement only (no CONSULT, no fire: 2026-11-18), each action held for
 # WARMUP_HOLD tics (decisions are per tic: single random tics would
 # barely move the player).
 # WARMUP_ACTIONS = [i for i in range(len(ACTIONS)) if i != CONSULT and not ACTIONS[i].endswith("CTRL")]   (before USE combined, 2026-11-29)
 # WARMUP_ACTIONS = [i for i in range(CONSULT) if not ACTIONS[i].endswith("CTRL")]   (CONSULT removed 2026-11-30)
-WARMUP_ACTIONS = [i for i in range(USE + 1) if not ACTIONS[i].endswith("CTRL")]
+# WARMUP_ACTIONS = [i for i in range(USE + 1) if not ACTIONS[i].endswith("CTRL")]   (old ACTIONS indices, until 2026-12-28)
+# The same 28 decisions: every movement (each opposite pair one way, the other or neither), and USE alone.
+WARMUP_ACTIONS = sorted({net(a) for a in range(1 << N_ACTIONS) if not a & action("FIRE", "USE")}) + [action("USE")]
 WARMUP_HOLD = 15
 N_PRIV = 2  # privileged critic inputs: HP/100, exit path distance (SPEC.md §6)
 N_GUNS = 9  # the auxiliary gun head's classes (2026-11-28): weapontype_t 0..8, env.GUN_NAMES
@@ -287,75 +289,62 @@ def checkpoint_obs_map(ckpt: dict) -> bool:
 
 
 FIRE_PRIOR = 0.1
-N_KEYS = len(KEYS)
-MAX_ENT = N_KEYS * float(np.log(2))   # every key a coin flip (ln len(ACTIONS) before 2026-11-28)
-_K = {k: i for i, k in enumerate(KEYS)}
-# Keys masked off (2026-11-30): their logit pinned to MASK_LOGIT in Policy.forward,
+MAX_ENT = N_ACTIONS * float(np.log(2))   # every action a coin flip (ln of the old table's 108 before 2026-11-28)
+_A = {a: i for i, a in enumerate(ACTIONS)}
+# Actions masked off (2026-11-30): their logit pinned to MASK_LOGIT in Policy.forward,
 # so they are never pressed (sigmoid ~1e-13) and every user of the logits -- sampling,
 # the learner's log-probabilities, entropy, KL, eval -- sees the same distribution; no
 # gradient reaches them. CONSULT was, until it left KEYS at the fresh start (2026-11-30).
 # MASKED_KEYS = ("CONSULT",)
-MASKED_KEYS: tuple = ()
+MASKED_ACTIONS: tuple = ()
 MASK_LOGIT = -30.0
 
 
-def key_dist(logits: torch.Tensor) -> torch.distributions.Bernoulli:
-    """The policy's action distribution (2026-11-28): one independent
-    on/off per key (KEYS); a sample's log-probability and entropy are the
-    sums over its keys (key_logp, key_entropy)."""
+def action_dist(logits: torch.Tensor) -> torch.distributions.Bernoulli:
+    """The policy's distribution (2026-11-28): one independent on/off per
+    action (ACTIONS); a sample's log-probability and entropy are the sums
+    over its actions (action_logp, action_entropy)."""
     return torch.distributions.Bernoulli(logits=logits.float())
 
 
-def key_logp(logits: torch.Tensor, keys: torch.Tensor) -> torch.Tensor:
-    return key_dist(logits).log_prob(keys.float()).sum(-1)
+def action_logp(logits: torch.Tensor, acts: torch.Tensor) -> torch.Tensor:
+    return action_dist(logits).log_prob(acts.float()).sum(-1)
 
 
-def key_entropy(logits: torch.Tensor) -> torch.Tensor:
-    return key_dist(logits).entropy().sum(-1)
+def action_entropy(logits: torch.Tensor) -> torch.Tensor:
+    return action_dist(logits).entropy().sum(-1)
 
 
-def key_kl(old: torch.Tensor, new: torch.Tensor) -> torch.Tensor:
-    """KL(old || new) between two per-key distributions, exactly (2026-12-19, the user's: not a
-    sampled estimate): the keys are independent, so the sum of each key's Bernoulli KL, from
-    the logits (log-sigmoids: no overflow at large logits). [..., N_KEYS] -> [...]."""
+def action_kl(old: torch.Tensor, new: torch.Tensor) -> torch.Tensor:
+    """KL(old || new) between two per-action distributions, exactly (2026-12-19, the user's: not a
+    sampled estimate): the actions are independent, so the sum of each one's Bernoulli KL, from
+    the logits (log-sigmoids: no overflow at large logits). [..., N_ACTIONS] -> [...]."""
     old, new = old.float(), new.float()
     ls = nn.functional.logsigmoid
     p = torch.sigmoid(old)
     return (p * (ls(old) - ls(new)) + (1 - p) * (ls(-old) - ls(-new))).sum(-1)
 
 
-def pack_keys(keys: torch.Tensor) -> torch.Tensor:
-    """[N, N_KEYS] 0/1 -> one int a sample, bit i key i (rollout records)."""
-    return (keys.long() << torch.arange(N_KEYS, device=keys.device)).sum(-1)
+def pack_actions(acts: torch.Tensor) -> torch.Tensor:
+    """[N, N_ACTIONS] 0/1 -> one decision a sample, bit i ACTIONS[i] (env.action)."""
+    return (acts.long() << torch.arange(N_ACTIONS, device=acts.device)).sum(-1)
 
 
-def unpack_keys(bits: torch.Tensor) -> torch.Tensor:
-    return ((bits.long()[..., None] >> torch.arange(N_KEYS, device=bits.device)) & 1).float()
+def unpack_actions(bits: torch.Tensor) -> torch.Tensor:
+    return ((bits.long()[..., None] >> torch.arange(N_ACTIONS, device=bits.device)) & 1).float()
 
 
-def keys_to_actions(keys: torch.Tensor) -> torch.Tensor:
-    """[N, N_KEYS] 0/1 -> ACTIONS indices (env.KEYS: opposite keys cancel;
-    USE goes with the PRESS keys, 2026-11-29: it
-    overrode them before)."""
-    k = keys.bool()
-
-    def axis(a, b):
-        return (k[:, _K[a]] & ~k[:, _K[b]]).long() + 2 * (k[:, _K[b]] & ~k[:, _K[a]]).long()
-    press = 18 * axis("W", "S") + 6 * axis("A", "D") + 2 * axis("L", "R") + k[:, _K["CTRL"]].long()
-    # out = torch.where(k[:, _K["USE"]], torch.full_like(press, USE), press)   (USE alone, before 2026-11-29)
-    use = torch.where(press == 0, torch.full_like(press, USE), press + (USE_PRESS - 1))
-    return torch.where(k[:, _K["USE"]], use, press)
-    # return torch.where(k[:, _K["CONSULT"]], torch.full_like(press, CONSULT), out)   (CONSULT won, until 2026-11-30)
+# keys_to_actions, the keys folded into an index of the old 108-entry table, removed 2026-12-28
 
 
 def head_prior() -> torch.Tensor:
-    """The per-key head's starting biases: CTRL on FIRE_PRIOR of the time
-    (2026-11-19; as the CTRL actions' share before), USE (and CONSULT until 2026-11-30) about
-    as rare as one action of the old softmax (1 in len(ACTIONS)), the move
-    keys even."""
-    b = torch.zeros(N_KEYS)
-    b[_K["CTRL"]] = float(np.log(FIRE_PRIOR / (1 - FIRE_PRIOR)))
-    b[_K["USE"]] = float(-np.log(len(ACTIONS) - 1))
+    """The head's starting biases: FIRE on FIRE_PRIOR of the time
+    (2026-11-19; as the fire actions' share of the old softmax before), USE about
+    as rare as one action of that softmax (1 in its 108 actions, against the other
+    107), the movement even."""
+    b = torch.zeros(N_ACTIONS)
+    b[_A["FIRE"]] = float(np.log(FIRE_PRIOR / (1 - FIRE_PRIOR)))
+    b[_A["USE"]] = float(-np.log(107))
     return b
 
 
@@ -372,7 +361,7 @@ class Policy(nn.Module):
     starts at zero, so a policy initialised from one without the map acts the
     same until training moves it."""
 
-    def __init__(self, n_actions: int = N_KEYS, frames: int = DEFAULT_OBS_FRAMES,
+    def __init__(self, n_actions: int = N_ACTIONS, frames: int = DEFAULT_OBS_FRAMES,
                  obs_size: tuple[int, int] = DEFAULT_OBS_SIZE, depth: bool = DEFAULT_OBS_DEPTH,
                  map: bool = False, offsets: tuple[int, ...] | None = None, gray: tuple[int, ...] | None = None,
                  feat_norm: bool = DEFAULT_FEAT_NORM, map_fine: bool = DEFAULT_MAP_FINE,
@@ -417,11 +406,11 @@ class Policy(nn.Module):
                     nn.init.orthogonal_(g)
             else:
                 nn.init.zeros_(q)
-        # Per key (2026-11-28): N_KEYS logits, one on/off each (key_dist);
-        # len(ACTIONS) logits of one softmax before, the CTRL actions' biases
+        # Per action (2026-11-28): N_ACTIONS logits, one on/off each (action_dist);
+        # 108 logits of one softmax before, the CTRL actions' biases
         # set so that they took FIRE_PRIOR in all.
         self.policy_head = layer_init(nn.Linear(CORE, n_actions), std=0.01)
-        if n_actions == N_KEYS:
+        if n_actions == N_ACTIONS:
             with torch.no_grad():
                 self.policy_head.bias.copy_(head_prior())
         self.value_head = layer_init(nn.Linear(CORE + N_PRIV, 1), std=1.0)
@@ -494,9 +483,9 @@ class Policy(nn.Module):
 
     def head_logits(self, h: torch.Tensor) -> torch.Tensor:
         logits = self.policy_head(h)
-        if MASKED_KEYS and logits.shape[-1] == N_KEYS:
-            mask = torch.zeros(N_KEYS, dtype=torch.bool, device=logits.device)
-            mask[[_K[k] for k in MASKED_KEYS]] = True
+        if MASKED_ACTIONS and logits.shape[-1] == N_ACTIONS:
+            mask = torch.zeros(N_ACTIONS, dtype=torch.bool, device=logits.device)
+            mask[[_A[a] for a in MASKED_ACTIONS]] = True
             logits = logits.masked_fill(mask, MASK_LOGIT)
         return logits
 
@@ -528,7 +517,7 @@ class Policy(nn.Module):
         return (1 - z) * n + z * h
 
     def actor_logits(self, obs: torch.Tensor, h: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-        """The keys' logits and the next state alone (2026-12-03; the state
+        """The actions' logits and the next state alone (2026-12-03; the state
         2026-12-13; h None: a start's): what acting needs, and all the .onnx
         export holds (export_onnx.py)."""
         if h is None:
@@ -552,7 +541,7 @@ class Policy(nn.Module):
 
     def forward_seq(self, obs: torch.Tensor, priv: torch.Tensor, h0: torch.Tensor, aux: bool = False):
         """Training sequences: obs [B, T, C, H, W], priv [B, T, N_PRIV] from the
-        states h0 [B, CORE] -> logits [B, T, keys], value [B, T][, gun logits]."""
+        states h0 [B, CORE] -> logits [B, T, N_ACTIONS], value [B, T][, gun logits]."""
         b, t = obs.shape[:2]
         f = self.features(obs.flatten(0, 1), bf16=SEQ_BF16).view(b, t, -1)
         out, _ = self.core(f, h0.unsqueeze(0).contiguous())
@@ -574,7 +563,7 @@ NORM_PREFIX = "feat_norm."
 def load_policy_weights(policy: Policy, weights: dict) -> list[str]:
     """Load weights. From a checkpoint before 2026-11-28, what doesn't fit
     starts fresh: the gun head (missing) and the policy head (a softmax
-    over len(ACTIONS), now N_KEYS logits); into a policy with the map, from
+    over the old table's 108 actions, now N_ACTIONS logits); into a policy with the map, from
     one without it (2026-12-03), the map encoder; into one with the feature
     norm, from one without it (2026-12-13, --init), the norm; into the fine map
     encoder, from the coarse one (2026-12-15), the encoder. Returns the fresh parameters."""

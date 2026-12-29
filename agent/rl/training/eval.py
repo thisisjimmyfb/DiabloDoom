@@ -60,8 +60,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # agent/rl: model
 from model import (Policy, add_env_args, load_weights, THREAT_PREFIX, avatar_args, check_slots, default_groups, env_label,
                    parse_list, resolve_iwads, resolve_maps, run_env)
 from hub import add_hub_args, hub_fetch_checkpoint
-from env import ACTIONS, Engine, EngineConfig, cleanup_stale  # noqa: E402
-from env.env import USES, EnvConfig, action_fires, held_keys  # noqa: E402
+from env import Engine, EngineConfig, action_name, cleanup_stale  # noqa: E402
+from env.env import EnvConfig, has, net  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
 from rollout import run_rollouts, sample_group_options  # noqa: E402
 from drive import DriveConfig, default_checkpoint, drive, load_policy  # noqa: E402  (drive.py, 2026-12-02)
@@ -215,7 +215,7 @@ def rollouts(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
     every = [r for rs in results.values() for r in rs]
     print(pair_line("all", every, width))
     acts = np.bincount(np.concatenate([np.asarray(r["act"], dtype=np.int64) for r in every]))
-    top = sorted(((c, ACTIONS[a]) for a, c in enumerate(acts) if c), reverse=True)[:6]
+    top = top_actions(acts, 6)
     print("[eval] top actions: " + ", ".join(f"{a} {c / acts.sum():.0%}" for c, a in top))
     print(f"[eval] took {time.time() - t0:.0f} s")
 
@@ -224,21 +224,29 @@ def rollouts(args, ckpt: Path, policy: Policy, device: torch.device) -> None:
 # Watching it play (--iwad)
 # ---------------------------------------------------------------------------
 
+def top_actions(counts: np.ndarray, n: int) -> list[tuple[int, str]]:
+    """The n most frequent decisions, by name (opposites cancelled): (count, name)."""
+    by: dict = {}
+    for a, c in enumerate(counts):
+        if c:
+            by[action_name(a)] = by.get(action_name(a), 0) + int(c)
+    return sorted(((c, a) for a, c in by.items()), reverse=True)[:n]
+
+
 def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: int,
                   dist: float, first: dict, last: dict, practice: dict | None = None) -> list[str]:
     """The end-of-drive stats: what was reached, how long it took, how far
     the player got, and how the policy used its actions (shares of the
-    decisions sent: a key held, e.g. W, counts for every action that holds
+    decisions sent: an action, e.g. FORWARD, counts for every decision that holds
     it)."""
     def share(pred) -> float:
         tot = counts.sum()
-        return sum(c for a, c in zip(ACTIONS, counts) if pred(a)) / tot if tot else 0.0
-    # keys = lambda a: a[6:].replace("CTRL", "") if a.startswith("PRESS") else ""   (before USE combined, 2026-11-29)
-    keys = lambda a: "".join(held_keys(a))
+        return sum(c for a, c in enumerate(counts) if pred(a)) / tot if tot else 0.0
+    # (held_keys over the old table's PRESS strings until 2026-12-28: counts are by decision now, bit i ACTIONS[i])
     sectors = last.get("sectors", 0) - first.get("sectors", 0)
     held = last.get("keys", 0) or 0
     key_names = [c for bit, c in ((1, "blue"), (2, "yellow"), (4, "red")) if held & bit]
-    top = sorted(((c, a) for a, c in zip(ACTIONS, counts) if c), reverse=True)[:5]
+    top = top_actions(counts, 5)
     secs = tics / 35.0
     return [
         f"[eval] {ckpt}",
@@ -251,11 +259,11 @@ def drive_summary(ckpt, level: str, why: str, n: int, counts: np.ndarray, tics: 
         f"[eval]   health {first.get('hp', '?')} -> {last.get('hp', '?')}, "
         f"keys {', '.join(key_names) if key_names else 'none'}, "
         f"distance {dist:.0f} units" + (f" ({dist / secs:.0f} a second)" if secs > 0 else ""),
-        f"[eval]   forward {share(lambda a: 'W' in keys(a)):.0%}  back {share(lambda a: 'S' in keys(a)):.0%}  "
-        f"strafe {share(lambda a: 'A' in keys(a) or 'D' in keys(a)):.0%}  "
-        f"turn L {share(lambda a: 'L' in keys(a)):.0%}  turn R {share(lambda a: 'R' in keys(a)):.0%}  "
-        f"fire {share(action_fires):.0%}  "
-        f"idle {share(lambda a: a == 'PRESS'):.0%}  USE {int(sum(counts[i] for i in USES))}",
+        f"[eval]   forward {share(lambda a: has(a, 'FORWARD')):.0%}  back {share(lambda a: has(a, 'BACK')):.0%}  "
+        f"strafe {share(lambda a: has(a, 'STRAFE_LEFT') or has(a, 'STRAFE_RIGHT')):.0%}  "
+        f"turn L {share(lambda a: has(a, 'TURN_LEFT')):.0%}  turn R {share(lambda a: has(a, 'TURN_RIGHT')):.0%}  "
+        f"fire {share(lambda a: has(a, 'FIRE')):.0%}  "
+        f"idle {share(lambda a: net(a) == 0):.0%}  USE {int(sum(c for a, c in enumerate(counts) if has(a, 'USE')))}",
         "[eval]   top actions: " + ", ".join(f"{a} {c / counts.sum():.0%}" for c, a in top),
     ] + ([f"[eval]   practice: monsters seen {practice['seen']}; "
           f"items picked {practice['picked']}/{practice['spawned']}, uniques {practice['uniques']}"] if practice else [])

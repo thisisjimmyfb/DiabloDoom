@@ -3,13 +3,13 @@
 (training and eval rollouts), eval.py (watching it play) and the farm
 (agent/doom_loop.sh).
 
-- pick_keys / pick_actions / act: one decision for a batch of observations,
-  the policy's keys sampled at a temperature. rollout.py's batched rollouts
+- pick_actions / act: one decision for a batch of observations,
+  the policy's actions sampled at a temperature. rollout.py's batched rollouts
   and the live drive below act through the same code.
 - load_policy / default_checkpoint: the policy from a checkpoint, at the
   observation size it was trained on.
 - OnnxPolicy (2026-12-03): the policy from its .onnx (export_onnx.py), run by
-  onnxruntime with numpy (pick_keys_np, keys_to_actions_np): no torch, so the
+  onnxruntime with numpy (pick_actions_np): no torch, so the
   Muse VM installs only the `drive` extra. --hub-repo downloads it.
 - Observer: the live game's frame (and depth) -> the 4-frame stack the
   policy was trained on (env.obs, as DiabloDoomEnv builds it).
@@ -73,8 +73,8 @@ from typing import Callable
 import numpy as np
 
 from envmake import CKPT_NAME, ONNX_NAME, avatar_args  # torch-free (envmake.py also puts env on sys.path)
-from env import ACTIONS, KEYS, Engine, EngineConfig, EngineError  # noqa: E402
-from env.env import EXPLORE, USE, USE_PRESS  # noqa: E402
+from env import ACTIONS, N_ACTIONS, Engine, EngineConfig, EngineError, action_name, command  # noqa: E402
+from env.env import EXPLORE  # noqa: E402
 from env.obs import MAP_WP_INDEX, MAP_WP_SIZE, FrameStack, Preprocessor, stack_offsets  # noqa: E402
 
 # torch only for a .pt checkpoint (2026-12-03): a .onnx policy drives without it.
@@ -82,7 +82,7 @@ try:
     import torch
     from model import (ACT_BF16, Policy, checkpoint_impala, checkpoint_feat_norm, checkpoint_map_fine, checkpoint_map_norm, checkpoint_obs_depth, checkpoint_obs_gray, checkpoint_obs_map, checkpoint_obs_offsets,
                        checkpoint_obs_size,
-                       get_privileged_info, key_logp, keys_to_actions, load_policy_weights, load_weights)
+                       get_privileged_info, action_logp, load_policy_weights, load_weights, pack_actions)
 except ModuleNotFoundError as e:
     if e.name != "torch":
         raise
@@ -125,60 +125,49 @@ def save_slot(savedir: Path) -> int | None:
 # Acting
 # ---------------------------------------------------------------------------
 
-def pick_keys(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
-    """Keys (env.KEYS, 0/1) sampled at a temperature, each on with p^(1/T)
-    / (p^(1/T) + (1-p)^(1/T)) (2026-11-28, the per-key head: the keys are
+def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
+    """Actions (env.ACTIONS, 0/1) sampled at a temperature, each on with p^(1/T)
+    / (p^(1/T) + (1-p)^(1/T)) (2026-11-28, the per-action head: they are
     independent, so no chain rule): at 1 the policy as trained, toward 0
-    each key on when p > 1/2; 0 (or less) is that limit."""
+    each on when p > 1/2; 0 (or less) is that limit. (pick_keys until
+    2026-12-28; pick_actions then folded them into the old table's index.)"""
     if temperature <= 0:
         return (logits > 0).float()
     return torch.bernoulli(torch.sigmoid(logits.float() / temperature))
 
 
-def pick_actions(logits: torch.Tensor, temperature: float = 1.0) -> torch.Tensor:
-    """ACTIONS indices from keys picked at a temperature (pick_keys). Before
-    2026-11-28 (one softmax over ACTIONS) it sampled key by key with the
-    chain rule: move / USE / CONSULT (removed 2026-11-30), forward, strafe given it, turn, fire."""
-    return keys_to_actions(pick_keys(logits, temperature))
-
-
 def act(policy: Policy, obs, priv, h: torch.Tensor, device: torch.device,
-        temperature: float = 1.0, logits_out: list | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """One decision for a batch: (keys [N, N_KEYS] 0/1, their log-prob [N],
-    ACTIONS indices [N], the GRU's next state [N, CORE]), on the device, from
+        temperature: float = 1.0, logits_out: list | None = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """One decision for a batch: (the decisions [N], bit i ACTIONS[i] (env.action),
+    their log-prob [N], the GRU's next state [N, CORE]), on the device, from
     its state h (2026-12-13). priv only feeds the value head, which acting doesn't use.
-    logits_out (2026-12-17, the fire log): the keys' logits appended to it."""
+    logits_out (2026-12-17, the fire log): the actions' logits appended to it.
+    (Until 2026-12-28 also the keys, and the decision as an index of the old table.)"""
     with torch.no_grad():
         # logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
         #                       h.to(device))   (fp32, before 2026-12-15)
         logits, _, h = policy(torch.as_tensor(obs, device=device), torch.as_tensor(priv, device=device),
                               h.to(device), bf16=ACT_BF16 and device.type == "cuda")
-        keys = pick_keys(logits, temperature)
+        acts = pick_actions(logits, temperature)
         if logits_out is not None:
             logits_out.append(logits)
-        return keys, key_logp(logits, keys), keys_to_actions(keys), h
+        return pack_actions(acts), action_logp(logits, acts), h
 
 
-_K = {k: i for i, k in enumerate(KEYS)}
+_A = {a: i for i, a in enumerate(ACTIONS)}
+_BITS = 1 << np.arange(N_ACTIONS, dtype=np.int64)
+# The .onnx files exported before 2026-12-28 name the same outputs as keys, in this order.
+_OLD_KEYS = ["W", "S", "A", "D", "L", "R", "CTRL", "USE"]
 
 
-def pick_keys_np(logits: np.ndarray, temperature: float, rng: np.random.Generator) -> np.ndarray:
-    """pick_keys in numpy (2026-12-03, the .onnx policy's): keys 0/1 at a temperature."""
+def pick_actions_np(logits: np.ndarray, temperature: float, rng: np.random.Generator) -> np.ndarray:
+    """pick_actions in numpy (2026-12-03, the .onnx policy's), packed: the decisions [N]."""
     if temperature <= 0:
-        return (logits > 0).astype(np.float32)
-    p = 1.0 / (1.0 + np.exp(-logits.astype(np.float64) / temperature))
-    return (rng.random(p.shape) < p).astype(np.float32)
-
-
-def keys_to_actions_np(keys: np.ndarray) -> np.ndarray:
-    """model.keys_to_actions in numpy (2026-12-03): [N, N_KEYS] 0/1 -> ACTIONS indices."""
-    k = keys.astype(bool)
-
-    def axis(a, b):
-        return (k[:, _K[a]] & ~k[:, _K[b]]).astype(np.int64) + 2 * (k[:, _K[b]] & ~k[:, _K[a]]).astype(np.int64)
-    press = 18 * axis("W", "S") + 6 * axis("A", "D") + 2 * axis("L", "R") + k[:, _K["CTRL"]].astype(np.int64)
-    use = np.where(press == 0, USE, press + (USE_PRESS - 1))
-    return np.where(k[:, _K["USE"]], use, press)
+        on = logits > 0
+    else:
+        p = 1.0 / (1.0 + np.exp(-logits.astype(np.float64) / temperature))
+        on = rng.random(p.shape) < p
+    return (on.astype(np.int64) * _BITS).sum(-1)
 
 
 # ---------------------------------------------------------------------------
@@ -207,9 +196,9 @@ class OnnxPolicy:
         opts.log_severity_level = 3
         self.sess = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
         meta = self.sess.get_modelmeta().custom_metadata_map
-        keys = json.loads(meta.get("keys", "[]"))
-        if keys != list(KEYS):
-            raise SystemExit(f"{path}: the policy's keys {keys} aren't this game's ({', '.join(KEYS)})")
+        names = json.loads(meta["actions"]) if "actions" in meta else json.loads(meta.get("keys", "[]"))
+        if names not in (list(ACTIONS), _OLD_KEYS):
+            raise SystemExit(f"{path}: the policy's actions {names} aren't this game's ({', '.join(ACTIONS)})")
         self.obs_size = tuple(json.loads(meta["obs_size"]))
         self.obs_depth, self.obs_map = meta["obs_depth"] == "1", meta["obs_map"] == "1"
         self.obs_frames = int(meta.get("frames", 4))     # the stack (2026-12-04; 4 in older files)
@@ -227,7 +216,7 @@ class OnnxPolicy:
         return np.zeros((n, self.core), dtype=np.float32)
 
     def logits(self, obs: np.ndarray, h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The keys' logits and the GRU's next state."""
+        """The actions' logits and the GRU's next state."""
         logits, h = self.sess.run(["logits", "h_out"], {"obs": np.ascontiguousarray(obs, dtype=np.uint8),
                                                          "h": np.ascontiguousarray(h, dtype=np.float32)})
         return logits, h
@@ -235,27 +224,27 @@ class OnnxPolicy:
 
 def decide(policy, obs: np.ndarray, d: dict, device, temperature: float, rng: np.random.Generator,
            memory: "Observer") -> int:
-    """One live decision's ACTIONS index, from a Policy (act) or an OnnxPolicy
+    """One live decision (bit i ACTIONS[i]), from a Policy (act) or an OnnxPolicy
     (numpy); memory.h is the GRU's state (2026-12-13), carried to the next;
     memory.p_fire the fire key's probability at this temperature (2026-12-17, the fire log)."""
     if memory.h is None:
         memory.h = policy.initial_state(1, device)
     if isinstance(policy, OnnxPolicy):
         logits, memory.h = policy.logits(obs[None], memory.h)
-        memory.p_fire = fire_prob(float(logits[0, _K["CTRL"]]), temperature)
-        return int(keys_to_actions_np(pick_keys_np(logits, temperature, rng))[0])
+        memory.p_fire = fire_prob(float(logits[0, _A["FIRE"]]), temperature)
+        return int(pick_actions_np(logits, temperature, rng)[0])
     # _, _, a_t, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
     #                           memory.h, device, temperature)   (before the fire log, 2026-12-17)
     out = []
-    _, _, a_t, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
-                              memory.h, device, temperature, logits_out=out)
-    memory.p_fire = fire_prob(float(out[0][0, _K["CTRL"]]), temperature)
+    a_t, _, memory.h = act(policy, obs[None], np.array([get_privileged_info({"state": d})], dtype=np.float32),
+                           memory.h, device, temperature, logits_out=out)
+    memory.p_fire = fire_prob(float(out[0][0, _A["FIRE"]]), temperature)
     return int(a_t[0])
 
 
 
 def fire_prob(logit: float, temperature: float) -> float:
-    """The fire key's chance of being on at a temperature, as pick_keys samples it."""
+    """FIRE's chance of being on at a temperature, as pick_actions samples it."""
     if temperature <= 0:
         return float(logit > 0)
     return float(1.0 / (1.0 + np.exp(-logit / temperature)))
@@ -276,11 +265,11 @@ def load_policy(path: Path, device: torch.device) -> Policy:
     (policy.obs_size)."""
     weights = load_weights(str(path))
     n = weights["policy_head.weight"].shape[0]
-    if n != len(KEYS):
-        why = (" (one softmax over the actions: from before the per-key head, 2026-11-28)" if n > 20
-               else " (CONSULT was a 9th key until 2026-11-30)" if n == 9 else "")
-        raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one a key, "
-                         f"{len(KEYS)} ({', '.join(KEYS)})")
+    if n != N_ACTIONS:
+        why = (" (one softmax over the old action table: from before the per-action head, 2026-11-28)" if n > 20
+               else " (CONSULT was a 9th output until 2026-11-30)" if n == 9 else "")
+        raise SystemExit(f"{path}: the policy has {n} outputs{why}; this game's policy has one an action, "
+                         f"{N_ACTIONS} ({', '.join(ACTIONS)})")
     ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
     if not checkpoint_impala(ckpt):
         raise SystemExit(f"{path}: from before the IMPALA CNN and GRU (2026-12-13): it doesn't load")
@@ -781,7 +770,7 @@ class DriveResult:
     dist: float = 0.0
     first: dict = field(default_factory=dict)
     last: dict = field(default_factory=dict)
-    counts: np.ndarray = field(default_factory=lambda: np.zeros(len(ACTIONS), dtype=np.int64))
+    counts: np.ndarray = field(default_factory=lambda: np.zeros(1 << N_ACTIONS, dtype=np.int64))   # by decision (bit i ACTIONS[i])
     wp_stats: list = field(default_factory=lambda: [0, 0])      # [set, reached], whoever set them
     practice: dict = field(default_factory=lambda: dict(seen=0, spawned=0, picked=0, uniques=0))
     saves: int = 0
@@ -1039,7 +1028,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
             dropped = 0
             if cfg.delay:
                 time.sleep(cfg.delay)
-            line = ACTIONS[a]
+            line = command(a)
             if give_gun:
                 # A random gun, as every training rollout starts with (GIVEGUN;
                 # a new one each respawn).
@@ -1102,7 +1091,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 if moved <= 64 * max(step_tics, 1):     # a jump is a teleport, not movement
                     res.dist += moved
             if cfg.verbose:
-                log(f"[watch {res.n:4d}] {ACTIONS[a]:<8s} -> {d.get('mode', '?'):<8s} at ({d.get('x')},{d.get('y')}) "
+                log(f"[watch {res.n:4d}] {action_name(a):<20s} -> {d.get('mode', '?'):<8s} at ({d.get('x')},{d.get('y')}) "
                     f"rooms {d.get('rooms', 0) - start_rooms:+d} sectors {d.get('sectors', 0) - start_sectors:+d} "
                     f"tics {d.get('tics')}")
             elif res.tics // 350 != (res.tics - step_tics) // 350:      # every 10 s of game time

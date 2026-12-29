@@ -11,7 +11,7 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from env import ACTIONS, DiabloDoomEnv, Engine, EngineConfig, EnvConfig, RewardConfig
+from env import N_ACTIONS, DiabloDoomEnv, action, Engine, EngineConfig, EnvConfig, RewardConfig
 from env.env import GUN_NAMES, MELEE_GUNS, RANGE_BANDS
 
 RANDOM_STEPS = 10000      # random agent: decisions across resets
@@ -19,7 +19,8 @@ DETERM_STEPS = 1500       # determinism: decisions per run
 VECTOR_K = 8              # throughput: instances
 VECTOR_STEPS = 1000       # throughput: steps per instance
 # MOVES = [i for i, a in enumerate(ACTIONS) if a != "CONSULT"]   (every action but CONSULT, until 2026-11-30)
-MOVES = list(range(len(ACTIONS)))
+# MOVES = list(range(len(ACTIONS)))   (the old table's indices, until 2026-12-28)
+MOVES = list(range(2 ** N_ACTIONS))      # every decision
 
 
 from env.obs import MAP_WP_INDEX, MAP_WP_SIZE, Preprocessor, stack_channels  # noqa: E402
@@ -55,7 +56,7 @@ def test_random_agent(env):
     episodes, modes = 0, {}
     t0 = time.time()
     for _ in range(RANDOM_STEPS):
-        obs, r, term, trunc, info = env.step(int(rng.integers(len(ACTIONS))))
+        obs, r, term, trunc, info = env.step(int(rng.integers(2 ** N_ACTIONS)))
         assert obs.shape == env.observation_space.shape and obs.dtype == np.uint8
         modes[info["mode"]] = modes.get(info["mode"], 0) + 1
         if term or trunc:
@@ -102,7 +103,7 @@ def test_vector_throughput():
         rng = np.random.default_rng(0)
         t0 = time.time()
         for _ in range(VECTOR_STEPS):
-            envs.step(rng.integers(len(ACTIONS), size=VECTOR_K))
+            envs.step(rng.integers(2 ** N_ACTIONS, size=VECTOR_K))
         dt = time.time() - t0
         print(f"vector: {VECTOR_K} instances, {VECTOR_STEPS * VECTOR_K / dt:.0f} steps/s")
     finally:
@@ -117,7 +118,7 @@ def test_explore_strafe():
         e.reset(options={"seed": 0})
         s0 = e.state
         for _ in range(10):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS A"))
+            _, _, _, _, info = e.step(action("STRAFE_LEFT"))
         s1 = info["state"]
     finally:
         e.close()
@@ -213,7 +214,7 @@ def test_fast_tics():
     try:
         assert e.cfg.engine.extra_args[-2:] == ["-rlfast", "4"]
         e.reset(options={"seed": 1})
-        w = ACTIONS.index("PRESS W")
+        w = action("FORWARD")
         fast = []
         for _ in range(12):
             _, r, _, _, info = e.step(w)
@@ -239,20 +240,20 @@ def test_press():
         def hold(name, n):
             x, y, a = e.state["x"], e.state["y"], e.state["angle"]
             for _ in range(n):
-                _, _, _, _, info = e.step(ACTIONS.index(name))
+                _, _, _, _, info = e.step(name)
                 assert info["tics"] == 1, (name, info["tics"])
             d = info["state"]
             return float(np.hypot(d["x"] - x, d["y"] - y)), (d["angle"] - a) % 360
         e.reset(options={"seed": 1})
-        moved, turned = hold("PRESS W", 10)
+        moved, turned = hold(action("FORWARD"), 10)
         assert moved > 45 and turned == 0, (moved, turned)
-        moved, turned = hold("PRESS", 40)
-        assert moved > 10 and e.state["x"] == e.step(ACTIONS.index("PRESS"))[4]["state"]["x"], "coasts, then stops"
-        moved, turned = hold("PRESS L", 10)
+        moved, turned = hold(action(), 40)
+        assert moved > 10 and e.state["x"] == e.step(action())[4]["state"]["x"], "coasts, then stops"
+        moved, turned = hold(action("TURN_LEFT"), 10)
         assert moved < 3 and 55 <= turned <= 75, (moved, turned)
-        moved, turned = hold("PRESS WL", 10)
+        moved, turned = hold(action("FORWARD", "TURN_LEFT"), 10)
         assert moved > 40 and 55 <= turned <= 75, (moved, turned)
-        hold("PRESS", 40)
+        hold(action(), 40)
         # d, _ = e.engine.command("TURNL")
         # assert d["tics"] == 10, "a legacy 45-degree turn runs to its end"
         # d, _ = e.engine.command("WALK 0")
@@ -262,7 +263,7 @@ def test_press():
         for cmd in ("TURNL", "WALK 0"):
             d, _ = e.engine.command(cmd)
             assert (d["x"], d["y"], d["angle"]) == (x, y, a), f"{cmd} is removed: it does nothing"
-        hold("PRESS", 1)
+        hold(action(), 1)
     finally:
         e.close()
 
@@ -287,7 +288,7 @@ def test_turn_waste():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
     e._stack.reset(e._frame())
-    got = [round(e.step(ACTIONS.index("PRESS"))[1], 6) for _ in angles]
+    got = [round(e.step(action())[1], 6) for _ in angles]
     want = [0, 0, -14, 0, -40, 0, 0] + [0] * 8 + [0]
     #  +10 +10, then -7 against +20: 14 wasted; +7 with the net; -30 across
     #  0/360 against +20: 40; teleport resets; -10, then 8 still tics push
@@ -319,7 +320,7 @@ def test_momentum_flip():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
     e._stack.reset(e._frame())
-    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in pos]
+    got = [e.step(action())[1] for _ in pos]
     want = [0, 0, 0, 0, -1.0, 0, 0, 0, 0, 0, 0, -1.0] + [0] * 6 + [0, 0, 0]
     assert got == want, got
 
@@ -334,7 +335,7 @@ def test_momentum_flip_melee():
         st = [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": weapon, "foe_dist": foe}, [])
               for x in (10, 20, 10)]
         e = _fake_explore(only, st)
-        return sum(e.step(ACTIONS.index("PRESS"))[1] for _ in st)
+        return sum(e.step(action())[1] for _ in st)
 
     assert flips(0, 300) == 0
     assert flips(0, -1) == only.momentum_flip
@@ -368,7 +369,7 @@ def test_item_approach():
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "gametic": gametic}, list(events)
     item = {"event": "item", "x": 100, "y": 0, "gametic": 0}
     pick = {"event": "pickup", "kind": "loot", "practice": True}
-    walk = ACTIONS.index("PRESS W")
+    walk = action("FORWARD")
     e = _fake_explore(only, [at(0, [item]), at(10), at(20), at(10), at(20, [pick]), at(30)])
     got = [round(e.step(walk)[1], 6) for _ in range(6)]
     assert got == [0, 0.1, 0.1, -0.1, 0.1, 0], got
@@ -387,7 +388,7 @@ def test_range():
 
     def at(foe, weapon=4):                       # the rocket launcher: 192..768
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "weapon": weapon, "foe_dist": foe}, []
-    walk = ACTIONS.index("PRESS W")
+    walk = action("FORWARD")
     e = _fake_explore(only, [at(100), at(150), at(130), at(300), at(320), at(-1), at(500), at(800), at(810)])
     got = [round(e.step(walk)[1], 6) for _ in range(9)]
     assert got == [0, 0.5, -0.2, 0, 0, 0, 0, 0, -0.1], got
@@ -415,7 +416,7 @@ def test_reload_back():
     def at(x, foes, reload=True, w=shown, busy=False, foe=300):
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": w, "foe_dist": foe,
                 "foe_rel": 0, "reload": reload, "wbusy": busy, "near_foes": foes}, []
-    walk = ACTIONS.index("PRESS S")
+    walk = action("BACK")
     # back 40 from one east; then 20 toward two east (and one north, square to it);
     # then 40 away from one beyond reload_safe; then not reloading
     e = _fake_explore(only, [at(0, [east]), at(-40, [east, east, north]), at(-20, [far]), at(-60, [far], False, foe=280),
@@ -445,7 +446,7 @@ def test_range_own():
     def at(x, foe):                              # facing east, the monster east
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": gun, "foe_dist": foe,
                 "foe_rel": 0}, []
-    walk = ACTIONS.index("PRESS W")
+    walk = action("FORWARD")
     # beyond the band: 40 in while it closes 20 too; standing while it closes 50; a jump;
     # under the band: 40 back while it closes 10
     e = _fake_explore(only, [at(0, hi + 300), at(40, hi + 240), at(40, hi + 190), at(40, lo - 50), at(0, lo - 60)])
@@ -465,7 +466,7 @@ def test_face():
     def at(angle, rel, foe=300, awake=True):
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0, "angle": angle, "weapon": 2, "foe_dist": foe,
                 "foe_rel": rel, "foe_awake": awake}, []
-    turn = ACTIONS.index("PRESS L")
+    turn = action("TURN_LEFT")
     # behind (170, left): 30 left, then 30 back right; the monster moving: nothing; 180 behind,
     # 20 left; across 180 (wrap): 30 right takes it from 160 left to 170 right; then 20 left
     # with it on the right: away
@@ -494,7 +495,7 @@ def test_range_out():
                 "foe_rel": 0, "foe_awake": awake}, []
     e = _fake_explore(only, [at(hi + 10), at(hi + 10), at((lo + hi) // 2), at(lo - 10), at(lo - 10, False),
                              at(only.range_out_reach + 10), at(only.range_out_reach + 10)])
-    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(7)]
+    got = [e.step(action())[1] for _ in range(7)]
     # the cost is judged at the step's start
     assert got == pytest.approx([0, only.range_out, only.range_out, 0, only.range_out, 0, 0]), got
 
@@ -511,7 +512,7 @@ def test_reload_back_cap():
         return {"mode": "EXPLORE", "hp": 100, "tics": 1, "x": x, "y": 0, "angle": 0, "weapon": only.reload_guns[0],
                 "foe_dist": 100, "foe_rel": 0, "reload": True, "near_foes": foes}, []
     e = _fake_explore(only, [at(0), at(-40)])
-    got = [e.step(ACTIONS.index("PRESS S"))[1] for _ in range(2)]
+    got = [e.step(action("BACK"))[1] for _ in range(2)]
     assert got == pytest.approx([0, only.reload_back * 40 * n]), got
 
 
@@ -529,8 +530,8 @@ def test_turn():
     # ago), so step 3's turn is free; 200 tics ago is past the window.
     e = _fake_explore(only, [at(), at(50), at(200), at(), at()])
     e.cfg.max_tics = 5
-    acts = ["PRESS WL", "PRESS CTRL", "PRESS DL", "PRESS DR CTRL", "PRESS W"]
-    got = [e.step(ACTIONS.index(a))[1] for a in acts]
+    acts = [action("FORWARD", "TURN_LEFT"), action("FIRE"), action("STRAFE_RIGHT", "TURN_LEFT"), action("STRAFE_RIGHT", "TURN_RIGHT", "FIRE"), action("FORWARD")]
+    got = [e.step(a)[1] for a in acts]
     assert got == [-1.0, 0, 0, -1.0, 0], got
 
 
@@ -545,7 +546,7 @@ def test_view():
     def at(events=(), dead=False):
         return {"mode": "EXPLORE", "hp": 0 if dead else 100, "dead": dead, "tics": 1, "x": 0, "y": 0}, list(events)
     hit = lambda amount, inview: {"event": "damage", "amount": amount, "max": 100, "kill": False, "inview": inview}
-    walk = ACTIONS.index("PRESS W")
+    walk = action("FORWARD")
     e = _fake_explore(only, [at([hit(50, 3)]), at([hit(25, 1)]), at()])
     e.cfg.max_tics = 3
     got = [e.step(walk)[1] for _ in range(3)]
@@ -574,7 +575,7 @@ def test_door_pays_once():
     e._best_sectors = e._start_sectors = 5
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
-    w = ACTIONS.index("PRESS W")
+    w = action("FORWARD")
     got = [(round(r, 6), term) for _, r, term, _, _ in (e.step(w) for _ in range(3))]
     # assert got == [(0.0, False), (0.0, False), (15.0, True)], got   (the sector reward, before 2026-12-14)
     assert got == [(0.0, False), (0.0, False), (0.0, True)], got
@@ -598,7 +599,7 @@ def test_fast_forward():
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
         e._stack.reset(e._frame())
-        return e.step(ACTIONS.index("PRESS W"))[1]
+        return e.step(action("FORWARD"))[1]
 
     assert run(10, 0, 0) == pytest.approx(1.0), "forward (facing east)"
     assert run(0, 10, 90) == pytest.approx(1.0), "forward (facing north)"
@@ -629,7 +630,7 @@ def test_fall_floor():
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
         e._stack.reset(e._frame())
-        return [round(e.step(ACTIONS.index("PRESS W"))[1], 6) for _ in floors[1:]]
+        return [round(e.step(action("FORWARD"))[1], 6) for _ in floors[1:]]
 
     assert run([64, 32, 32]) == [-1.0, 0.0], "a 32-unit ledge"
     assert run([128, 104, 80, 56, 32, 8]) == [0.0] * 5, "stairs: 24 a step"
@@ -659,7 +660,7 @@ def test_fall():
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
         e._stack.reset(e._frame())
-        return [round(e.step(ACTIONS.index("PRESS W"))[1], 6) for _ in zs[1:]]
+        return [round(e.step(action("FORWARD"))[1], 6) for _ in zs[1:]]
 
     freefall = [128, 127, 125, 122, 118, 113, 107, 100, 92, 83, 73, 62, 50, 37, 23, 8, 0, 0, 0]
     got = run(freefall)
@@ -700,7 +701,7 @@ def test_wall_look_rule():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed = 0, None, 0, None, 0
     e._stack.reset(e._frame())
-    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in range(12)]
+    got = [e.step(action())[1] for _ in range(12)]
     assert got == [-1.0, -1.0, 0.0, 0.0, 0.0, -1.0, -1.0, -1.0, 0.0, -1.0, -1.0, -1.0], got
 
 
@@ -716,13 +717,13 @@ def test_wall_dist():
     try:
         e.reset(options={"seed": 1})
         for _ in range(26):                 # turn round to face the start room's back wall
-            e.step(ACTIONS.index("PRESS L"))
+            e.step(action("TURN_LEFT"))
         for _ in range(60):                 # run until the wall stops the player
-            _, r, _, _, info = e.step(ACTIONS.index("PRESS W"))
+            _, r, _, _, info = e.step(action("FORWARD"))
         d = info["state"]
         assert 0 <= d["wall_dist"] < 48 and d["wall_use"] is False and r == -1.0, (d["wall_dist"], r)
         for _ in range(26):                 # turn back round, away from the wall
-            _, r, _, _, info = e.step(ACTIONS.index("PRESS L"))
+            _, r, _, _, info = e.step(action("TURN_LEFT"))
         d = info["state"]
         assert (d["wall_dist"] == -1 or d["wall_dist"] >= 48) and r == 0.0, (d["wall_dist"], r)
     finally:
@@ -742,7 +743,7 @@ def test_look_reward():
         e.reset(options={"seed": 1})
         got = []
         for _ in range(55):                 # about 7 degrees a tic: a full turn
-            _, r, _, _, info = e.step(ACTIONS.index("PRESS L"))
+            _, r, _, _, info = e.step(action("TURN_LEFT"))
             rel = info["state"].get("portal_rel")
             assert rel is not None and -180 <= rel <= 180, info["state"]
             assert r == pytest.approx(max(0.0, np.cos(np.radians(rel))), abs=1e-9), (r, rel)
@@ -838,8 +839,8 @@ def test_mechanism_reward_once():
     rc = RewardConfig(mechanism=100.0, mechanism_once=True)    # large, so it stands out; the once rule (2026-11-30: off by default)
     e = DiabloDoomEnv(EnvConfig(engine=EngineConfig(warp="1 1", extra_args=["--eval"]),
                                 max_tics=100000, rewards=rc))
-    use, noop = ACTIONS.index("USE"), ACTIONS.index("PRESS")
-    moves = [ACTIONS.index(a) for a in ("PRESS W", "PRESS L", "PRESS R", "PRESS A", "PRESS D", "PRESS WL", "PRESS WR")]
+    use, noop = action("USE"), action()
+    moves = [a for a in (action("FORWARD"), action("TURN_LEFT"), action("TURN_RIGHT"), action("STRAFE_LEFT"), action("STRAFE_RIGHT"), action("FORWARD", "TURN_LEFT"), action("FORWARD", "TURN_RIGHT"))]
     events = []
     command = e.engine.command
 
@@ -904,7 +905,7 @@ def test_spawn_consult():
                 if s["monstervis"]:
                     d, _ = e.engine.command("CONSULT")
                     return trace, s, 0.0, d
-                _, _, _, _, info = e.step(ACTIONS.index(str(rng.choice(["PRESS", "PRESS", "PRESS L", "PRESS R"]))))
+                _, _, _, _, info = e.step(int(rng.choice([action(), action(), action("TURN_LEFT"), action("TURN_RIGHT")])))
                 trace.append((info["state"]["x"], info["state"]["y"], info["state"]["monstervis"]))
             pytest.fail("no practice monster in 600 steps")
         finally:
@@ -937,7 +938,7 @@ def test_practice_items():
     e.engine.command = spy
     try:
         e.reset(options={"seed": 0})
-        idle, w, left, right = (ACTIONS.index(a) for a in ("PRESS", "PRESS W", "PRESS L", "PRESS R"))
+        idle, w, left, right = (a for a in (action(), action("FORWARD"), action("TURN_LEFT"), action("TURN_RIGHT")))
         loot = 0.0
         for _ in range(2000):
             s, a = e.state, idle
@@ -990,8 +991,8 @@ def test_path_guidance():
         e.reset(options={"seed": 0})
         s = e.state
         assert s["path_dist"] >= 0 and "path_rel" in s, s
-        w, wl, wr, left, right, use = (ACTIONS.index(a) for a in
-                                       ("PRESS W", "PRESS WL", "PRESS WR", "PRESS L", "PRESS R", "USE"))
+        w, wl, wr, left, right, use = (a for a in
+                                       (action("FORWARD"), action("FORWARD", "TURN_LEFT"), action("FORWARD", "TURN_RIGHT"), action("TURN_LEFT"), action("TURN_RIGHT"), action("USE")))
         last_use = -1000
         for i in range(600):
             s = e.state
@@ -1027,7 +1028,7 @@ def test_time_distance_penalty():
         assert s["exit_dist"] > 0 and s["frontier_dist"] >= 0 and s["portal_dist"] > 0 and s["keys"] == 0
         rng = np.random.default_rng(2)
         expect, got, prev = 0.0, 0.0, goal_dist(s)
-        moves = [ACTIONS.index(a) for a in ("PRESS W", "PRESS W", "PRESS WL", "PRESS L", "PRESS A", "PRESS")]
+        moves = [a for a in (action("FORWARD"), action("FORWARD"), action("FORWARD", "TURN_LEFT"), action("TURN_LEFT"), action("STRAFE_LEFT"), action())]
         for _ in range(400):
             _, r, term, trunc, info = e.step(int(rng.choice(moves)))
             s2 = info["state"]
@@ -1060,8 +1061,8 @@ def test_portal_goal():
         rng = np.random.default_rng(0)
         ret = 0.0
         for _ in range(3000):
-            _, r, term, trunc, info = e.step(ACTIONS.index(str(rng.choice(
-                ["PRESS", "PRESS", "PRESS", "PRESS L", "PRESS R", "PRESS A", "PRESS AL"]))))
+            _, r, term, trunc, info = e.step(int(rng.choice(
+                [action(), action(), action(), action("TURN_LEFT"), action("TURN_RIGHT"), action("STRAFE_LEFT"), action("STRAFE_LEFT", "TURN_LEFT")])))
             ret += r
             if term or trunc:
                 break
@@ -1124,7 +1125,7 @@ def test_fast_path():
         e._best_sectors = e._start_sectors = 0
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
         e._stack.reset(e._frame())
-        return round(e.step(ACTIONS.index("PRESS W"))[1], 3)
+        return round(e.step(action("FORWARD"))[1], 3)
 
     assert pay(0, 10, 0) == 1.0               # facing east, way on east, running east
     assert pay(90, 10, 0) == 0.0              # way on north (90 left): running east pays nothing
@@ -1164,7 +1165,7 @@ def test_frontier_waypoints():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._type, e._wp_on, e._wp_count, e._wp_gap = "mixed", True, 0, 0
     e._stack.reset(e._frame())
-    p = ACTIONS.index("PRESS")
+    p = action()
     infos = [e.step(p)[4] for _ in range(4)]
     assert sent[0].startswith("WAYPOINT FRONTIER;")
     assert [i["terms"].get("waypoint", 0.0) for i in infos] == [0.0, 0.0, 30.0, 0.0]
@@ -1198,7 +1199,7 @@ def test_hurt_edge():
         e._stack.reset(e._frame())
         got = []
         for _ in steps:
-            out = e.step(ACTIONS.index("PRESS"))
+            out = e.step(action())
             got.append(out[4]["terms"].get("hurt_floor", 0.0))
             if out[2] or out[3]:
                 break
@@ -1256,7 +1257,7 @@ def test_frontier_reset():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._type, e._wp_on, e._wp_count, e._wp_gap = "mixed", True, 0, 0
     e._stack.reset(e._frame())
-    p = ACTIONS.index("PRESS")
+    p = action()
     infos = [e.step(p)[4] for _ in range(8)]
     fronts = [i for i, line in enumerate(sent) if line.startswith("WAYPOINT FRONTIER")]
     assert fronts == [0, 2, 5], sent
@@ -1325,7 +1326,7 @@ def test_corner_waypoints():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._type, e._wp_on, e._wp_count, e._wp_gap = None, True, 0, 0
     e._stack.reset(e._frame())
-    p = ACTIONS.index("PRESS")
+    p = action()
     infos = [e.step(p)[4] for _ in range(7)]
     assert sent[0].startswith("WAYPOINTS ROUTE 384;")
     assert [i["terms"].get("waypoint", 0.0) for i in infos][:5] == [0.0, 0.0, 30.0, 0.0, 30.0]
@@ -1354,7 +1355,7 @@ def test_drill_route():
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
         e._type, e._wp_on, e._wp_count, e._wp_gap = "waypoint", True, 0, 0
         e._stack.reset(e._frame())
-        info = e.step(ACTIONS.index("PRESS"))[4]
+        info = e.step(action())[4]
         assert sent[0].startswith(want), (place, sent[0])
         if place == "route":
             assert info["waypoints"][0] == 1 and e._wp == (100, 0)
@@ -1423,10 +1424,10 @@ def test_id_drill():
         for _ in range(2):
             spots.clear()
             e.reset(options={"seed": 5, "type": "id"})
-            use = ACTIONS.index("USE")
+            use = action("USE")
             terms = collections.Counter()
             for i in range(60):
-                _, _, _, _, info = e.step(use if i % 3 == 0 else ACTIONS.index("PRESS"))
+                _, _, _, _, info = e.step(use if i % 3 == 0 else action())
                 terms.update(info["terms"].keys())
             runs.append([(s["kind"], s.get("ok")) for s in spots])
             sc = info["scenes"]
@@ -1460,7 +1461,7 @@ def test_eval_drill():
         assert "MONSTERS SHOW" in sent and not any(c.startswith(("DRILL ON", "VISIT ")) for c in sent)
         assert any(c.startswith("GIVEGUN") for c in sent)
         for _ in range(70):
-            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS W"))
+            _, _, term, trunc, info = e.step(action("FORWARD"))
         assert any(c.startswith("WAYPOINTS ROUTE") for c in sent) and info["waypoints"][0] >= 1
         assert info["type"] == "eval" and info["combat"][0] == 1
     finally:
@@ -1483,7 +1484,7 @@ def test_eval_drill_frontier_slot():
         _, info = e.reset(options={"type": "eval", "seed": 4})
         x0 = (info["state"]["x"], info["state"]["y"])
         for _ in range(60):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS W"))
+            _, _, _, _, info = e.step(action("FORWARD"))
         here = (info["state"]["x"], info["state"]["y"])
         assert np.hypot(here[0] - x0[0], here[1] - x0[1]) > 64, "walked off the start"
         data, vis = e.save_state(SAVE_SLOT), e.visited()
@@ -1528,13 +1529,13 @@ def test_id_keyswitch_scene():
         for _ in range(4 * cfg.id_keyswitch_tics):
             s, k = info.get("state", {}), e._tics - cur.get("t0", 10 ** 9)
             if not cur or k < 0 or 2 <= k < 50:
-                a = "PRESS"
+                a = action()
             elif k < 2:
-                a = "USE"
+                a = action("USE")
             else:     # steer to the key (the spot event's kx, ky)
                 rel = (math.degrees(math.atan2(cur["ky"] - s["y"], cur["kx"] - s["x"])) - s["angle"] + 180) % 360 - 180
-                a = "PRESS L" if rel > 12 else "PRESS R" if rel < -12 else "PRESS W"
-            _, _, _, _, info = e.step(ACTIONS.index(a))
+                a = action("TURN_LEFT") if rel > 12 else action("TURN_RIGHT") if rel < -12 else action("FORWARD")
+            _, _, _, _, info = e.step(a)
             mech += info["terms"].get("mechanism", 0)
             key += info["terms"].get("key", 0)
         n, used, _, got = info["scenes"]["keyswitch"]
@@ -1558,12 +1559,12 @@ def test_aim_drill_group():
             assert cfg.aim_drill_group[0] <= n <= cfg.aim_drill_group[1]
             most = 0
             for _ in range(35):
-                _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+                _, _, _, _, info = e.step(action())
                 most = max(most, len(info["state"].get("near_foes") or []))
             assert info["crowd"] == n and most >= 2, (seed, n, most)
         e.cfg.aim_drill_group_share = 0.0
         e.reset(options={"seed": 1, "type": "aim"})
-        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+        _, _, _, _, info = e.step(action())
         assert info["crowd"] is None
     finally:
         e.close()
@@ -1587,7 +1588,7 @@ def test_drill_high():
                 e.reset(options={"seed": 3, "type": typ})
                 dzs = []
                 for _ in range(70):
-                    _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+                    _, _, _, _, info = e.step(action())
                     s = info["state"]
                     if s.get("aim_on") and s.get("aim_dz") is not None:
                         dzs.append(s["aim_dz"])
@@ -1597,7 +1598,7 @@ def test_drill_high():
                     assert dzs and sum((dz > 0) == up for dz in dzs) > len(dzs) / 2, (typ, up, dzs)
             e.cfg.drill_high_share = 0.0
             e.reset(options={"seed": 3, "type": "aim"})
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            _, _, _, _, info = e.step(action())
             assert info["high"] is None and "drill_high" not in info["state"]
         finally:
             e.close()
@@ -1627,7 +1628,7 @@ def test_id_key_scene():
         e.reset(options={"seed": 5, "type": "id"})
         pay, steps = 0.0, 4 * cfg.id_key_tics
         for _ in range(steps):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS W"))
+            _, _, _, _, info = e.step(action("FORWARD"))
             pay += info["terms"].get("key", 0)
         ok = [s for s in spots if s.get("ok")]
         assert ok and all(s["kind"] == "key" for s in ok)
@@ -1662,10 +1663,10 @@ def test_id_door_waypoint():
     e.engine.command = logged
     try:
         e.reset(options={"seed": 3, "type": "id"})
-        _, _, _, _, info = e.step(ACTIONS.index("PRESS"))     # the scene's teleport
+        _, _, _, _, info = e.step(action())     # the scene's teleport
         assert spots, "a door spot"
         sp = spots[-1]
-        _, _, _, _, info = e.step(ACTIONS.index("USE"))       # the waypoint goes out with it
+        _, _, _, _, info = e.step(action("USE"))       # the waypoint goes out with it
         wp = info["state"].get("waypoint")
         assert wp is not None
         dx, dy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
@@ -1674,11 +1675,11 @@ def test_id_door_waypoint():
         assert (wp[0] - sp["tx"]) * dx + (wp[1] - sp["ty"]) * dy > 0, "past the door, not before it"
         terms = collections.Counter()
         for _ in range(40):                                   # the door opens
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            _, _, _, _, info = e.step(action())
         for _ in range(cfg.id_door_tics - 45):                # walk to the waypoint, steering
             st = info["state"]
             rel = (np.degrees(np.arctan2(wp[1] - st["y"], wp[0] - st["x"])) - st["angle"] + 540) % 360 - 180
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS WL" if rel > 8 else "PRESS WR" if rel < -8 else "PRESS W"))
+            _, _, _, _, info = e.step(action("FORWARD", "TURN_LEFT") if rel > 8 else action("FORWARD", "TURN_RIGHT") if rel < -8 else action("FORWARD"))
             terms.update(info["terms"])
             if "waypoint" in info["terms"]:
                 break
@@ -1686,7 +1687,7 @@ def test_id_door_waypoint():
         # A scene left unreached: the next one clears its waypoint.
         n = len(spots)
         for _ in range(cfg.id_door_tics + 5):
-            _, _, _, _, info = e.step(ACTIONS.index("PRESS"))
+            _, _, _, _, info = e.step(action())
             if len(spots) > n:
                 break
         assert len(spots) > n and info["state"].get("waypoint") is None
@@ -1800,7 +1801,7 @@ def test_use_miss():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
-    u = ACTIONS.index("USE")
+    u = action("USE")
     got = [e.step(u)[4]["terms"].get("use_miss", 0.0) for _ in range(5)]
     assert got == [-1.0, 0.0, 0.0, -1.0, 0.0]
 
@@ -1831,7 +1832,7 @@ def test_mechanism_skips_doors():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
-    u = ACTIONS.index("USE")
+    u = action("USE")
     got = [e.step(u)[4]["terms"] for _ in range(4)]
     # assert [t.get("door", 0.0) for t in got] == [10.0, 0.0, 10.0, 0.0]   (the door reward, until 2026-11-29)
     assert not any("door" in t for t in got)
@@ -1865,7 +1866,7 @@ def test_mechanism_every_use():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
-    u = ACTIONS.index("USE")
+    u = action("USE")
     infos = [e.step(u)[4] for _ in range(5)]
     got = [i["terms"] for i in infos]
     assert [t.get("mechanism", 0.0) for t in got] == [5.0, 5.0, 5.0, -7.0, -7.0]
@@ -1901,7 +1902,7 @@ def test_mechanism_shut():
     e._best_sectors = e._start_sectors = 0
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._stack.reset(e._frame())
-    u = ACTIONS.index("USE")
+    u = action("USE")
     got = [e.step(u)[4]["terms"] for _ in range(4)]
     assert [t.get("mechanism", 0.0) for t in got] == [5.0, -7.0, -7.0, 0.0]
     assert [t.get("use_miss", 0.0) for t in got] == [0.0, 0.0, 0.0, -1.0]
@@ -1944,7 +1945,7 @@ def test_waypoint_foe():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._wp_on, e._wp = True, (100, 0)
     e._stack.reset(e._frame())
-    got = [e.step(ACTIONS.index("PRESS W"))[4]["terms"] for _ in range(5)]
+    got = [e.step(action("FORWARD"))[4]["terms"] for _ in range(5)]
     k, f = only.waypoint_look_approach, only.waypoint_foe
     assert [t.get("waypoint_look_approach", 0.0) for t in got] == pytest.approx([10 * k * f, 10 * k * f, 10 * k, -10 * k, 10 * k * f])
     # assert got[4]["waypoint"] == pytest.approx(only.waypoint * f)   (before waypoint_threat, 2026-12-16)
@@ -1976,7 +1977,7 @@ def test_waypoint_threat():
         e._wp_on, e._wp = True, (100, 0)
         e._threat_flash = flash
         e._stack.reset(e._frame())
-        return e.step(ACTIONS.index("PRESS W"))[4]["terms"].get("waypoint", 0.0)
+        return e.step(action("FORWARD"))[4]["terms"].get("waypoint", 0.0)
 
     far = EnvConfig().threat_dist
     under = only.waypoint * only.waypoint_threat
@@ -2024,7 +2025,7 @@ def test_waypoint_signed_approach():
     e._wp_on = True
     e._stack.reset(e._frame())
     k = RewardConfig().waypoint_look_approach
-    s = ACTIONS.index("PRESS S")
+    s = action("BACK")
     got = [e.step(s)[4]["terms"].get("waypoint_look_approach", 0.0) for _ in range(3)]
     assert got == pytest.approx([-10 * k, -10 * k, 0.0], abs=1e-9)
 
@@ -2064,7 +2065,7 @@ def test_waypoints():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._wp_on = True
     e._stack.reset(e._frame())
-    w = ACTIONS.index("PRESS W")
+    w = action("FORWARD")
     _, _, _, _, i1 = e.step(w)
     assert sent[0] == "WAYPOINT 100 0;PRESS W"
     t = i1["terms"]
@@ -2112,7 +2113,7 @@ def test_waypoints_sector():
     e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
     e._wp_on = True
     e._stack.reset(e._frame())
-    w = ACTIONS.index("PRESS W")
+    w = action("FORWARD")
     _, _, _, _, i1 = e.step(w)
     assert sent[0].startswith("WAYPOINT RANDOM ") and sent[0].endswith(" 256;PRESS W")
     assert e._wp is None and i1["waypoints"] == [0, 0] and "time" not in i1["terms"]
@@ -2172,7 +2173,7 @@ def test_waypoint_count_and_goal():
         e._stack.reset(e._frame())
         paid, info, term = 0.0, None, False
         for _ in range(steps):
-            _, _, term, _, info = e.step(ACTIONS.index("PRESS W"))
+            _, _, term, _, info = e.step(action("FORWARD"))
             paid += info["terms"].get("waypoint", 0.0)
             if term:
                 break
@@ -2221,9 +2222,9 @@ def test_combat_rewards():
         e._keys, e._goal, e._group, e._slot, e._seed, e._used = 0, None, 0, None, 0, set()
         e._combat_on = True
         e._stack.reset(e._frame())
-        fire = ACTIONS.index("PRESS CTRL")
+        fire = action("FIRE")
         rs = [e.step(fire)[1] for _ in range(3)]
-        _, r4, term, trunc, info = e.step(ACTIONS.index("PRESS"))
+        _, r4, term, trunc, info = e.step(action())
         assert term or trunc
         return rs, r4, info
 
@@ -2238,13 +2239,13 @@ def test_combat_rewards():
 
 def test_fire_prior():
     """A fresh policy (2026-11-19) fires FIRE_PRIOR of the time, not half
-    (2026-11-28: the per-key head's CTRL key, through keys_to_actions)."""
+    (2026-11-28: the per-action head's FIRE)."""
     import torch
-    from env.env import FIRES
-    from model import FIRE_PRIOR, Policy, keys_to_actions
+    from env.env import ACTIONS
+    from model import FIRE_PRIOR, Policy
     torch.manual_seed(0)
     p = torch.sigmoid(Policy().policy_head.bias).expand(200000, -1)
-    fired = torch.isin(keys_to_actions(torch.bernoulli(p)), torch.tensor(sorted(FIRES)))
+    fired = torch.bernoulli(p)[:, ACTIONS.index("FIRE")] > 0
     # assert ... == pytest.approx(FIRE_PRIOR * float((1 - p[0, -2]) * (1 - p[0, -1])), abs=3e-3)   (USE, CONSULT last; CONSULT overrode fire, until 2026-11-30)
     assert float(fired.float().mean()) == pytest.approx(FIRE_PRIOR, abs=3e-3)
 
@@ -2296,12 +2297,12 @@ def test_aim():
     e = _fake_explore(only, [at(300, True), at(300, False), at(300, True), at(-1, False), at(300),
                              at(300, True, weapon=4), at(300, False, weapon=8), at(300, True),
                              at(-1, weapon=4), at(-1, False, weapon=0), at(40, True, weapon=0), at(300, False, weapon=0)])
-    acts = ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS L", "PRESS CTRL", "PRESS CTRL",
-            "PRESS CTRL", "PRESS W CTRL",
-            "PRESS L", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL"]   # rocket blind: aim_off; fists off target: aim_off; fists on: aim
+    acts = [action("FIRE"), action("FIRE"), action("FIRE"), action("TURN_LEFT"), action("FIRE"), action("FIRE"),
+            action("FIRE"), action("FORWARD", "FIRE"),
+            action("TURN_LEFT"), action("FIRE"), action("FIRE"), action("FIRE")]   # rocket blind: aim_off; fists off target: aim_off; fists on: aim
     got, info = [], None
     for x in acts:
-        _, r, _, _, info = e.step(ACTIONS.index(x))
+        _, r, _, _, info = e.step(x)
         got.append(r)
     # assert got == [0.0, 0.5, -0.25, 0.0, 0.0, 0.0, 0.0, -0.25], got   (no monster in sight paid nothing, before 2026-11-24)
     assert got == [0.0, 0.5, -0.25, 0.0, -0.25, 0.0, 0.0, -0.25, 0.0, -0.25, -0.25, 0.5], got
@@ -2328,12 +2329,12 @@ def test_aim_off_proj_fired():
     # a press with one in sight off screen fires.
     states = [at(-1, False), at(-1, False), at(300, True, [shot]), at(300, False), at(300, False, [shot]),
               at(300, False, [shot])]
-    acts = ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS", "PRESS"]
+    acts = [action("FIRE"), action("FIRE"), action("FIRE"), action("FIRE"), action(), action()]
     for screen, off_screen in ((True, [[1, "aim", -0.25]]), (False, [])):
         e = _fake_explore(dataclasses.replace(only, aim_off_proj_screen=screen), states)
         got = []
         for x in acts:
-            _, r, _, _, info = e.step(ACTIONS.index(x))
+            _, r, _, _, info = e.step(x)
             got.append((r, [b for b in info["reward_back"] if b[1] == "aim"]))
         assert got == [(0, []), (0, []), (0, [[1, "aim", -0.25]]), (0, []), (0, []), (0, off_screen)], (screen, got)
 
@@ -2355,11 +2356,11 @@ def test_proj_miss_near():
              (end(near=10 * span), only.proj_miss), (end(near=-1), only.proj_miss), (end(), only.proj_miss),
              (end(n=1, near=0), only.proj_hit), (end(near=span / 2, me=1), only.proj_self)]
     e = _fake_explore(only, [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0}, [ev]) for ev, _ in cases])
-    got = [e.step(ACTIONS.index("PRESS"))[1] for _ in cases]
+    got = [e.step(action())[1] for _ in cases]
     assert got == pytest.approx([v for _, v in cases]), got
     e = _fake_explore(dataclasses.replace(only, proj_miss_span=0.0),
                       [({"mode": "EXPLORE", "hp": 100, "tics": 1, "x": 0, "y": 0}, [end(near=0)])])
-    assert e.step(ACTIONS.index("PRESS"))[1] == pytest.approx(only.proj_miss), "span 0: flat"
+    assert e.step(action())[1] == pytest.approx(only.proj_miss), "span 0: flat"
 
 
 def test_track():
@@ -2376,12 +2377,12 @@ def test_track():
                 "monstervis": True, "aim_on": on, "aim_streak": streak}, []
     # Step i acts on the state step i-1 returned.
     states = [at(1), at(2), at(3), at(4), at(0, False), at(1), at(1)] + [at(2 + k) for k in range(8)]
-    acts = (["PRESS L"] * 3 + ["PRESS CTRL", "PRESS CTRL", "PRESS CTRL", "PRESS CTRL"]
-            + ["PRESS L"] * 7 + ["PRESS CTRL"])
+    acts = ([action("TURN_LEFT")] * 3 + [action("FIRE")] * 4
+            + [action("TURN_LEFT")] * 7 + [action("FIRE")])
     e = _fake_explore(only, states)
     backs = []
     for x in acts:
-        _, r, _, _, info = e.step(ACTIONS.index(x))
+        _, r, _, _, info = e.step(x)
         assert r == 0.0, r
         backs.append([k for k, name, v in info["reward_back"] if name == "track" and v == 0.5])
     assert backs[3] == [1, 2, 3], backs           # a streak of 3: the 3 steps that held it
@@ -2392,7 +2393,7 @@ def test_track():
     # track_tics 0: no limit, the whole streak since the last press.
     e = _fake_explore(dataclasses.replace(only, track_tics=0), states)
     for x in acts:
-        _, _, _, _, info = e.step(ACTIONS.index(x))
+        _, _, _, _, info = e.step(x)
     assert [k for k, name, v in info["reward_back"] if name == "track"] == list(range(1, 9))
     assert "track" in RewardConfig().immediate
 
@@ -2420,7 +2421,7 @@ def test_proj():
     e = _fake_explore(only, [at([]), at([shot(10)]), at([shot(11)]), at([end(3, 10)]), at([end(2, 11, me=1), end(1)])])
     got, backs = [], []
     for _ in range(5):
-        _, r, _, _, info = e.step(ACTIONS.index("PRESS L"))
+        _, r, _, _, info = e.step(action("TURN_LEFT"))
         got.append(r)
         backs.append(info["reward_back"])
     assert got == [0.0, 0.0, 0.0, 0.0, 2.0], got
@@ -2444,7 +2445,7 @@ def test_hurt_floor():
     e = _fake_explore(only, [at([]), at([tic(1), tic(2), tic(3)]), at([tic(4)])])
     got, info = [], None
     for _ in range(3):
-        _, r, _, _, info = e.step(ACTIONS.index("PRESS"))
+        _, r, _, _, info = e.step(action())
         got.append(r)
     assert got == [0.0, only.hurt_floor * 3, only.hurt_floor], got
     assert info["hurt_floor_tics"] == 4
@@ -2477,11 +2478,11 @@ def test_waypoint_drill_hurt():
             e.reset(options={"seed": 5, "type": "waypoint"})
             assert spots and spots[-1]["kind"] == "hurt" and spots[-1]["ok"], spots
             got.append((spots[-1]["x"], spots[-1]["y"]))
-            hp_wp = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
+            hp_wp = e.step(action())[4]["state"]["hp"]
         assert got[0] == got[1], "one seed, one spot"
         # e.reset(options={"seed": 5, "type": "maze"})   (the maze type removed 2026-12-18)
         e.reset(options={"seed": 5, "type": "mixed"})
-        hp_maze = e.step(ACTIONS.index("PRESS"))[4]["state"]["hp"]
+        hp_maze = e.step(action())[4]["state"]["hp"]
         assert hp_wp == hp_maze * e.cfg.drill_player_hp, (hp_wp, hp_maze)
         e.cfg.drill_hurt_share = 0.0
         sent.clear()
@@ -2513,7 +2514,7 @@ def test_drill_waypoints():
         sent.append(line)
         return command(line)
     e.engine.command = logged
-    stay = ACTIONS.index("PRESS")
+    stay = action()
 
     def run(kind, n=10):
         sent.clear()
@@ -2573,7 +2574,7 @@ def test_band_stats():
     e = _fake_explore(only, [at(near), at(near), at(near, [shot]), at(inside), at(inside), at(inside, [shot]),
                              at(-1), at(-1), at(-1, [shot])])
     for _ in range(9):
-        _, _, _, _, info = e.step(ACTIONS.index("PRESS L"))
+        _, _, _, _, info = e.step(action("TURN_LEFT"))
     assert info["band_stats"] == [2, 1], info["band_stats"]   # in sight: fired, in band
 
 
@@ -2595,8 +2596,8 @@ def test_miss_scale():
                                  at(True, [shot]), at(True, [hit])])
         e.set_miss_scale(scale)
         got, backs = [], []
-        for x in ["PRESS", "PRESS CTRL", "PRESS CTRL", "PRESS", "PRESS", "PRESS", "PRESS"]:
-            _, r, _, _, info = e.step(ACTIONS.index(x))
+        for x in [action(), action("FIRE"), action("FIRE"), action(), action(), action(), action()]:
+            _, r, _, _, info = e.step(x)
             got.append(r)
             backs += [v for _, name, v in info["reward_back"] if name == "proj"]
         assert got[1:3] == [pytest.approx(only.aim), pytest.approx(only.aim_off * scale)], got
@@ -2648,7 +2649,7 @@ def test_map_channel():
         assert np.abs(luma[e.engine.automap()].astype(np.uint8).astype(int) - obs[-1]).max() <= 1, "no resize"
         before = obs[-1].copy()
         assert (before > 0).sum() > 50, "the seen walls"
-        turn = ACTIONS.index("PRESS L")
+        turn = action("TURN_LEFT")
         for _ in range(8):
             obs, *_ = e.step(turn)
         assert (obs[-1] != before).sum() > 50, "it turns with the facing"
@@ -2700,7 +2701,7 @@ def test_threat_in_view():
         _, info = e.reset(options={"seed": 0, "type": "aim"})
         seen = same = 0
         for _ in range(300):
-            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+            _, _, term, trunc, info = e.step(action("TURN_LEFT"))
             d, t = e.state, info["threat"]
             vd = d.get("view_foe_dist", -1)
             assert t[1] == float(0 <= vd <= e.cfg.threat_dist)
@@ -2716,7 +2717,7 @@ def test_threat_in_view():
         assert seen > 10 and same > 0
         _, info = e.reset(options={"seed": 0, "type": "waypoint"})
         for _ in range(150):
-            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+            _, _, term, trunc, info = e.step(action("TURN_LEFT"))
             assert info["threat"][1] == 0.0 and e.state.get("view_foe_dist", -1) == -1
             if term or trunc:
                 break
@@ -2739,7 +2740,7 @@ def test_hurt_dist():
         assert info["threat"][0] == pytest.approx(floor_threat(hd, e.cfg.hurt_ramp))
         dists = [hd]
         for _ in range(80):
-            _, _, term, trunc, info = e.step(ACTIONS.index("PRESS W"))
+            _, _, term, trunc, info = e.step(action("FORWARD"))
             dists.append(e.state["hurt_dist"])
             if e.state.get("hurt_floor"):
                 break
@@ -2767,7 +2768,7 @@ def test_drill_wp_random():
                 assert info.get("wp_random", e._wp_random) == (share == 1.0)
                 sectors[share, seed] = e.state["sectors"]
                 for _ in range(3):
-                    e.step(ACTIONS.index("PRESS W"))
+                    e.step(action("FORWARD"))
                     if e.state.get("waypoint"):
                         break
                 firsts[share, seed] = tuple(e.state["waypoint"][:2])
@@ -2795,7 +2796,7 @@ def test_drill_ambush():
             _, info = e.reset(options={"seed": 3, "type": "aim"})
             hits = []
             for i in range(900):
-                _, _, term, trunc, info = e.step(ACTIONS.index("PRESS L"))
+                _, _, term, trunc, info = e.step(action("TURN_LEFT"))
                 if e._threat_flash > 0:
                     hits.append((i, info["threat"][1]))
                 if term or trunc:
@@ -2860,7 +2861,7 @@ def test_map_waypoint_pixel():
         e.reset(options={"seed": 0, "type": "waypoint"})
         seen = 0
         for _ in range(200):
-            obs, *_ = e.step(ACTIONS.index("PRESS L"))
+            obs, *_ = e.step(action("TURN_LEFT"))
             d = e.state
             wp = d.get("waypoint")
             if not wp or "x" not in d:

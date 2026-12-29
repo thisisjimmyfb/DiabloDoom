@@ -23,7 +23,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from model import (CORE, KEYS, ONNX_NAME, Policy, checkpoint_feat_norm, checkpoint_map_fine, checkpoint_map_norm, checkpoint_impala, checkpoint_obs_depth, checkpoint_obs_gray, checkpoint_obs_map, checkpoint_obs_offsets,
+from model import (ACTIONS, CORE, ONNX_NAME, Policy, checkpoint_feat_norm, checkpoint_map_fine, checkpoint_map_norm, checkpoint_impala, checkpoint_obs_depth, checkpoint_obs_gray, checkpoint_obs_map, checkpoint_obs_offsets,
                    checkpoint_obs_size, load_policy_weights)
 
 # FRAMES = 4   # the stack (env.obs.FrameStack, drive.Observer); policy.obs_frames since 2026-12-04
@@ -43,7 +43,7 @@ class Actor(nn.Module):
 
 def onnx_meta(policy: Policy, iteration: int | None = None, run_id: str | None = None) -> dict[str, str]:
     """The metadata drive.OnnxPolicy reads back (strings, as ONNX keeps them)."""
-    meta = {"keys": json.dumps(list(KEYS)), "obs_size": json.dumps(list(policy.obs_size)),
+    meta = {"actions": json.dumps(list(ACTIONS)), "obs_size": json.dumps(list(policy.obs_size)),
             "obs_depth": str(int(policy.obs_depth)), "obs_map": str(int(policy.obs_map)), "frames": str(policy.obs_frames),
             "offsets": json.dumps(list(policy.obs_offsets)), "gray": json.dumps(list(policy.obs_gray)),
             "core": str(CORE)}

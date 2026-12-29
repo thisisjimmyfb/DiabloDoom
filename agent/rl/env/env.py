@@ -26,57 +26,81 @@ from gymnasium import spaces
 from .engine import Engine, EngineConfig, EngineError
 from .obs import MAP_WP_INDEX, MAP_WP_SIZE, FrameStack, Preprocessor, stack_channels
 
-# SPEC.md §5.2. Index = action id. A decision every game tic
-# (2026-11-15): each action is the keys held for the next tic, the way a
-# keyboard is played. PRESS <keys>: W/S run forward/back, A/D strafe,
-# L/R turn (about 7 degrees a tic), every combination of one key from
-# each pair or none: 27, "PRESS" alone (nothing held) first; each with
-# and without CTRL, the fire key (2026-11-18): 54, index 18*forward +
-# 6*strafe + 2*turn + fire. Then USE (CONSULT after it until 2026-11-30). The engine's multi-tic commands (WALK, GOTO, the 45-degree
-# TURNL/TURNR, ...) stay for the farm driver; the policy doesn't send them.
-# No MAP (removed 2026-11-14): the env's forced glances show the map.
-# ACTIONS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
-#            for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
-#            for c in ("", "CTRL")] + ["USE", "CONSULT"]   (USE alone, overriding the keys, before 2026-11-29)
-_PRESS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
-          for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
-          for c in ("", "CTRL")]
-# USE with keys held (2026-11-29): each PRESS action but "PRESS" itself (that is
-# USE) with USE in the same tic, a driver batch: index USE_PRESS - 1 + the PRESS index.
-# ACTIONS = _PRESS + ["USE", "CONSULT"] + [f"{a};USE" for a in _PRESS[1:]]   (CONSULT removed 2026-11-30: the harness calls the VLM)
-ACTIONS = _PRESS + ["USE"] + [f"{a};USE" for a in _PRESS[1:]]
-N_MOVE = 54                       # the PRESS actions, before USE
-USE = ACTIONS.index("USE")
-USE_PRESS = USE + 1               # the first PRESS ...;USE action
+# SPEC.md §5.2. The policy's actions (2026-12-28, the user's: one concept; until
+# then 8 "keys" folded into a 108-entry table of PRESS strings): each decision turns
+# every action on or off for the next tic, independently, the way a keyboard is
+# played. A decision is one int, bit i ACTIONS[i]; opposite actions cancel, as the
+# engine's held keys do. The engine's multi-tic commands (WALK, GOTO, ...) stay
+# for the farm driver; the policy doesn't send them.
+ACTIONS = ("FORWARD", "BACK", "STRAFE_LEFT", "STRAFE_RIGHT", "TURN_LEFT", "TURN_RIGHT", "FIRE", "USE")
+N_ACTIONS = len(ACTIONS)
+BIT = {a: 1 << i for i, a in enumerate(ACTIONS)}
+_OPPOSITE = (("FORWARD", "BACK"), ("STRAFE_LEFT", "STRAFE_RIGHT"), ("TURN_LEFT", "TURN_RIGHT"))
+_PRESS_LETTER = {"FORWARD": "W", "BACK": "S", "STRAFE_LEFT": "A", "STRAFE_RIGHT": "D",
+                 "TURN_LEFT": "L", "TURN_RIGHT": "R"}
 
 
-def held_keys(a: str) -> set:
-    """The move and turn letters an action name holds (CTRL and USE aside)."""
-    a = a.removesuffix(";USE")
-    return set(a[6:].replace("CTRL", "")) if a.startswith("PRESS") else set()
+def action(*names: str) -> int:
+    """The decision with these actions on: action("FORWARD", "FIRE")."""
+    return sum(BIT[n] for n in set(names))
 
 
-def action_fires(a: str) -> bool:
-    return a.removesuffix(";USE").endswith("CTRL")
+def net(a: int) -> int:
+    """The decision as the engine plays it: both of an opposite pair on is neither."""
+    a = int(a)
+    for x, y in _OPPOSITE:
+        if a & BIT[x] and a & BIT[y]:
+            a &= ~(BIT[x] | BIT[y])
+    return a
 
 
-# The actions that fire (the CTRL key).
-# FIRES = frozenset(i for i, a in enumerate(ACTIONS[:N_MOVE]) if a.endswith("CTRL"))   (before USE combined, 2026-11-29)
-FIRES = frozenset(i for i, a in enumerate(ACTIONS) if action_fires(a))
-# The actions that turn (L or R).
-TURNS = frozenset(i for i, a in enumerate(ACTIONS) if held_keys(a) & {"L", "R"})
-# The actions that use (2026-11-29; USE alone before).
-USES = frozenset([USE, *range(USE_PRESS, len(ACTIONS))])
-# The actions that circle-strafe (2026-11-28): strafing one way while
-# turning the other (A+R or D+L), the orbit that keeps a point ahead centred.
-ORBITS = frozenset(i for i, a in enumerate(ACTIONS)
-                   if {"A", "R"} <= held_keys(a) or {"D", "L"} <= held_keys(a))
-# Per-key policy output (2026-11-28; one softmax over ACTIONS before): the
-# policy turns each key on or off, and model.keys_to_actions maps the keys
-# to an ACTIONS index: W+S, A+D and L+R cancel (as held keys do); USE goes
-# with the other keys (2026-11-29; alone, overriding them, before).
-# KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE", "CONSULT")   (CONSULT won over everything; removed 2026-11-30)
-KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE")
+def has(a: int, name: str) -> bool:
+    """Whether the action is on, after opposites cancel."""
+    return bool(net(a) & BIT[name])
+
+
+def fires(a: int) -> bool:
+    return has(a, "FIRE")
+
+
+def uses(a: int) -> bool:
+    return has(a, "USE")
+
+
+def turns(a: int) -> bool:
+    return has(a, "TURN_LEFT") or has(a, "TURN_RIGHT")
+
+
+def orbits(a: int) -> bool:
+    """Circle-strafing (2026-11-28): strafing one way while turning the other,
+    the orbit that keeps a point ahead centred."""
+    return ((has(a, "STRAFE_LEFT") and has(a, "TURN_RIGHT"))
+            or (has(a, "STRAFE_RIGHT") and has(a, "TURN_LEFT")))
+
+
+def action_name(a: int) -> str:
+    """FORWARD+TURN_LEFT, or NONE (after opposites cancel)."""
+    return "+".join(n for n in ACTIONS if has(a, n)) or "NONE"
+
+
+def command(a: int) -> str:
+    """The engine's command for a decision: PRESS with the held movement and
+    CTRL (fire), and USE in the same tic."""
+    move = "".join(_PRESS_LETTER[n] for n in ACTIONS[:6] if has(a, n))
+    press = " ".join(k for k in ("PRESS", move, "CTRL" if fires(a) else "") if k)
+    if not uses(a):
+        return press
+    return "USE" if press == "PRESS" else f"{press};USE"
+
+
+# Until 2026-12-28 (keys and a table of 108 PRESS strings, model.keys_to_actions between):
+# _PRESS = [" ".join(k for k in ("PRESS", f + s + t, c) if k)
+#           for f in ("", "W", "S") for s in ("", "A", "D") for t in ("", "L", "R")
+#           for c in ("", "CTRL")]
+# ACTIONS = _PRESS + ["USE"] + [f"{a};USE" for a in _PRESS[1:]]
+# N_MOVE = 54; USE = ACTIONS.index("USE"); USE_PRESS = USE + 1
+# FIRES, TURNS, USES, ORBITS: frozensets of ACTIONS indices
+# KEYS = ("W", "S", "A", "D", "L", "R", "CTRL", "USE")
 # The policy's map, in map units from the player (egocentric, facing up): half its
 # width and height (the engine's RL_MAP_UPP 8 x 320 x 200), less the waypoint
 # marker's half (WP_DISC 7 x 6 pixels). EnvConfig.drill_wp_ring stays inside it.
@@ -148,10 +172,7 @@ def replay_dir_name(iwad: str | None, warp: str) -> str:
     parts = warp.split()
     tag = f"E{parts[0]}M{parts[1]}" if len(parts) == 2 else f"MAP{int(parts[0]):02d}"
     return f"{Path(iwad).stem if iwad else 'default'}_{tag}"
-# Each action's forward/back key: +1 W, -1 S, 0 none (strafes, A/D,
-# aren't tracked).
-MOVE_DIR = [1 if "W" in held_keys(a) else -1 if "S" in held_keys(a) else 0 for a in ACTIONS]
-FIRE = [action_fires(a) for a in ACTIONS]
+# (MOVE_DIR and FIRE, per-ACTIONS-index tables nothing read, removed 2026-12-28)
 
 EXPLORE = "EXPLORE"
 COMBAT_MODES = {"PLANNING", "TARGETING", "CONFIRM", "PULSE", "REACTION", "ROUND_END"}
@@ -969,7 +990,8 @@ class DiabloDoomEnv(gym.Env):
         self.engine = Engine(cfg.engine, tag=str(DiabloDoomEnv._instances))
         # self.observation_space = spaces.Box(0, 255, (cfg.frame_stack * (2 if cfg.depth else 1) + (1 if cfg.map else 0),
         #                                              cfg.height, cfg.width), np.uint8)   (until 2026-12-11)
-        self.action_space = spaces.Discrete(len(ACTIONS))
+        # self.action_space = spaces.Discrete(len(ACTIONS))   (an ACTIONS index, until 2026-12-28)
+        self.action_space = spaces.Discrete(1 << N_ACTIONS)    # a decision: bit i ACTIONS[i]
         self._pre: Preprocessor | None = None
         self._map_pre: Preprocessor | None = None
         # self._stack = FrameStack(cfg.frame_stack, cfg.height, cfg.width, cfg.frame_offsets)   (until 2026-12-11)
@@ -1256,7 +1278,7 @@ class DiabloDoomEnv(gym.Env):
         for wa in opts.get("warmup") or []:
             if d.get("mode") != EXPLORE or d.get("dead"):
                 break
-            d, wevents = self.engine.command(ACTIONS[int(wa)])
+            d, wevents = self.engine.command(command(int(wa)))
             self._new_mechanisms(wevents)
             for e in wevents:
                 if e.get("event") == "item":
@@ -1351,7 +1373,7 @@ class DiabloDoomEnv(gym.Env):
             # until max_combat_steps truncates (CONSULT handed it off until 2026-11-30).
             d, tics, sent = prev, 0, False
         else:
-            line = ACTIONS[a]
+            line = command(a)
             wl = self._waypoint_due(prev)
             if wl:
                 line = f"{wl};{line}"     # the same tic as the action
@@ -1376,8 +1398,8 @@ class DiabloDoomEnv(gym.Env):
                 self._scene_wp = self._past_door(spot)
         # The id drill: this step's USE and fire presses, for its scene.
         if self._scene is not None and sent:
-            self._scene_act[0] += a in USES
-            self._scene_act[1] += a in FIRES
+            self._scene_act[0] += uses(a)
+            self._scene_act[1] += fires(a)
             # if self._scene == "key" and d.get("keys", 0):   (before keyswitch scenes, 2026-12-18)
             if self._scene in ("key", "keyswitch") and d.get("keys", 0):   # picked up: the scene ends (2026-12-18)
                 self._scene_act[2] += 1
@@ -1555,7 +1577,7 @@ class DiabloDoomEnv(gym.Env):
         # if (a in USES and sent and rc.use_miss and not prev.get("wall_use")
         #         and not any(e.get("event") == "use" for e in events)):   (walls charged too until 2026-12-04)
         wd = prev.get("wall_dist")
-        if (a in USES and sent and rc.use_miss and not prev.get("wall_use")
+        if (uses(a) and sent and rc.use_miss and not prev.get("wall_use")
                 and not (wd is not None and 0 <= wd <= rc.use_reach)
                 and not any(e.get("event") == "use" for e in events)):
             add("use_miss", rc.use_miss)
@@ -1760,7 +1782,7 @@ class DiabloDoomEnv(gym.Env):
         age = prev.get("attack_age", -1)
         seen = bool(prev.get("monstervis"))
         self._fire_stats[0 if seen else 2] += 1
-        self._fire_stats[1 if seen else 3] += a in FIRES
+        self._fire_stats[1 if seen else 3] += fires(a)
         # Aim (RewardConfig.aim): a fire press, by the crosshair in the state
         # it acted on -- with or without a monster in line of sight since
         # 2026-11-24 (only with one before: firing at nothing was free, and
@@ -1775,14 +1797,14 @@ class DiabloDoomEnv(gym.Env):
                 on = bool(prev["aim_on"])
                 # if a in FIRES and rc.aim:
                 #     add("aim", rc.aim if on else rc.aim_off)    # -rc.aim before   (before 2026-11-27)
-                if a in FIRES and rc.aim:
+                if fires(a) and rc.aim:
                     if on:
                         add("aim", rc.aim)
                     elif not (rc.melee_ray_neutral and prev.get("weapon") in MELEE_GUNS and prev.get("aim_ray")):
                         # add("aim", rc.aim_off)   (flat, before 2026-11-28)
                         add("aim", rc.aim_off * self._miss_scale * self._aim_off_share(prev))
                 # Track (RewardConfig.track): the steps that held this target.
-                if a in FIRES and on and rc.track:
+                if fires(a) and on and rc.track:
                     n = min(int(prev.get("aim_streak", 0)), step_i - 1 - self._track_paid)
                     if rc.track_tics > 0:
                         n = min(n, rc.track_tics)
@@ -1792,16 +1814,16 @@ class DiabloDoomEnv(gym.Env):
         # between projectiles, and the habit carried over to the guns that
         # paid. A projectile it spawns pays proj_miss as well.
         # elif a in FIRES and rc.aim and prev.get("foe_dist", 0) < 0:   (every press, before 2026-11-29)
-        elif a in FIRES and rc.aim and not rc.aim_off_proj_fired and prev.get("foe_dist", 0) < 0:
+        elif fires(a) and rc.aim and not rc.aim_off_proj_fired and prev.get("foe_dist", 0) < 0:
             add("aim", rc.aim_off * self._miss_scale)
         self._press_foe = prev.get("foe_dist", 0)
         self._press_vis = bool(prev.get("monstervis"))
-        if a in FIRES and not pellet:
+        if fires(a) and not pellet:
             self._track_paid = step_i - 1     # steps up to the press's are spent
         # Turning (RewardConfig.turn), on its step; in combat, turning is free.
-        if a in TURNS and not 0 <= age <= rc.turn_combat_tics:
+        if turns(a) and not 0 <= age <= rc.turn_combat_tics:
             add("turn", rc.turn * tics)
-        if a in ORBITS and rc.orbit:
+        if orbits(a) and rc.orbit:
             add("orbit", rc.orbit * tics)
         # Waypoints not reached, paid when a goal ends the rollout early.
         if end in ("exit", "key", "portal") and self._wp_on and self._wp_count > 0:

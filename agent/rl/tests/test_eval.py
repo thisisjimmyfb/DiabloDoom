@@ -60,7 +60,7 @@ def test_drive_and_quit(checkpoint):
     assert "[eval] level FREEDOOM1 1 1: max decisions" in p.stdout, p.stdout[-2000:]
     assert re.search(r"\[eval\]   decisions 15, game time [\d.]+ s", p.stdout)
     assert re.search(r"\[eval\]   sectors gained [+-]\d+.*exit no, died no", p.stdout)
-    assert "[eval]   forward " in p.stdout and "[eval]   top actions: PRESS" in p.stdout
+    assert "[eval]   forward " in p.stdout and "[eval]   top actions: " in p.stdout
     assert "left running" not in p.stdout
 
 

@@ -418,7 +418,7 @@ def test_obs_size(tmp_path):
     import argparse
     import types
     from learn import setup_learner
-    from env import KEYS
+    from env import ACTIONS
     from model import DEFAULT_OBS_SIZE, parse_obs_size
 
     assert parse_obs_size("160x100") == (160, 100) and parse_obs_size("96") == (96, 60) and parse_obs_size("320") == (320, 200)
@@ -428,20 +428,20 @@ def test_obs_size(tmp_path):
     for size in ((84, 84), (160, 100), (320, 200)):
         p = Policy(obs_size=size)
         logits, value, _ = p(torch.zeros(2, p.obs_channels, size[1], size[0], dtype=torch.uint8), torch.zeros(2, 2))
-        assert logits.shape == (2, len(KEYS)) and value.shape == (2,)
+        assert logits.shape == (2, len(ACTIONS)) and value.shape == (2,)
     assert Policy().obs_size == DEFAULT_OBS_SIZE
     # Depth (2026-11-22): [gray, depth] a frame; a checkpoint without
     # obs_depth saw grayscale only. The stack (2026-12-04): a checkpoint
     # without obs_frames had 4.
     from model import checkpoint_obs_depth, checkpoint_obs_frames
     gray = Policy(depth=False, frames=4)   # as a run from before both: 4 grayscale frames
-    assert gray(torch.zeros(1, gray.obs_frames, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
+    assert gray(torch.zeros(1, gray.obs_frames, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(ACTIONS))
     assert not checkpoint_obs_depth({}) and checkpoint_obs_depth({"obs_depth": True})
     assert checkpoint_obs_frames({}) == 4 and checkpoint_obs_frames({"obs_frames": 3}) == 3
     # four = Policy(frames=4)   (4 not the default stack, until 2026-12-12)
     from env.obs import stack_offsets
     four = Policy(offsets=stack_offsets(4))   # as one from before: the last 4 decisions, every frame's gray
-    assert four(torch.zeros(1, 8, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(KEYS))
+    assert four(torch.zeros(1, 8, 80, 128, dtype=torch.uint8), torch.zeros(1, 2))[0].shape == (1, len(ACTIONS))
 
     def args(size=None):
         return types.SimpleNamespace(lr=1e-4, seed=1, ref=None, init=None, obs_size=size)
@@ -562,33 +562,33 @@ def test_balance_iwads():
     assert balance_iwads([]) == [] and balance_iwads(pairs[:1]) == pairs[:1]
 
 
-def test_masked_keys(monkeypatch):
-    """model.MASKED_KEYS (2026-11-30): a masked key's logit is pinned at
+def test_masked_actions(monkeypatch):
+    """model.MASKED_ACTIONS (2026-11-30): a masked action's logit is pinned at
     MASK_LOGIT whatever the head says, so it is never sampled, adds nothing
     to log-probabilities or entropy, and gets no gradient. (None masked since
-    CONSULT left KEYS; USE stands in.)"""
+    CONSULT left; USE stands in.)"""
     import torch
     import model
-    monkeypatch.setattr(model, "MASKED_KEYS", ("USE",))
-    from model import MASK_LOGIT, MASKED_KEYS, N_KEYS, N_PRIV, Policy, key_entropy, key_logp
-    from rollout import pick_keys
-    from env import KEYS
+    monkeypatch.setattr(model, "MASKED_ACTIONS", ("USE",))
+    from model import MASK_LOGIT, MASKED_ACTIONS, N_ACTIONS, N_PRIV, Policy, action_entropy, action_logp
+    from rollout import pick_actions
+    from env import ACTIONS
     policy = Policy()
     with torch.no_grad():
-        for k in MASKED_KEYS:
-            policy.policy_head.bias[KEYS.index(k)] = 50.0      # the head wants it
+        for k in MASKED_ACTIONS:
+            policy.policy_head.bias[ACTIONS.index(k)] = 50.0      # the head wants it
     w, h = policy.obs_size
     obs = torch.zeros((4, policy.obs_channels, h, w), dtype=torch.uint8)
     logits = policy(obs, torch.zeros((4, N_PRIV)))[0]
-    idx = [KEYS.index(k) for k in MASKED_KEYS]
+    idx = [ACTIONS.index(k) for k in MASKED_ACTIONS]
     assert torch.all(logits[:, idx] == MASK_LOGIT)
-    assert not pick_keys(logits.repeat(256, 1))[:, idx].any()
-    keys = torch.zeros((4, N_KEYS))
-    free = [i for i in range(N_KEYS) if i not in idx]
-    lp_all, lp_free = key_logp(logits, keys), torch.distributions.Bernoulli(logits=logits[:, free]).log_prob(keys[:, free]).sum(-1)
+    assert not pick_actions(logits.repeat(256, 1))[:, idx].any()
+    keys = torch.zeros((4, N_ACTIONS))
+    free = [i for i in range(N_ACTIONS) if i not in idx]
+    lp_all, lp_free = action_logp(logits, keys), torch.distributions.Bernoulli(logits=logits[:, free]).log_prob(keys[:, free]).sum(-1)
     assert torch.allclose(lp_all, lp_free, atol=1e-6)
-    assert torch.allclose(key_entropy(logits), torch.distributions.Bernoulli(logits=logits[:, free]).entropy().sum(-1), atol=1e-5)
-    key_logp(logits, keys).sum().backward()
+    assert torch.allclose(action_entropy(logits), torch.distributions.Bernoulli(logits=logits[:, free]).entropy().sum(-1), atol=1e-5)
+    action_logp(logits, keys).sum().backward()
     assert torch.all(policy.policy_head.bias.grad[idx] == 0)
 
 
@@ -918,20 +918,20 @@ def test_convert_stack_weights_gray():
     assert torch.allclose(a, b, atol=1e-4)
 
 
-def test_key_kl_exact():
-    """key_kl (2026-12-19): KL(old || new) between per-key distributions, exactly -- the sum
+def test_action_kl_exact():
+    """action_kl (2026-12-19): KL(old || new) between per-key distributions, exactly -- the sum
     over every key combination of p_old (log p_old - log p_new) -- zero for the same logits,
     finite at extreme ones."""
     import itertools
 
-    from model import N_KEYS, key_kl, key_logp
+    from model import N_ACTIONS, action_kl, action_logp
     g = torch.Generator().manual_seed(0)
-    old, new = torch.randn(5, N_KEYS, generator=g) * 2, torch.randn(5, N_KEYS, generator=g) * 2
-    combos = torch.tensor(list(itertools.product((0.0, 1.0), repeat=N_KEYS)))
-    lo = torch.stack([key_logp(old[i].expand(len(combos), -1), combos) for i in range(5)])
-    ln = torch.stack([key_logp(new[i].expand(len(combos), -1), combos) for i in range(5)])
+    old, new = torch.randn(5, N_ACTIONS, generator=g) * 2, torch.randn(5, N_ACTIONS, generator=g) * 2
+    combos = torch.tensor(list(itertools.product((0.0, 1.0), repeat=N_ACTIONS)))
+    lo = torch.stack([action_logp(old[i].expand(len(combos), -1), combos) for i in range(5)])
+    ln = torch.stack([action_logp(new[i].expand(len(combos), -1), combos) for i in range(5)])
     brute = (lo.exp() * (lo - ln)).sum(-1)
-    assert torch.allclose(key_kl(old, new), brute, atol=1e-5)
-    assert torch.allclose(key_kl(old, old), torch.zeros(5), atol=1e-7)
-    big = torch.full((1, N_KEYS), 40.0)
-    assert torch.isfinite(key_kl(big, -big)).all() and torch.isfinite(key_kl(-big, big)).all()
+    assert torch.allclose(action_kl(old, new), brute, atol=1e-5)
+    assert torch.allclose(action_kl(old, old), torch.zeros(5), atol=1e-7)
+    big = torch.full((1, N_ACTIONS), 40.0)
+    assert torch.isfinite(action_kl(big, -big)).all() and torch.isfinite(action_kl(-big, big)).all()

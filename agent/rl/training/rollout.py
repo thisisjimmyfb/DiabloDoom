@@ -15,11 +15,11 @@ import numpy as np
 import torch
 
 from model import (SEQ_LEN, WARMUP_ACTIONS, WARMUP_HOLD, Policy, env_label, get_gun_label, get_privileged_info, get_threat_label,
-                   pack_keys, run_env)
-from env import ACTIONS, goal_dist  # noqa: E402  (model.py put env on sys.path)
+                   run_env)
+from env import action_name, goal_dist  # noqa: E402  (model.py put env on sys.path)
 from env.env import GUN_NAMES  # noqa: E402
 from env.vector import GroupVecEnv  # noqa: E402
-from drive import act, pick_actions, pick_keys  # noqa: E402,F401  (pick_*: drive.py's since 2026-12-02)
+from drive import act, pick_actions  # noqa: E402,F401  (pick_actions: drive.py's since 2026-12-02)
 
 
 # ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
     cur_gun = [get_gun_label(i) for i in infos]
     cur_threat = [get_threat_label(i) for i in infos]
     h = policy.initial_state(n, device)
-    recs = [{"obs": [], "priv": [], "gun_t": [], "threat_t": [], "h0": [], "act": [], "keys": [], "logp": [], "logits": [], "rew": [], "rew_immediate": [], "tics": [],
+    recs = [{"obs": [], "priv": [], "gun_t": [], "threat_t": [], "h0": [], "act": [], "logp": [], "logits": [], "rew": [], "rew_immediate": [], "tics": [],
              "start_sectors": infos[k]["state"].get("sectors", 0), "end_info": None,
              "start_state": infos[k]["state"], "wall_start": t_start, "terms": {},
              "step_terms": []}
@@ -68,10 +68,11 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             # keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature)   (before 2026-12-19)
             # The keys' logits too (2026-12-19): the learner's exact KL to the policy that played.
             lo = []
-            keys, lp, a, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature,
-                                      logits_out=lo)   # drive.py
+            # keys, lp, a, h_next = act(...)   (the keys and the old table's index, until 2026-12-28)
+            a, lp, h_next = act(policy, cur_obs[active], cur_priv[active], h[active], device, temperature,
+                                logits_out=lo)   # drive.py
             h[active] = h_next
-            a_np, lp_np, k_np = a.cpu().numpy(), lp.cpu().numpy(), pack_keys(keys).cpu().numpy()   # waits for the GPU
+            a_np, lp_np = a.cpu().numpy(), lp.cpu().numpy()   # waits for the GPU
             lo_np = lo[0].float().cpu().numpy()
         t1 = time.perf_counter()
         with nvtx("env_step"):
@@ -84,8 +85,7 @@ def run_rollouts(vec: GroupVecEnv, policy: Policy, device: torch.device,
             r["priv"].append(cur_priv[i].copy())
             r["gun_t"].append(cur_gun[i])  # the gun head's labels ("gun" is the rollout's gun)
             r["threat_t"].append(cur_threat[i])   # the threat head's (2026-12-16)
-            r["act"].append(int(a_np[k]))
-            r["keys"].append(int(k_np[k]))
+            r["act"].append(int(a_np[k]))        # the decision, bit i ACTIONS[i] (the old table's index and "keys" until 2026-12-28)
             r["logp"].append(float(lp_np[k]))
             r["logits"].append(lo_np[k].copy())
             r["rew"].append(float(rew[k]))
@@ -168,7 +168,10 @@ def rollout_log_rows(recs: list[dict], options: list[dict], labels: list[str], *
     for i, (r, o) in enumerate(zip(recs, options)):
         s0, e = r.get("start_state") or {}, r.get("end_info") or {}
         s1 = e.get("state") or {}
-        acts = np.bincount(np.asarray(r["act"], dtype=np.int64), minlength=len(ACTIONS))
+        # acts = np.bincount(np.asarray(r["act"], dtype=np.int64), minlength=len(ACTIONS))   (until 2026-12-28)
+        acts: dict = {}
+        for a in r["act"]:
+            acts[action_name(a)] = acts.get(action_name(a), 0) + 1
         rows.append({
             **common, "env": i, "group": o.get("group"), "map": labels[i],
             "start": "frontier" if o.get("frontier") else "map",
@@ -184,7 +187,7 @@ def rollout_log_rows(recs: list[dict], options: list[dict], labels: list[str], *
             "waypoints": r.get("waypoints"), "door_wp": r.get("door_wp"), "shuts": r.get("shuts"), "scenes": r.get("scenes") or None,
             "combat": r.get("combat"), "type": r.get("type"), "fire": r.get("fire_stats"), "gun": GUN_NAMES.get(r.get("gun"), r.get("gun")),
             "proj": r.get("proj_stats"), "band": r.get("band_stats"), "hurt_floor": r.get("hurt_floor_tics"), "hurt_edges": r.get("hurt_edges"), "drill_wp": r.get("drill_wp") or None, "ambush": r.get("ambush") or None, "high": r.get("high"), "crowd": r.get("crowd"), "wp_random": r.get("wp_random") or None, "wp_resets": r.get("wp_resets") or None,
-            "actions": dict(zip(ACTIONS, acts.tolist())),
+            "actions": acts,      # decisions by name, e.g. FORWARD+TURN_LEFT (the old table's PRESS strings until 2026-12-28)
             "wall_start": _clock(r["wall_start"]) if "wall_start" in r else None,
             "wall_end": _clock(r["wall_end"]) if "wall_end" in r else None,
         })

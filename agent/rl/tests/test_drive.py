@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import torch
 
-from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, _past_intermission, act, pick_keys, run_summary, save_slot, waypoint_to, write_png
+from drive import AUTO_SLOT, SAVE_SLOT, Consult, DriveResult, Inbox, Struggle, _past_intermission, act, pick_actions, run_summary, save_slot, waypoint_to, write_png
 from env.engine import DEFAULT_IWAD, Engine, EngineConfig
 from model import DEFAULT_OBS_FRAMES, DEFAULT_OBS_GRAY, DEFAULT_OBS_OFFSETS, DEFAULT_OBS_SIZE, N_PRIV, Policy
 
@@ -37,11 +37,11 @@ def test_act_batch():
     w, h = policy.obs_size
     obs = np.random.default_rng(0).integers(0, 256, (3, policy.obs_channels, h, w), dtype=np.uint8)
     priv = np.zeros((3, N_PRIV), dtype=np.float32)
-    keys, lp, a, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
-    assert keys.shape == (3, policy.policy_head.out_features) and lp.shape == (3,) and a.shape == (3,)
-    again, _, _, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
-    assert torch.equal(keys, again)
-    assert torch.equal(pick_keys(torch.tensor([[1.0, -1.0]]), 0), torch.tensor([[1.0, 0.0]]))
+    a, lp, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
+    assert lp.shape == (3,) and a.shape == (3,) and int(a.max()) < 2 ** policy.policy_head.out_features
+    again, _, _ = act(policy, obs, priv, policy.initial_state(len(obs)), torch.device("cpu"), 0)
+    assert torch.equal(a, again)
+    assert torch.equal(pick_actions(torch.tensor([[1.0, -1.0]]), 0), torch.tensor([[1.0, 0.0]]))
 
 
 def test_inbox(tmp_path):

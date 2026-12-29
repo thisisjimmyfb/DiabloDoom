@@ -1,5 +1,5 @@
 """The .onnx policy (2026-12-03): export_onnx.py's actor and drive.py's
-torch-free acting (OnnxPolicy, pick_keys_np, keys_to_actions_np). The export
+torch-free acting (OnnxPolicy, pick_actions_np). The export
 tests need the export and drive extras and skip without them. No game instances."""
 
 from __future__ import annotations
@@ -12,24 +12,20 @@ import numpy as np
 import pytest
 import torch
 
-from drive import OnnxPolicy, decide, keys_to_actions_np, open_policy, pick_keys_np
-from model import KEYS, N_KEYS, Policy, keys_to_actions, save_checkpoint
+from drive import OnnxPolicy, decide, open_policy, pick_actions_np
+from model import ACTIONS, N_ACTIONS, Policy, pack_actions, save_checkpoint
 
 
-def test_keys_to_actions_np():
-    """Every key combination maps to the same action as model.keys_to_actions."""
-    keys = np.array(list(itertools.product([0, 1], repeat=N_KEYS)), dtype=np.float32)
-    assert keys_to_actions_np(keys).tolist() == keys_to_actions(torch.as_tensor(keys)).tolist()
-
-
-def test_pick_keys_np():
-    """Temperature 0 (or less): each key on when its logit is positive; at 1,
-    each key on about sigmoid(logit) of the time."""
+def test_pick_actions_np():
+    """Packed as model.pack_actions packs; temperature 0 (or less): each action on
+    when its logit is positive; at 1, each on about sigmoid(logit) of the time."""
     rng = np.random.default_rng(0)
-    logits = np.array([[2.0, -2.0] + [0.0] * (N_KEYS - 2)], dtype=np.float32)
-    assert pick_keys_np(logits, 0, rng)[0, :2].tolist() == [1.0, 0.0]
-    many = pick_keys_np(np.repeat(logits, 20000, 0), 1.0, rng).mean(0)
-    assert many[:3] == pytest.approx(1 / (1 + np.exp(-logits[0, :3])), abs=0.02)
+    every = np.array(list(itertools.product([0.0, 1.0], repeat=N_ACTIONS)), dtype=np.float32)
+    assert pick_actions_np(every * 2 - 1, 0, rng).tolist() == pack_actions(torch.as_tensor(every)).tolist()
+    logits = np.array([[2.0, -2.0] + [0.0] * (N_ACTIONS - 2)], dtype=np.float32)
+    many = pick_actions_np(np.repeat(logits, 20000, 0), 1.0, rng)
+    on = (many[:, None] >> np.arange(N_ACTIONS)) & 1
+    assert on.mean(0)[:3] == pytest.approx(1 / (1 + np.exp(-logits[0, :3])), abs=0.02)
 
 
 def _policy() -> Policy:
@@ -104,9 +100,9 @@ def test_onnx_keys_checked(tmp_path):
     path = export_policy(_policy(), tmp_path / "p.onnx")
     m = onnx.load(str(path))
     for p in m.metadata_props:
-        if p.key == "keys":
-            p.value = '["W"]'
+        if p.key == "actions":
+            p.value = '["FORWARD"]'
     onnx.save(m, str(path))
-    with pytest.raises(SystemExit, match="keys"):
+    with pytest.raises(SystemExit, match="actions"):
         OnnxPolicy(path)
-    assert len(KEYS) == N_KEYS
+    assert len(ACTIONS) == N_ACTIONS

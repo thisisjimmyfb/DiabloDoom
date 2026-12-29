@@ -16,13 +16,13 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model import (ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_GRAY, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
+from model import (ACTIONS, N_ACTIONS, DEFAULT_OBS_DEPTH, DEFAULT_OBS_GRAY, DEFAULT_OBS_MAP, DEFAULT_OBS_SIZE, Policy, checkpoint_obs_depth,
                    checkpoint_obs_gray, checkpoint_impala, FIRST_CONV, checkpoint_feat_norm, DEFAULT_FEAT_NORM,
                    checkpoint_map_fine, DEFAULT_MAP_FINE, checkpoint_map_norm, DEFAULT_MAP_NORM, MAP_NORM_PREFIX, N_THREAT,
                    checkpoint_obs_map, checkpoint_obs_offsets, checkpoint_obs_size,
                    convert_stack_weights, DEFAULT_OBS_OFFSETS,
-                   MAX_ENT, N_KEYS, key_dist, key_entropy, key_kl, key_logp, load_latest_checkpoint, load_optimizer_state,
-                   load_policy_weights, unpack_keys,
+                   MAX_ENT, action_dist, action_entropy, action_kl, action_logp, load_latest_checkpoint, load_optimizer_state,
+                   load_policy_weights, unpack_actions,
                    load_weights, make_optimizer, restore_rng, CORE, SEQ_LEN)
 from env.env import GUN_NAMES  # noqa: E402  (model.py put env on sys.path)
 from env.obs import stack_offsets  # noqa: E402
@@ -168,14 +168,14 @@ def term_grad_cosines(policy: Policy, batch: dict, args, device: torch.device) -
     params = [p for p in policy.parameters() if p.requires_grad]
     grads = {t: torch.zeros(sum(p.numel() for p in params), device=device) for t in names}
     obs, priv = torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"])
-    keys = torch.as_tensor(batch["keys"])
+    acts = torch.as_tensor(batch["act"])
     per_micro = max(1, (getattr(args, "micro_batch", 0) or k) // SEQ_LEN)
     for m0 in range(0, len(pick), per_micro):
         c = pick[m0:m0 + per_micro]
         rows, mask = seq_idx[c], seq_mask[c]
         sub = rows[mask]
         logits = policy.forward_seq(obs[rows].to(device), priv[rows].to(device), h0[c].to(device))[0][mask.to(device)]
-        lp = key_logp(logits, keys[sub].to(device))
+        lp = action_logp(logits, acts[sub].to(device))
         for j, t in enumerate(names):
             a = torch.as_tensor(batch["term_adv"][t][sub.numpy()], device=device)
             g = torch.autograd.grad(-(a * lp).sum() / k, params, retain_graph=j < len(names) - 1,
@@ -247,13 +247,13 @@ def build_batch(recs: list[dict], advs: list[np.ndarray | None], gamma_tic: floa
                                    for r, _ in keep]),
             "threat": np.concatenate([np.asarray(r.get("threat_t") or [[-1.0] + [0.0] * (N_THREAT - 1)] * len(r["act"]),
                                                  dtype=np.float32).reshape(-1, N_THREAT) for r, _ in keep]),
-            "act": np.concatenate([np.asarray(r["act"], dtype=np.int64) for r, _ in keep]),
-            # the keys the policy picked (env.KEYS, 0/1; act is what they sent)
-            "keys": np.concatenate([unpack_keys(torch.as_tensor(np.asarray(r["keys"], dtype=np.int64))).numpy()
-                                    for r, _ in keep]),
+            # the actions the policy picked [n, N_ACTIONS] 0/1, from the decisions (bit i ACTIONS[i]);
+            # until 2026-12-28 "act" the old table's index and "keys" these
+            "act": np.concatenate([unpack_actions(torch.as_tensor(np.asarray(r["act"], dtype=np.int64))).numpy()
+                                   for r, _ in keep]),
             "logp": np.concatenate([np.asarray(r["logp"], dtype=np.float32) for r, _ in keep]),
-            # the keys' logits as the playing policy had them (2026-12-19): the exact KLs
-            "logits": np.concatenate([np.asarray(r["logits"], dtype=np.float32).reshape(-1, N_KEYS) for r, _ in keep]),
+            # the actions' logits as the playing policy had them (2026-12-19): the exact KLs
+            "logits": np.concatenate([np.asarray(r["logits"], dtype=np.float32).reshape(-1, N_ACTIONS) for r, _ in keep]),
             "adv": np.concatenate([a for _, a in keep]).astype(np.float32),
             # chained rewards only: one-off ones are credited on their own step
             "ret": np.concatenate([value_targets(np.array(r["rew"]) - _rollout_return_oneoff(r), r["tics"], gamma_tic)
@@ -267,15 +267,15 @@ def proximal_logp(policy: Policy, seqs, obs, priv, act, args, device) -> torch.T
     """Decoupled PPO (2026-12-13, --overlap): the batch's log-probs under the
     weights at the update's start, the proximal policy its clip is centred on,
     through forward_seq as the epochs run it (the same precision)."""
-    return key_logp(proximal_logits(policy, seqs, obs, priv, len(act), args, device), act)
+    return action_logp(proximal_logits(policy, seqs, obs, priv, len(act), args, device), act)
 
 
 def proximal_logits(policy: Policy, seqs, obs, priv, n: int, args, device) -> torch.Tensor:
-    """The batch's key logits [n, N_KEYS] under the weights at the update's start
+    """The batch's key logits [n, N_ACTIONS] under the weights at the update's start
     (2026-12-19: proximal_logp's pass, its logits kept for the exact KLs)."""
     seq_idx, seq_mask, h0 = seqs
     # out = torch.empty(len(act), device=device)   (log-probs alone, before 2026-12-19)
-    out = torch.empty(n, N_KEYS, device=device)
+    out = torch.empty(n, N_ACTIONS, device=device)
     per_micro = max(1, (getattr(args, "micro_batch", 0) or args.minibatch) // SEQ_LEN)
     with torch.no_grad():
         for m0 in range(0, len(seq_idx), per_micro):
@@ -296,7 +296,7 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
     priv = torch.as_tensor(batch["priv"])
     gun = torch.as_tensor(batch["gun"] if "gun" in batch else np.full(n, -1), device=device)
     threat = torch.as_tensor(batch["threat"], device=device) if "threat" in batch else None   # [n, N_THREAT] (2026-12-16)
-    act = torch.as_tensor(batch["keys"], device=device)       # the keys (2026-11-28; ACTIONS indices before)
+    act = torch.as_tensor(batch["act"], device=device)        # the actions, 0/1 (2026-11-28; the old table's indices before)
     old_lp = torch.as_tensor(batch["logp"], device=device)
     old_logits = torch.as_tensor(batch["logits"], device=device)   # the playing policy's (2026-12-19)
     adv = torch.as_tensor(batch["adv"], device=device)
@@ -335,9 +335,9 @@ def policy_update(policy: Policy, optimizer: torch.optim.Optimizer, ref: Policy 
             # lr = prox_lp - old_lp
             # stats["lag_kl"] = [((lr.exp() - 1) - lr).mean().item()]   (a sampled estimate, before 2026-12-19)
             center = proximal_logits(policy, seqs, obs, priv, n, args, device)
-            prox_lp = key_logp(center, act)
+            prox_lp = action_logp(center, act)
             # KL(playing || proximal), exactly: every key's distribution, not the sampled action's ratio
-            stats["lag_kl"] = [key_kl(old_logits, center).mean().item()]
+            stats["lag_kl"] = [action_kl(old_logits, center).mean().item()]
         # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
         #                            old_lp, adv, ret, stats, gun, prox_lp)   (before the threat head, 2026-12-16)
         # nonfinite = _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act,
@@ -389,7 +389,7 @@ def entropy_loss(ent_s: torch.Tensor, args, max_ent: torch.Tensor | None = None)
     a floor (only states below it pay); else the plain bonus. The floor is
     --ent-target times the sample's highest possible entropy, max_ent = ln
     of the actions it could take (2026-11-20; default every action; since
-    2026-11-28 the per-key head's MAX_ENT, N_KEYS * ln 2): one
+    2026-11-28 the per-key head's MAX_ENT, N_ACTIONS * ln 2): one
     rule for every sample (an absolute floor before, 2.5 nats; the combat
     drill's action mask, 2026-11-20, had 6 actions, so ln 6)."""
     if ent_s.numel() == 0:
@@ -413,7 +413,7 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
     prox_lp (decoupled PPO, --overlap): the clip is centred on the proximal
     policy instead of the one that played, and the playing-to-proximal
     importance weight (capped at IW_MAX) corrects for the batch being older.
-    center: the logits [N, N_KEYS] the clip is centred on (the proximal policy's, or the
+    center: the logits [N, N_ACTIONS] the clip is centred on (the proximal policy's, or the
     playing one's), for approx_kl, KL(center || current) exactly (2026-12-19)."""
     nonfinite = 0
     if prox_lp is not None:
@@ -458,7 +458,7 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                 else:
                     logits, value = policy.forward_seq(mb_obs, mb_priv, mb_h0)
                 logits, value = logits[md], value[md]
-                lp = key_logp(logits, act[sub_idx])
+                lp = action_logp(logits, act[sub_idx])
                 ratio = (lp - old_lp[sub_idx]).exp()
                 a = adv[sub_idx]
                 # Token-level mean over the minibatch: the 1/sum|o_i| of
@@ -466,7 +466,7 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                 # pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()   (before decoupled PPO, 2026-12-13)
                 pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a)
                 pg = (pg if iw is None else iw[sub_idx] * pg).mean()
-                ent_s = key_entropy(logits)
+                ent_s = action_entropy(logits)
                 ent = ent_s.mean()
                 v_loss = 0.5 * (value - ret[sub_idx]).pow(2).mean()
                 loss = pg + entropy_loss(ent_s, args) + args.vf_coef * v_loss
@@ -497,14 +497,14 @@ def _policy_epochs(policy, optimizer, ref, args, device, seqs, obs, priv, act, o
                     with torch.no_grad():   # from zeros: its own state isn't recorded (2026-12-13)
                         ref_logits = ref.forward_seq(mb_obs, mb_priv, ref.initial_state(len(sub_c), device))[0][md]
                     # kl = sum p (log p - log p_ref) over the softmax, before 2026-11-28
-                    kl = torch.distributions.kl_divergence(key_dist(logits), key_dist(ref_logits)).sum(1).mean()
+                    kl = torch.distributions.kl_divergence(action_dist(logits), action_dist(ref_logits)).sum(1).mean()
                     loss = loss + args.beta * kl
                     sums["ref_kl"] += w * kl.item()
                 (w * loss).backward()
                 with torch.no_grad():
                     log_ratio = lp - old_lp[sub_idx]
                     # sums["kl"] += w * ((log_ratio.exp() - 1) - log_ratio).mean().item()   (sampled, before 2026-12-19)
-                    sums["kl"] += w * key_kl(center[sub_idx], logits).mean().item()
+                    sums["kl"] += w * action_kl(center[sub_idx], logits).mean().item()
                     sums["clip"] += w * ((ratio - 1).abs() > args.clip).float().mean().item()
                 sums["pg"] += w * pg.item()
                 sums["v"] += w * v_loss.item()
@@ -621,8 +621,9 @@ def training_health(upd: dict, args, recent: list[float] | None = None,
 def train_metrics(recs: list[dict], n_groups: int, collapsed: int) -> dict:
     """Rollout statistics for one update. Adds per-IWAD sectors and exit
     rate when the rollouts cover more than one IWAD (recs carry "iwad")."""
-    acts = np.bincount(np.concatenate([np.asarray(r["act"], dtype=np.int64) for r in recs]),
-                       minlength=len(ACTIONS))
+    # acts = np.bincount(np.concatenate([np.asarray(r["act"], dtype=np.int64) for r in recs]),
+    #                    minlength=len(ACTIONS))   (the old table's indices, until 2026-12-28)
+    on = unpack_actions(torch.as_tensor(np.concatenate([np.asarray(r["act"], dtype=np.int64) for r in recs]))).numpy()
     m = {"steps": sum(r["len"] for r in recs), "tics": sum(r["rollout_tics"] for r in recs),
          "return": float(np.mean([r["ret"] for r in recs])),
          "return_std": float(np.std([r["ret"] for r in recs])),
@@ -642,7 +643,8 @@ def train_metrics(recs: list[dict], n_groups: int, collapsed: int) -> dict:
          "damage_dealt": float(sum(r.get("combat", [0, 0, 0, 0, 0])[4] for r in recs)),
          "combat_death_rate": float(np.mean([r["death"] for r in recs if r.get("combat", [0])[0]] or [0.0])),
          "collapsed_share": collapsed / max(n_groups, 1),
-         "action_share": (acts / max(acts.sum(), 1)).round(3).tolist()}
+         # each action's share of the steps it was on (2026-12-28; a share per old table entry before)
+         "action_share": {a: round(float(x), 3) for a, x in zip(ACTIONS, on.mean(0) if len(on) else np.zeros(N_ACTIONS))}}
     fs = np.sum([r.get("fire_stats", [0, 0, 0, 0]) for r in recs], axis=0)
     if fs[0]:
         m["fire_seen"] = float(fs[1] / fs[0])      # P(fire | a monster on screen)

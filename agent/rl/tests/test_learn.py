@@ -211,7 +211,9 @@ def test_norm_adv(rng, make_rollout, monkeypatch):
     small_w, small_u = after(batch, True)
     big_w, big_u = after(big, True)
     assert big_u["adv_std"] == pytest.approx(1000 * small_u["adv_std"], rel=1e-4)
-    assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(small_w, big_w)), "scaled: same update"   # float noise, the deep trunk (1e-6 before 2026-12-13)
+    # float noise, the deep trunk (1e-6 before 2026-12-13; 1e-5 until 2026-12-28, when the fake
+    # rollouts' data changed with the actions refactor and the noise came out 4e-5 on weights up to ~5)
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(small_w, big_w)), "scaled: same update"
     small_w, _ = after(batch, False)
     big_w, _ = after(big, False)
     assert any(not torch.allclose(a, b, atol=1e-6) for a, b in zip(small_w, big_w)), "unscaled: size matters"
@@ -224,16 +226,16 @@ def test_decoupled_ppo(rng, make_rollout):
     playing-to-proximal weight scales the policy loss, capped at IW_MAX, and
     lag_kl reports how far apart the two are (exactly, from the logits, 2026-12-19)."""
     from learn import IW_MAX, proximal_logits
-    from model import key_logp
+    from model import action_logp
     batch = _health_batch(rng, make_rollout)
     torch.manual_seed(0)
     fresh = Policy()
     seqs = tuple(torch.as_tensor(batch[k]) for k in ("seq_idx", "seq_mask", "h0"))
     args0 = types.SimpleNamespace(**HEALTH_ARGS)
-    keys = torch.as_tensor(batch["keys"])
+    keys = torch.as_tensor(batch["act"])
     prox_logits = proximal_logits(fresh, seqs, torch.as_tensor(batch["obs"]), torch.as_tensor(batch["priv"]),
                                   len(keys), args0, torch.device("cpu"))
-    prox = key_logp(prox_logits, keys).numpy()
+    prox = action_logp(prox_logits, keys).numpy()
 
     def after(logp, overlap, lr=1e-3, logits=prox_logits):
         torch.manual_seed(0)
@@ -251,7 +253,7 @@ def test_decoupled_ppo(rng, make_rollout):
     # played by weights that gave the picked keys less probability: each picked key's logit
     # moved 0.3 away from it
     stale_logits = prox_logits - 0.3 * (2 * keys.float() - 1)
-    stale = key_logp(stale_logits, keys).numpy()
+    stale = action_logp(stale_logits, keys).numpy()
     _, plain = after(stale, False, lr=0.0, logits=stale_logits)
     _, dec = after(stale, True, lr=0.0, logits=stale_logits)
     assert plain["clipfrac"] == 1.0 and dec["clipfrac"] == 0.0
@@ -348,10 +350,9 @@ def test_aux_gun_head(tmp_path, rng, make_rollout):
     and the rest unchanged; updates then teach the gun head to name the gun
     from the frames (here, one gun's frames bright, the other's dark), and
     samples with an unknown gun (-1) are left out."""
-    from env import ACTIONS
     from model import CKPT_NAME, head_prior, load_optimizer_state, make_optimizer, rng_state, save_checkpoint
     from learn import setup_learner
-    old = Policy(n_actions=len(ACTIONS))
+    old = Policy(n_actions=108)        # the old one softmax over the table's 108 actions
     # (no threat head either: 2026-12-16)
     sd = {k: v for k, v in old.state_dict().items() if not k.startswith(("gun_head.", "threat_head."))}
     main = [q for n, q in old.named_parameters() if not n.startswith(("gun_head.", "threat_head."))]
