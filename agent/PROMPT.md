@@ -17,7 +17,7 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 
 1. **A key.** A key you have seen (System: Game Log Lines) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all: route onto it at once.
 2. **The exit, once you have seen it:** a route to it, or past its switch.
-3. **The nearest frontier.** The nearest room the policy hasn't entered: a doorway, an opening, or space just outside the mapped rooms (System: The Frontier). Explore from where the player stands, rather than routing back through settled ground to a farther one: a known room is a way through, not a destination.
+3. **The nearest frontier.** The nearest room the policy hasn't entered: a doorway, an opening, or space just outside the mapped rooms (System: The Frontier). When choosing a new destination, explore from where the player stands, rather than routing back through settled ground to a farther one: a known room is a way through, not a destination. This never drops a destination you hold: after a far reload, route back to it.
 
 - **Keep moving toward the frontier.** There is always an unexplored frontier: explore it and find the next one. The frontier is always worth exploring until its room is fully explored. The only way to find the keys and the exit is to explore every part of the level.
 - **Every route moves the level forward.** It ends somewhere that brings the policy closer to the exit: the next room, a key, the exit, a door, or out of a dead end or a loop.
@@ -65,13 +65,14 @@ A pack full of junk is loot left on the ground later; salvaging also pays Essenc
 
 ## Death and Corpse Recovery
 
-- **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall: work that stretch as a crossing (see Ledge paths), even if you never saw an edge there, and whoever led the player there; don't switch to another destination to avoid it, and changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
+- **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall. If the overview shows a safe way round to the same destination, take it; otherwise work that stretch as a crossing (see Ledge paths), even if you never saw an edge there, and whoever led the player there. Don't switch to another destination to avoid it, and changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
 
 After a respawn (not a load), your gear is on your corpse (System: Death, Respawn and Saves).
 
-- **Recovering your corpse is the #1 priority**, after getting off a damaging floor. Your corpse lies where you died: the request's `death` `x`, `y`, which is where you route back to.
+- **Recovering your corpse is the #1 priority**, after getting off a damaging floor, and it comes before the destination you hold, which stays for after. Your corpse lies where you died: the request's `death` `x`, `y`, and the game log's `[CORPSE]` line, which is where you route back to.
+- **Unless it lies in a trap.** A `[CORPSE]` line ending `in a trap` means a damaging floor with no walk off it: going back for it only dies again. Leave it, and go on to the destination.
 - Route back to it immediately. Don't route toward new fights until you've recovered your corpse.
-- **Exception:** if no route reaches the corpse and there are no visible weapons or loot to pick up (a corpse on a damaging floor with no way back up, such as a nukage pit, is out of reach: routing there only dies again), keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
+- **Out of reach:** if no route reaches the corpse and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
 
 ## Saving
 
