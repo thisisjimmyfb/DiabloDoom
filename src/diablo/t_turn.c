@@ -2581,6 +2581,22 @@ static void cmd_dispatch_one(const char *cmd)
             }
         }
     }
+    else if (!strcmp(cmd, "CONSULT_ON_ARRIVE") || !strncmp(cmd, "CONSULT_ON_ARRIVE ", 18))
+    {
+        // CONSULT_ON_ARRIVE x y <side> (2026-12-30): arm the arrival check
+        // (RL_ArriveSet); alone, clear it.
+        int x, y;
+        char side[16];
+        if (cmd[17] == '\0')
+        {
+            RL_ArriveClear();
+            printf("[ARRIVE] cleared\n");
+        }
+        else if (sscanf(cmd + 18, "%d %d %15s", &x, &y, side) != 3 || !RL_ArriveSet(x, y, side))
+            printf("[ARRIVE] ignored: CONSULT_ON_ARRIVE x y <side>, the side EAST, NORTHEAST, NORTH, "
+                   "NORTHWEST, WEST, SOUTHWEST, SOUTH or SOUTHEAST\n");
+        fflush(stdout);
+    }
     else if (!strcmp(cmd, "WAYPOINTS") || !strncmp(cmd, "WAYPOINTS ", 10))
     {
         // WAYPOINTS x y x y ... (2026-11-29): a route, only its current point drawn,
@@ -3334,6 +3350,7 @@ void T_Ticker(void)
     T_TrackTick();
     D_WaypointTick();            // WAYPOINT: reached? (any mode)
     RL_RouteTick();              // WAYPOINTS: the next point, or back on course (2026-11-29)
+    RL_ArriveTick();             // CONSULT_ON_ARRIVE: at the destination? (2026-12-30)
 
     // Kill banner counts down in real time, independent of turn state.
     T_TickKillBanner();

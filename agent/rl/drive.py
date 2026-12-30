@@ -519,6 +519,7 @@ class Consult:
         done call is done_now's, before the policy acts.)"""
         self.struggle.update(d, events, res.tics)
         self.note_death(events)
+        self.note_arrived(events)
         now = bool(d.get("hurt_trapped")) and not d.get("goto") and not d.get("dead")
         if now and not self.trapped_was:
             self.trapped = {"x": d.get("x"), "y": d.get("y"), "hp": d.get("hp")}
@@ -540,6 +541,8 @@ class Consult:
             return None
         if self.trapped is not None:
             return "trapped"
+        if "arrived" in self.looks:
+            return "arrived"
         if self.picked:
             return "loot"
         if self.full_due:
@@ -603,10 +606,18 @@ class Consult:
                 self.on_done = False
                 self.trapped = None
 
+    def note_arrived(self, events: list[dict]) -> None:
+        """CONSULT_ON_ARRIVE's arrival (2026-12-30): the game's "arrived" event, for
+        the arrived call -- the armed point and side, where the player stood."""
+        for ev in events:
+            if ev.get("event") == "arrived":
+                self.looks["arrived"] = {"at": ev["at"], "side": ev["side"], "player": [ev["x"], ev["y"]]}
+
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
         (waypoint_moved: the asked point, the route's end instead, how far off)."""
         self.note_death(events)
+        self.note_arrived(events)
         for ev in events:
             if ev.get("event") == "routeto" and ev.get("clamped"):
                 self.looks["waypoint_moved"] = {"asked": [ev["x"], ev["y"]], "route_end": ev["to"],
@@ -1021,6 +1032,12 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 obs = obs_maker.push()
                 frozen_at = time.monotonic()
                 log(f"[drive] consult {consult.pending} (done): waiting for the VLM")
+                continue
+            if consult is not None and consult.pending is None and "arrived" in consult.looks and not d.get("dead"):
+                d = consult.ask(engine, d, res, "arrived")  # CONSULT_ON_ARRIVE fired in the answer: before the policy moves
+                obs = obs_maker.push()
+                frozen_at = time.monotonic()
+                log(f"[drive] consult {consult.pending} (arrived): waiting for the VLM")
                 continue
             if d.get("dead"):
                 res.deaths += 1

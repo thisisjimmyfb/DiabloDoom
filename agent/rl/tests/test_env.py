@@ -3366,6 +3366,66 @@ def test_corpse_logged():
             e.close()
 
 
+def test_consult_on_arrive():
+    """CONSULT_ON_ARRIVE x y <side> (2026-12-30, the user's): the player far enough
+    past the point on that side, within the side's cone, fires an [ARRIVE] line and
+    an "arrived" event once -- at arming when it already holds, else on the tic it
+    comes to, a GOTO walk's included -- then disarms; a LOAD clears it, and a side
+    not one of the 8 compass words is ignored."""
+    import math
+    sides = ["EAST", "NORTHEAST", "NORTH", "NORTHWEST", "WEST", "SOUTHWEST", "SOUTH", "SOUTHEAST"]
+    e = Engine(EngineConfig(extra_args=["--eval"]))
+    try:
+        e.start()
+        d, _ = e.command("PRESS")
+        k = round(d["angle"] / 45) % 8
+        u = (math.cos(math.radians(45 * k)), math.sin(math.radians(45 * k)))
+        a = math.radians(d["angle"])
+        here, ahead = (d["x"], d["y"]), (round(d["x"] + 48 * math.cos(a)), round(d["y"] + 48 * math.sin(a)))
+
+        def point(back):                 # a point `back` units behind the player along the side
+            d, _ = e.command("PRESS")
+            return round(d["x"] - back * u[0]), round(d["y"] - back * u[1])
+
+        def arrived(ev):
+            return [v for v in ev if v.get("event") == "arrived"]
+
+        _, ev = e.command(f"CONSULT_ON_ARRIVE {' '.join(map(str, point(400)))} {sides[k]}")
+        assert arrived(ev) and arrived(ev)[0]["side"] == sides[k], "already there: it fires at arming"
+        _, ev = e.command(f"GOTO {ahead[0]} {ahead[1]} {here[0]} {here[1]}")
+        assert not arrived(ev), "fired once, then disarmed"
+        far = point(400)
+        _, ev = e.command(f"CONSULT_ON_ARRIVE {far[0]} {far[1]} {sides[(k + 4) % 8]}")
+        assert not arrived(ev), "the other side: not there"
+        near = point(80)                 # a GOTO stops within about 12 of its point: 48 ahead walks 36 or more
+        _, ev = e.command(f"CONSULT_ON_ARRIVE {near[0]} {near[1]} {sides[k]}")
+        assert not arrived(ev), "not far enough past the point"
+        _, ev = e.command(f"GOTO {ahead[0]} {ahead[1]}")
+        hit = arrived(ev)
+        assert hit and hit[0]["at"] == list(near), "the walk comes to it"
+        e.command(f"GOTO {here[0]} {here[1]}")
+        for _ in range(140):
+            e.command("PRESS")
+        e.command(f"CONSULT_ON_ARRIVE {' '.join(map(str, point(80)))} {sides[k]}")
+        start = e.log_path.stat().st_size
+        e.command("SAVE 3")
+        for _ in range(5):
+            e.command("PRESS")
+        assert "[SAVE] Doom savegame written to slot 3" in e.log_path.read_bytes()[start:].decode(errors="replace")
+        e.command("LOAD 3")
+        for _ in range(5):
+            e.command("PRESS")
+        d, _ = e.command("PRESS")
+        _, ev = e.command(f"GOTO {round(d['x'] + 48 * math.cos(a))} {round(d['y'] + 48 * math.sin(a))}")
+        assert not arrived(ev), "a LOAD cleared it"
+        start = e.log_path.stat().st_size
+        e.command(f"CONSULT_ON_ARRIVE 0 0 UP")
+        e.command("PRESS")
+        assert "[ARRIVE] ignored" in e.log_path.read_bytes()[start:].decode(errors="replace")
+    finally:
+        e.close()
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused

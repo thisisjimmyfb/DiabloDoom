@@ -811,6 +811,15 @@ over an open inventory), then drive.py runs its commands in order, looks
 included, so a walk plays in the scene. The
 pathfinding GOTO described in the older sections below is gone.
 
+**CONSULT_ON_ARRIVE (2026-12-30):** `CONSULT_ON_ARRIVE x y <side>` arms an
+arrival check for the VLM's destination, given as a compass side (`EAST` ...
+`SOUTHEAST`) of a known point: the game tests every tic, walks included, for
+the player at least 96 units past the point along the side and within 45° of
+it. It fires once -- `[ARRIVE] arrived at (x,y)` and an `arrived` event, which
+drive.py turns into a call (`why: arrived`) before the policy moves -- at once
+when the player is already there. Plain geometry, no map data; a level load
+clears it, and `CONSULT_ON_ARRIVE` alone does too.
+
 **Navigation awareness:** the agent drives from
 screenshots and the log, so the engine reports where movement
 actually went. WALK and GOTO results are position-stamped (start

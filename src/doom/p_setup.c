@@ -835,6 +835,7 @@ P_SetupLevel
         if (rldrive)             // -rlenv implies it
             RL_LevelSetup();     // forget spawned CONSULT monsters
         D_WaypointClear();       // a waypoint belongs to its level
+        RL_ArriveClear();        // and so does CONSULT_ON_ARRIVE's point (2026-12-30)
     }
 }
 

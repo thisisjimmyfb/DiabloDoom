@@ -1701,6 +1701,67 @@ static void RL_RouteEvent(const char *why)
             rl_route_i < rl_route_n ? rl_route_swing[rl_route_i] : 0, pts, gametic);
 }
 
+// CONSULT_ON_ARRIVE x y <side> (2026-12-30, the user's): the arrival at a
+// destination given as the side of a known point, checked at arming and every
+// tic (T_Ticker): the player at least RL_ARRIVE_DEPTH units past the point along
+// the side, within RL_ARRIVE_CONE degrees of it. It fires once -- an [ARRIVE]
+// line and an "arrived" event, drive.py's call -- and disarms. Plain geometry,
+// no map data; a level load clears it.
+#define RL_ARRIVE_DEPTH 96
+#define RL_ARRIVE_CONE 45
+static const struct { const char *name; int deg; } rl_arrive_sides[] = {
+    {"EAST", 0}, {"NORTHEAST", 45}, {"NORTH", 90}, {"NORTHWEST", 135},
+    {"WEST", 180}, {"SOUTHWEST", 225}, {"SOUTH", 270}, {"SOUTHEAST", 315},
+};
+static boolean rl_arrive_on = false;
+static int rl_arrive_x, rl_arrive_y, rl_arrive_side;
+
+void RL_ArriveTick(void)
+{
+    const player_t *p = &players[consoleplayer];
+    double a, dx, dy, along, across;
+    if (!rl_arrive_on || p->mo == NULL || p->playerstate != PST_LIVE)
+        return;
+    a = rl_arrive_sides[rl_arrive_side].deg * M_PI / 180.0;
+    dx = (double) (p->mo->x >> FRACBITS) - rl_arrive_x;
+    dy = (double) (p->mo->y >> FRACBITS) - rl_arrive_y;
+    along = dx * cos(a) + dy * sin(a);
+    across = -dx * sin(a) + dy * cos(a);
+    if (along < RL_ARRIVE_DEPTH || fabs(across) > along * tan(RL_ARRIVE_CONE * M_PI / 180.0))
+        return;
+    rl_arrive_on = false;
+    printf("[ARRIVE] arrived at (%d,%d): %s of (%d,%d)\n", (int) (p->mo->x >> FRACBITS),
+           (int) (p->mo->y >> FRACBITS), rl_arrive_sides[rl_arrive_side].name, rl_arrive_x, rl_arrive_y);
+    fflush(stdout);
+    if (rlenv)
+        RL_Emit("{\"event\":\"arrived\",\"x\":%d,\"y\":%d,\"at\":[%d,%d],\"side\":\"%s\",\"gametic\":%d}",
+                (int) (p->mo->x >> FRACBITS), (int) (p->mo->y >> FRACBITS), rl_arrive_x, rl_arrive_y,
+                rl_arrive_sides[rl_arrive_side].name, gametic);
+}
+
+boolean RL_ArriveSet(int x, int y, const char *side)
+{
+    int i;
+    for (i = 0; i < (int) arrlen(rl_arrive_sides); i++)
+        if (!strcasecmp(side, rl_arrive_sides[i].name))
+            break;
+    if (i == (int) arrlen(rl_arrive_sides))
+        return false;
+    rl_arrive_on = true;
+    rl_arrive_x = x;
+    rl_arrive_y = y;
+    rl_arrive_side = i;
+    printf("[ARRIVE] armed: %s of (%d,%d)\n", rl_arrive_sides[i].name, x, y);
+    fflush(stdout);
+    RL_ArriveTick();                 // already there: it fires at once
+    return true;
+}
+
+void RL_ArriveClear(void)
+{
+    rl_arrive_on = false;
+}
+
 void RL_RouteClear(void)
 {
     rl_route_n = rl_route_i = 0;

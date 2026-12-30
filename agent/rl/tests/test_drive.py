@@ -439,6 +439,54 @@ def test_consult_done_resumes(tmp_path, checkpoint):
         assert part.index("the automap shown") < part.index("inbox: GOTO") < part.index("GOTO walked"), part[:2000]
 
 
+@pytest.mark.game
+def test_consult_arrived(tmp_path, checkpoint):
+    """CONSULT_ON_ARRIVE (2026-12-30, the user's): the game's arrival brings a call of
+    its own (why: arrived) with the armed point and side and where the player stood --
+    when a walk in the answer comes to it, before the policy moves, and at once for one
+    armed where the player already is."""
+    import math
+    sides = ["EAST", "NORTHEAST", "NORTH", "NORTHWEST", "WEST", "SOUTHWEST", "SOUTH", "SOUTHEAST"]
+    consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
+    p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
+                          "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
+                          "--consult-every", "1000", "--seed", "1", "--capture-dir", str(tmp_path / "shots")],
+                         cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def next_request(n):
+        for _ in range(120):
+            if (consult / f"request-{n}.json").exists():
+                return json.loads((consult / f"request-{n}.json").read_text())
+            time.sleep(1)
+        raise AssertionError(f"no request {n}")
+    try:
+        st = next_request(1)["state"]
+        k = round(st["angle"] / 45) % 8
+        u = (math.cos(math.radians(45 * k)), math.sin(math.radians(45 * k)))
+        a = math.radians(st["angle"])
+        near = (round(st["x"] - 80 * u[0]), round(st["y"] - 80 * u[1]))
+        ahead = (round(st["x"] + 48 * math.cos(a)), round(st["y"] + 48 * math.sin(a)))
+        inbox.write_text(f"ANSWER 1\nCONSULT_ON_ARRIVE {near[0]} {near[1]} {sides[k]}\nGOTO {ahead[0]} {ahead[1]}\nRESUME\n")
+        req = next_request(2)
+        assert req["why"] == "arrived", req["why"]
+        assert req["arrived"]["at"] == list(near) and req["arrived"]["side"] == sides[k]
+        px, py = req["arrived"]["player"]
+        assert (px - near[0]) * u[0] + (py - near[1]) * u[1] >= 96, "where it fired, mid-walk"
+        assert math.hypot(req["state"]["x"] - ahead[0], req["state"]["y"] - ahead[1]) < 16, "at the walk's end, before the policy moved"
+        st = req["state"]
+        far = (round(st["x"] - 400 * u[0]), round(st["y"] - 400 * u[1]))
+        inbox.write_text(f"ANSWER 2\nCONSULT_ON_ARRIVE {far[0]} {far[1]} {sides[k]}\nRESUME\n")
+        req = next_request(3)
+        assert req["why"] == "arrived" and req["arrived"]["at"] == list(far), "armed where the player is: at once"
+        with open(inbox, "a") as f:
+            f.write("QUIT\n")
+        out, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0 and "consult 2 (arrived)" in out and "consult 3 (arrived)" in out, out[-3000:]
+
+
 def test_run_summary():
     """run_summary (2026-12-05): inference time a decision and a tic from the
     run's sums, the VLM's wait taken out of the pace, consults by why."""
