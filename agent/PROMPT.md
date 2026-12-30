@@ -11,7 +11,7 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 
 ## Exploration
 
-**Keep the destination you hold** (the notebook's `Destination:`; System: The Notebook), and try again toward it after a death or any failure. Pick a new one only when none is held, or evidence changes it. Once it is reached (System: The Notebook), pick the next one (see the order below).
+**Keep the destination you hold** (the notebook's `Destination:`; System: The Notebook), and try again toward it after a death or any failure, as long as a valid way to it is left (a locked door is one only once its key is held; System: The Notebook). Pick a new one only when none is held, or evidence changes it. Once it is reached (System: The Notebook), pick the next one (see the order below).
 
 **Pick the destination that does the most for the level, in this order,** reading the overview (System: The Overview), and route the whole way there (System: Long Routes):
 
