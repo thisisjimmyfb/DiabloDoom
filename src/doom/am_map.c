@@ -263,14 +263,16 @@ static fixed_t scale_ftom;
 static player_t *plr; // the player represented by an arrow
 
 // Egocentric maps (2026-12-03): every map -- Tab's, MAPSHOT's, the policy's --
-// is turned about the player so its facing points up; am_rot is the turn
-// (ANG90 - facing), set each draw by AM_setRotation. North up before.
+// was turned about the player so its facing points up. Since 2026-12-30 only the
+// policy's (turned) is; Tab's, MAPSHOT's and the overview are north up, as vanilla.
+// am_rot is the turn (ANG90 - facing, or 0), set each draw by AM_setRotation.
 static angle_t am_rot;
 static fixed_t am_rcx, am_rcy;        // the turn's centre: the player
 void AM_rotate(fixed_t *x, fixed_t *y, angle_t a);
-static void AM_setRotation(void)
+static void AM_setRotation(boolean turned)
 {
-    am_rot = ANG90 - plr->mo->angle;
+    // am_rot = ANG90 - plr->mo->angle;   (every map, before 2026-12-30)
+    am_rot = turned ? ANG90 - plr->mo->angle : 0;
     am_rcx = plr->mo->x;
     am_rcy = plr->mo->y;
 }
@@ -1589,7 +1591,7 @@ AM_drawLineCharacter
 // pixels nose to tail and 2 * half wide at any zoom, its centroid on the player
 // -- solid, so it survives the policy's area resize where the 1-pixel line
 // arrow doesn't. Every map draws it at 7 x 6 (the policy's at 24 x 18 and
-// Tab's at 10 x 8 before); on the egocentric maps it always points up.
+// Tab's at 10 x 8 before); on the egocentric (policy's) map it always points up.
 static void AM_drawFilledArrow(fixed_t x, fixed_t y, angle_t angle, int color, int len, int half)
 {
     double a, cx, cy, fx, fy;
@@ -1810,7 +1812,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
     m_y2 = m_y + m_h;
     V_UseBuffer(buf);
 
-    AM_setRotation();
+    AM_setRotation(true);
     AM_clearFB(BACKGROUND);
     AM_drawHurtFloors();
     AM_drawWalls();
@@ -1840,7 +1842,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp)
 
 // MAPSHOT's overview (2026-12-20, the user's: the room mapshot showed a stuck consult
 // none of the frontier): the mapshot at its own scale (upp map units a pixel) and turn
-// (the facing up), on a canvas grown to every seen wall, the player and the waypoint,
+// (north up since 2026-12-30; the facing up before), on a canvas grown to every seen wall, the player and the waypoint,
 // with a 64-unit margin; past maxdim pixels a side, coarser to fit. A malloc'ed w x h
 // buffer (NULL without a player); x0, y0 and upp as AM_ViewInfo's, the turn AM_ViewRotation's.
 static void AM_overviewGrow(fixed_t x, fixed_t y, double *b)
@@ -1866,7 +1868,7 @@ pixel_t *AM_DrawOverview(double upp_in, int maxdim, int *w, int *h, double *x0, 
     if (!playeringame[consoleplayer] || (mo = players[consoleplayer].mo) == NULL)
         return NULL;
     plr = &players[consoleplayer];
-    AM_setRotation();
+    AM_setRotation(false);
     b[0] = b[2] = mo->x / 65536.0;
     b[1] = b[3] = mo->y / 65536.0;
     if (D_WaypointGet(&wx, &wy))
@@ -1934,7 +1936,7 @@ void AM_Drawer (void)
     if (!automapactive) return;
     if (plr == NULL || plr->mo == NULL) return;   // as AM_Ticker (2026-12-05)
 
-    AM_setRotation();
+    AM_setRotation(false);
     AM_clearFB(BACKGROUND);
     if (grid)
 	AM_drawGrid(GRIDCOLORS);

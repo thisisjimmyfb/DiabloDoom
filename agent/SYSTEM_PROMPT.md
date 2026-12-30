@@ -63,10 +63,10 @@ The game freezes, and `agent/doom_loop.sh --monitor_consult` returns a `HELP:` m
 ### The Request
 
 - `why`: `spawn`, `stuck`, `loot`, `full`, `done` (the commands you sent with `CONSULT_ON_DONE` finished), `arrived` (the player reached your `CONSULT_ON_ARRIVE` destination), `trapped` (on a damaging floor with no walk off it), or `survey` / `inventory` / `inspect` (a look you asked for).
-- `mapshot`: the automap, turned so the player's facing points UP (not north), the player a small white arrow at the centre pointing up, the current waypoint a green square (see The Mapshot).
+- `mapshot`: the automap, north up (right is east, +x; up is north, +y), the player a small white arrow at the centre, the current waypoint a green square (see The Mapshot).
 - `recent`: the last 15 seconds of play up to the call, as 4 frames (PNG, about 5 seconds apart), oldest first; the last one is the screen at the moment it asked. Only that one frame at the very start of a run (see Recent Frames).
 - `map_view`: converts a mapshot pixel to map coordinates; its `rule` field gives the formula, in the mapshot's own 320x200 pixels.
-- `overview`: the same map at the same scale and turn as the mapshot, on a larger canvas that holds every wall seen so far, the whole explored level (see The Overview). The player's arrow is wherever the player stands in it, not at the centre.
+- `overview`: the same map at the same scale as the mapshot, north up too, on a larger canvas that holds every wall seen so far, the whole explored level (see The Overview). The player's arrow is wherever the player stands in it, not at the centre.
 - `overview_view`: converts an overview pixel to map coordinates, the same `rule` as `map_view` with the overview's own `x0`, `y0`, `w`, `h`.
 - `state`: exact `x`, `y`, `angle` (see Coordinates), `hp`, `keys` (1 blue, 2 yellow, 4 red, added up), the current `waypoint` [x, y] and `route` [index, count], `rooms_gained` (door/lift-separated rooms entered since the run started; `sectors_gained` counts raw map sectors), `deaths`, `game_seconds`, and the level as `episode` and `map` (E<episode>M<map>).
 - `struggle`: `since_room` and `since_waypoint_gain` in game seconds, `waypoint_best` (the nearest the player got to its waypoint).
@@ -107,13 +107,13 @@ After each answer the automap is up for 2 seconds while the player stands still,
 
 ### The Mapshot
 
-It is the game's own automap, the same one Tab shows in play, zoomed to fit the room the player stands in with a margin (at least 256 units each way) and turned so the facing points up. The player is the small white arrow at the very centre. It draws only the walls the player has seen, in these line colors: red a solid wall, brown a step or ledge (the floor height changes), yellow a ceiling height change; a solid orange fill is a damaging floor. An opening between two rooms at the same floor and ceiling height draws no line at all: it shows as a gap in the outline. Everything never seen is plain black. The map shows walls and floors only: no keys, items, switches or exit (those are in the log; see Game Log Lines).
+It is the game's own automap, the same one Tab shows in play, zoomed to fit the room the player stands in with a margin (at least 256 units each way), north up: right is east (+x), up is north (+y). The player is the small white arrow at the very centre. The facing is `state.angle` (see Coordinates): the last recent frame looks that way across the map, at 90° up the map, at 0° to its right. It draws only the walls the player has seen, in these line colors: red a solid wall, brown a step or ledge (the floor height changes), yellow a ceiling height change; a solid orange fill is a damaging floor. An opening between two rooms at the same floor and ceiling height draws no line at all: it shows as a gap in the outline. Everything never seen is plain black. The map shows walls and floors only: no keys, items, switches or exit (those are in the log; see Game Log Lines).
 
 **The waypoint shows how far the policy strayed.** The green square is your current waypoint: the point of your route it is heading for now (`state.waypoint` its exact coordinates, `state.route` [index, count] how far along the route it has got). Its distance from the centre is how far the policy is from where you sent it: a square near the centre means it is on course; one far off means it has drifted from your route. No square with a `state.waypoint` set means the point is off the map's edge, far away; no `state.waypoint` means the route was finished or dropped. Compare with the route you sent last call: a low route index with the square far off means it went somewhere else, and the next route should start from where it is, not from where you meant it to be.
 
 ### The Overview
 
-Same picture, same scale, same turn as the mapshot, grown to take in every wall the player has seen. Read it to choose the destination, the mapshot for the exact route near the player. Pay attention to the wall colors in the overview: check the color of the lines at the edge of the mapped rooms — and at the far edge of a damaging floor — before judging a room enclosed or a stretch sealed.
+Same picture, same scale, north up like the mapshot, grown to take in every wall the player has seen. Read it to choose the destination, the mapshot for the exact route near the player. Pay attention to the wall colors in the overview: check the color of the lines at the edge of the mapped rooms — and at the far edge of a damaging floor — before judging a room enclosed or a stretch sealed.
 
 ### The Frontier
 
@@ -158,7 +158,7 @@ Positions are absolute map coordinates in units. Every request's `state` stamps 
 - **x runs east–west:** +x is east, −x is west.
 - **y runs north–south:** +y is north, −y is south.
 - **Facing angles** follow the same axes: 0° is east, 90° is north, 180° is west, 270° is south. Angles increase counterclockwise.
-- **From a map pixel:** convert a mapshot pixel with the `map_view` rule, an overview pixel with the `overview_view` rule; never treat either map's up as north.
+- **From a map pixel:** both maps are north up: right is +x, up is +y. Convert a mapshot pixel with the `map_view` rule, an overview pixel with the `overview_view` rule.
 - **Estimating a position by bearing.** Positions and angles are how you estimate coordinates the player has not visited: a bearing from a known position (`state`, or a `[POS]` line), extended a chosen distance, is a coordinate -- `x + d*cos(angle)`, `y + d*sin(angle)`. Choose `d` to land well past the opening: a point just inside it only re-enters ground already seen. By eye in the 3D view, judge `d` with the rulers in Dimensions.
 - **Confidence.** A coordinate from the game's own logs (the request's `state`, a `[POS]` or `[GOTO] reached` line) is exact. A coordinate you CALCULATED (triangulation or bearing+distance) is lower confidence. Triangulation error depends on the geometry — it grows with the target's distance and shrinks with the baseline between your sightings and their crossing angle, so a long-range fix from close-together stand points can be off by tens of units. A position merely eyeballed from a screenshot is the lowest confidence of the three. The notebook marks them apart (see The Notebook).
 

@@ -2550,7 +2550,7 @@ static void cmd_dispatch_one(const char *cmd)
             if (!was_open)
                 AM_Stop();
             printf("[MAPSHOT] %s\n", name);
-            // The overview (2026-12-20, the user's): the mapshot's scale and turn on a
+            // The overview (2026-12-20, the user's): the mapshot's scale (north up, 2026-12-30) on a
             // canvas grown to every seen wall, at most 4096 pixels a side (AM_DrawOverview),
             // written now; "overview" in the event.
             {

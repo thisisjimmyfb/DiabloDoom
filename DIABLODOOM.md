@@ -820,6 +820,12 @@ drive.py turns into a call (`why: arrived`) before the policy moves -- at once
 when the player is already there. Plain geometry, no map data; a level load
 clears it, and `CONSULT_ON_ARRIVE` alone does too.
 
+**North-up maps (2026-12-30):** Tab's automap, `MAPSHOT` and its overview are
+north up again, as in vanilla Doom (right is east, up is north), the player's
+arrow showing its facing; only the policy's map input stays turned to the
+facing (egocentric since 2026-12-03). The VLM's `map_view` and `overview_view`
+rules are then plain `(x0 + px * upp, y0 + (h - py) * upp)`.
+
 **Navigation awareness:** the agent drives from
 screenshots and the log, so the engine reports where movement
 actually went. WALK and GOTO results are position-stamped (start
