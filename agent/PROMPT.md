@@ -11,11 +11,11 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 
 ## Exploration
 
-**Keep the destination you hold** (the notebook's `Destination:`; System: The Notebook), and try again toward it after a death or any failure. Pick a new one only when none is held, or evidence changes it. Once it is reached (System: The Notebook), pick the next one from where the player stands.
+**Keep the destination you hold** (the notebook's `Destination:`; System: The Notebook), and try again toward it after a death or any failure. Pick a new one only when none is held, or evidence changes it. Once it is reached (System: The Notebook), pick the next one (see the order below).
 
 **Pick the destination that does the most for the level, in this order,** reading the overview (System: The Overview), and route the whole way there (System: Long Routes):
 
-1. **A key.** A key you have seen (System: Game Log Lines) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all: route onto it at once.
+1. **A key.** A key you have seen (System: Game Log Lines) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all destinations: route onto it at once (only getting off a damaging floor and recovering your corpse come first; see Death and Corpse Recovery).
 2. **The exit, once you have seen it:** a route to it, or past its switch.
 3. **The nearest frontier.** The nearest room the policy hasn't entered: a doorway, an opening, or space just outside the mapped rooms (System: The Frontier), reached by probes from the mapped side (System: Probing). When choosing a new destination, explore from where the player stands, rather than routing back through settled ground to a farther one: a known room is a way through, not a destination. This never drops a destination you hold: after a far reload, route back to it.
 
@@ -69,7 +69,7 @@ A pack full of junk is loot left on the ground later; salvaging also pays Essenc
 
 After a respawn (not a load), your gear is on your corpse (System: Death, Respawn and Saves).
 
-- **Recovering your corpse is the #1 priority**, after getting off a damaging floor, and it comes before the destination you hold, which stays for after. Your corpse lies where you died: the request's `death` `x`, `y`, and the game log's `[CORPSE]` line, which is where you route back to.
+- **Recovering your corpse is the #1 priority**, after getting off a damaging floor: it comes before any destination, a key in view included, and the destination you hold stays for after. Your corpse lies where you died: the request's `death` `x`, `y`, and the game log's `[CORPSE]` line, which is where you route back to.
 - **Unless it lies in a trap.** A `[CORPSE]` line ending `in a trap` means a damaging floor with no walk off it: going back for it only dies again. Leave it, and go on to the destination.
 - Route back to it immediately. Don't route toward new fights until you've recovered your corpse.
 - **Out of reach:** if no route reaches the corpse and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
