@@ -1797,6 +1797,31 @@ void RL_SwitchArm(boolean on)
     rl_switch_hit = false;
 }
 
+// The key_seen call (2026-12-30, the user's): always on, no command -- a key is
+// always worth a call. A key's first sighting since the level loaded (AM_KeySeen,
+// from the renderer) sends a "key_seen" event with the player's stand from the
+// next tic, drive.py's call; no log line, no key position or colour.
+static boolean rl_key_hit = false;
+static int rl_key_x, rl_key_y;
+
+void RL_KeySeen(int x, int y)
+{
+    if (rl_key_hit)
+        return;                      // another key in the same view: the same call
+    rl_key_hit = true;
+    rl_key_x = x;
+    rl_key_y = y;
+}
+
+void RL_KeyTick(void)
+{
+    if (!rl_key_hit)
+        return;
+    rl_key_hit = false;
+    if (rlenv)
+        RL_Emit("{\"event\":\"key_seen\",\"x\":%d,\"y\":%d,\"gametic\":%d}", rl_key_x, rl_key_y, gametic);
+}
+
 void RL_RouteClear(void)
 {
     rl_route_n = rl_route_i = 0;

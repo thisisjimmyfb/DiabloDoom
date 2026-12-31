@@ -15,7 +15,7 @@ It says what to aim for and in what order. How each thing works is in `SYSTEM_PR
 
 **Pick the destination that does the most for the level, in this order,** reading the overview (System: The Overview), and route the whole way there (System: Long Routes):
 
-1. **A key.** A key you have seen (System: Game Log Lines) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all destinations: route onto it at once (only getting off a damaging floor and recovering your corpse come first; see Death and Corpse Recovery).
+1. **A key.** A key you have seen (System: Keys and Locked Doors) and can reach, or the locked door it opens once `state.keys` holds it: one key often opens a whole wing of the level. A key in view is the most urgent of all destinations: route onto it at once (only getting off a damaging floor and recovering your corpse come first; see Death and Corpse Recovery).
 2. **The exit, once you have seen it:** a route to it, or past its switch.
 3. **The nearest frontier.** The nearest room the policy hasn't entered: a doorway, an opening, or space just outside the mapped rooms (System: The Frontier), reached by probes from the mapped side (System: Probing). When choosing a new destination, explore from where the player stands, rather than routing back through settled ground to a farther one: a known room is a way through, not a destination. This never drops a destination you hold: after a far reload, route back to it.
 

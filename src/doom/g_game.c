@@ -765,7 +765,8 @@ void G_DoLoadLevel (void)
 		 
     P_SetupLevel (gameepisode, gamemap, 0, gameskill);
     // AM_LogMappedSwitches ();   // mapped switches in the log for the VLM (2026-12-21; removed 2026-12-30)
-    AM_LogMappedKeys ();       // seen keys in the log for the VLM
+    // AM_LogMappedKeys ();       // seen keys in the log for the VLM (removed 2026-12-30)
+    AM_ForgetKeySightings ();  // a key seen anew after a load calls again (2026-12-30)
     RL_LogCorpses ();          // the player's corpse, if one lies in the level (2026-12-28)
     displayplayer = consoleplayer;		// view the guy you are playing    
     gameaction = ga_nothing; 
@@ -1944,7 +1945,8 @@ void G_DoLoadGame (void)
 
     T_OnLoad ();  // turn mode: land in PLANNING
     // AM_LogMappedSwitches ();   // mapped switches in the log for the VLM (2026-12-21; removed 2026-12-30)
-    AM_LogMappedKeys ();       // seen keys in the log for the VLM
+    // AM_LogMappedKeys ();       // seen keys in the log for the VLM (removed 2026-12-30)
+    AM_ForgetKeySightings ();  // a key seen anew after a load calls again (2026-12-30)
     RL_LogCorpses ();          // the player's corpse, if the save holds one (2026-12-28)
     g_loading_savegame = false;
 

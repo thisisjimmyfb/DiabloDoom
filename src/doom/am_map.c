@@ -1324,6 +1324,10 @@ void AM_LogMappedSwitches(void)
 // loaded save never gets a first sighting, so AM_LogMappedKeys notes
 // its existence on load, with no position. A pickup is logged too, so
 // a sighting lead can be closed.
+// No key log lines since 2026-12-30 (the user's: logging the world's state
+// felt like cheating): a first sighting brings the VLM's key_seen call
+// instead (RL_KeySeen), and a load forgets the sightings (AM_ForgetKeySightings),
+// so a key still lying there calls again once seen anew.
 static const char *AM_KeyName(const mobj_t *mo)
 {
     switch (mo->sprite)
@@ -1345,13 +1349,26 @@ void AM_KeySeen(mobj_t *mo)
     if (name && !(mo->flags & MF_KEYSEEN))
     {
         mo->flags |= MF_KEYSEEN;
+#if 0
         printf("[KEY] first seen: %s, player at (%d, %d)\n", name,
                player ? (int) (player->x >> FRACBITS) : 0,
                player ? (int) (player->y >> FRACBITS) : 0);
         fflush(stdout);
+#endif
+        if (player)
+            RL_KeySeen(player->x >> FRACBITS, player->y >> FRACBITS);
     }
 }
 
+void AM_ForgetKeySightings(void)
+{
+    thinker_t *th;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+        if (th->function.acp1 == (actionf_p1) P_MobjThinker)
+            ((mobj_t *) th)->flags &= ~MF_KEYSEEN;
+}
+
+#if 0   // [KEY] mapped on load and [KEY] picked up, until 2026-12-30
 void AM_LogMappedKeys(void)
 {
     thinker_t *th;
@@ -1383,6 +1400,7 @@ void AM_KeyPickedUp(mobj_t *mo)
         fflush(stdout);
     }
 }
+#endif
 
 void AM_drawWalls(void)
 {

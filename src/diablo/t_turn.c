@@ -3360,6 +3360,7 @@ void T_Ticker(void)
     RL_RouteTick();              // WAYPOINTS: the next point, or back on course (2026-11-29)
     RL_ArriveTick();             // CONSULT_ON_ARRIVE: at the destination? (2026-12-30)
     RL_SwitchTick();             // CONSULT_ON_SWITCH_SEEN: a switch face seen? (2026-12-30)
+    RL_KeyTick();                // a key seen: the key_seen call (2026-12-30)
 
     // Kill banner counts down in real time, independent of turn state.
     T_TickKillBanner();

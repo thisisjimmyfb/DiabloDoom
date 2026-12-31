@@ -826,6 +826,14 @@ sees (any switch, its face drawn for the first time since the level loaded) brin
 turns into a call (`why: switch_seen`) before the policy moves. It fires once;
 a level load clears it, and `CONSULT_ON_SWITCH_SEEN OFF` does too.
 
+**key_seen (2026-12-30):** a key's first sighting since the level loaded
+(its sprite on screen) always brings drive.py a `key_seen` event with the
+player's stand, and the VLM a call (`why: key_seen`); nothing arms it. A load
+forgets the sightings, so a key still lying there calls again once seen. The
+`[KEY] first seen`, `[KEY] mapped` and `[KEY] picked up` log lines were
+removed: logging the world's state was a cheat; the stand, the frame and
+`state.keys` are what the player has.
+
 **North-up maps (2026-12-30):** Tab's automap, `MAPSHOT` and its overview are
 north up again, as in vanilla Doom (right is east, up is north), the player's
 arrow showing its facing; only the policy's map input stays turned to the

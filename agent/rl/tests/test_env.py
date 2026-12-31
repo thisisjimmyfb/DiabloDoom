@@ -3477,6 +3477,36 @@ def test_consult_on_switch_seen():
         e.close()
 
 
+@pytest.mark.game
+def test_key_seen():
+    """The key_seen call (2026-12-30, the user's): always on, no command. A key's
+    first sighting since the level loaded sends one "key_seen" event with the
+    player's stand; the same key in view again sends none until a LOAD forgets the
+    sightings. No [KEY] line in the log."""
+    e = Engine(EngineConfig(extra_args=["--eval"]))
+
+    def seen_after(cmd):
+        d, ev = e.command(cmd)
+        for _ in range(6):
+            ev += e.command("PRESS")[1]
+        return d, [v for v in ev if v.get("event") == "key_seen"]
+
+    try:
+        e.start()
+        start = e.log_path.stat().st_size
+        d, seen = seen_after("SPOT KEY 1 64 192 0")
+        assert len(seen) == 1 and (seen[0]["x"], seen[0]["y"]) == (d["x"], d["y"]), "the stand that saw it"
+        _, seen = seen_after("SPOT KEY 2 64 192 0")
+        assert not seen, "the same key: one call"
+        e.command("SAVE 3")
+        seen_after("PRESS")
+        _, seen = seen_after("LOAD 3")   # saved facing the key: in view again once loaded
+        assert len(seen) == 1, "a LOAD forgets the sightings"
+        assert "[KEY]" not in e.log_path.read_bytes()[start:].decode(errors="replace")
+    finally:
+        e.close()
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused

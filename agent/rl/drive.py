@@ -526,6 +526,7 @@ class Consult:
         self.note_death(events)
         self.note_arrived(events)
         self.note_switch_seen(events)
+        self.note_key_seen(events)
         now = bool(d.get("hurt_trapped")) and not d.get("goto") and not d.get("dead")
         if now and not self.trapped_was:
             self.trapped = {"x": d.get("x"), "y": d.get("y"), "hp": d.get("hp")}
@@ -628,9 +629,18 @@ class Consult:
             if ev.get("event") == "switch_seen":
                 self.looks["switch_seen"] = {"player": [ev["x"], ev["y"]]}
 
+    def note_key_seen(self, events: list[dict]) -> None:
+        """The key_seen call (2026-12-30, the user's): always on -- the game's
+        "key_seen" event, a key's first sighting, where the player stood."""
+        for ev in events:
+            if ev.get("event") == "key_seen":
+                self.looks["key_seen"] = {"player": [ev["x"], ev["y"]]}
+
     def called(self) -> str:
-        """The calls the VLM armed that fired (arrived, switch_seen), as a why."""
-        return "+".join(k for k in ("arrived", "switch_seen") if k in self.looks)
+        """The game's event calls that fired (arrived and switch_seen, armed by the
+        VLM; key_seen, always on), as a why."""
+        # return "+".join(k for k in ("arrived", "switch_seen") if k in self.looks)   (before key_seen, 2026-12-30)
+        return "+".join(k for k in ("key_seen", "arrived", "switch_seen") if k in self.looks)
 
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
@@ -638,6 +648,7 @@ class Consult:
         self.note_death(events)
         self.note_arrived(events)
         self.note_switch_seen(events)
+        self.note_key_seen(events)
         for ev in events:
             if ev.get("event") == "routeto" and ev.get("clamped"):
                 self.looks["waypoint_moved"] = {"asked": [ev["x"], ev["y"]], "route_end": ev["to"],
@@ -728,11 +739,15 @@ class Consult:
             "game_log": str(engine.log_path),
             # "grep it for [SWITCH] and [KEY] lines, factor any "   (until 2026-12-26)
             # "grep it for [SWITCH], [KEY], [HAZARD] and [DEATH] lines, factor any "   (until 2026-12-27)
+            # "game_log_instruction": "Read the game_log file as part of this consult: "
+            #                         "grep it for [SWITCH], [KEY], [HAZARD], [DEATH] and [SAVE] lines, factor any "
+            #                         "sighting into your decision, and record it in "
+            #                         "the notebook's open leads if it is not "
+            #                         "already recorded there. Also take the last "   (until 2026-12-30: no key or
+            #                         switch sightings in the log, no open leads)
             "game_log_instruction": "Read the game_log file as part of this consult: "
-                                    "grep it for [SWITCH], [KEY], [HAZARD], [DEATH] and [SAVE] lines, factor any "
-                                    "sighting into your decision, and record it in "
-                                    "the notebook's open leads if it is not "
-                                    "already recorded there. Also take the last "
+                                    "grep it for [HAZARD], [DEATH] and [SAVE] lines and "
+                                    "factor them into your decision. Also take the last "
                                     "16 [POS] lines: the player's trajectory over "
                                     "the recent frames' 15 seconds.",
         }

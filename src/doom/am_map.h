@@ -59,8 +59,9 @@ void AM_SwitchSeen(struct line_s *li);   // log a switch line's first sighting (
 // void AM_LogMappedSwitches(void);  // log every mapped switch, on load (2026-12-21; removed 2026-12-30)
 struct mobj_s;
 void AM_KeySeen(struct mobj_s *mo);   // log a key's first sighting
-void AM_LogMappedKeys(void);          // log every seen key still in the world, on load
-void AM_KeyPickedUp(struct mobj_s *mo); // log a key pickup
+// void AM_LogMappedKeys(void);          // log every seen key still in the world, on load (removed 2026-12-30)
+void AM_ForgetKeySightings(void);     // a load: every key unseen again (2026-12-30)
+// void AM_KeyPickedUp(struct mobj_s *mo); // log a key pickup (removed 2026-12-30)
 
 
 extern cheatseq_t cheat_amap;

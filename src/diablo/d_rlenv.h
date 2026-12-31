@@ -108,6 +108,8 @@ void RL_ArriveTick(void);
 void RL_SwitchArm(boolean on);   // CONSULT_ON_SWITCH_SEEN (2026-12-30)
 void RL_SwitchSeen(int x, int y);
 void RL_SwitchTick(void);
+void RL_KeySeen(int x, int y);   // the key_seen call (2026-12-30)
+void RL_KeyTick(void);
 boolean RL_RouteGet(int *i, int *n);
 void RL_RouteTick(void);
 
