@@ -655,7 +655,8 @@ why = {"stuck": "the policy is stuck (no new room, no waypoint progress)", "loot
        "timer": "a timed check-in", "survey": "the survey you asked for", "inspect": "the inspect you asked for",
        "done": "the commands you sent with CONSULT_ON_DONE have finished",
        "trapped": "the player is on a damaging floor with no walk off it",
-       "arrived": "the player reached the side of the point you armed with CONSULT_ON_ARRIVE"}
+       "arrived": "the player reached the side of the point you armed with CONSULT_ON_ARRIVE",
+       "switch_seen": "the player saw a switch, as you armed with CONSULT_ON_SWITCH_SEEN"}
 print(f"HELP: consult {r.get('id')} needs your decision: {' and '.join(why.get(w, w) for w in str(r.get('why')).split('+'))}. "
       "The game is frozen until --drive_loop answers.")
 for p in r.get("recent") or []:

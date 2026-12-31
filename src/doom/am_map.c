@@ -50,6 +50,7 @@
 #include "am_map.h"
 #include "d_colors.h"
 #include "d_waypoint.h"
+#include "d_rlenv.h"     // RL_SwitchSeen (CONSULT_ON_SWITCH_SEEN, 2026-12-30)
 #include "m_bbox.h"
 
 
@@ -1292,6 +1293,8 @@ void AM_SwitchSeen(line_t *li)
                mo ? (int) (mo->x >> FRACBITS) : 0,
                mo ? (int) (mo->y >> FRACBITS) : 0);
         fflush(stdout);
+        if (mo)
+            RL_SwitchSeen(mo->x >> FRACBITS, mo->y >> FRACBITS);
     }
 }
 

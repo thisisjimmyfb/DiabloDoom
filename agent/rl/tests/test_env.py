@@ -3426,6 +3426,55 @@ def test_consult_on_arrive():
         e.close()
 
 
+@pytest.mark.game
+def test_consult_on_switch_seen():
+    """CONSULT_ON_SWITCH_SEEN (2026-12-30, the user's): armed, the next switch face
+    seen -- any switch, its [SWITCH] first seen -- fires one "switch_seen" event with
+    the player's stand, then disarms; OFF clears it, and so does a LOAD. E1M3: a map
+    with several switches, for one new switch face after another."""
+    e = Engine(EngineConfig(warp="1 3", extra_args=["--eval"]))
+    seed = 0
+
+    def run(n=6):
+        evs = []
+        for _ in range(n):
+            evs += e.command("PRESS")[1]
+        return [v for v in evs if v.get("event") == "switch_seen"]
+
+    def next_sighting():                 # a SPOT SWITCH whose switch face is new: its seen events
+        nonlocal seed
+        for _ in range(60):
+            seed += 1
+            start = e.log_path.stat().st_size
+            d, ev = e.command(f"SPOT SWITCH {seed} 64 192 0")
+            if not any(v.get("event") == "spot" and v.get("ok") for v in ev):
+                continue
+            seen = [v for v in ev if v.get("event") == "switch_seen"] + run()
+            if "[SWITCH] first seen" in e.log_path.read_bytes()[start:].decode(errors="replace"):
+                return d, seen
+        raise AssertionError("no new switch in sight")
+    try:
+        e.start()
+        e.command("CONSULT_ON_SWITCH_SEEN")
+        d, seen = next_sighting()
+        assert len(seen) == 1 and (seen[0]["x"], seen[0]["y"]) == (d["x"], d["y"]), "the stand that saw it"
+        _, seen = next_sighting()
+        assert not seen, "fired once, then disarmed"
+        e.command("CONSULT_ON_SWITCH_SEEN")
+        e.command("CONSULT_ON_SWITCH_SEEN OFF")
+        _, seen = next_sighting()
+        assert not seen, "OFF cleared it"
+        e.command("CONSULT_ON_SWITCH_SEEN")
+        e.command("SAVE 3")
+        run(5)
+        e.command("LOAD 3")
+        run(5)
+        _, seen = next_sighting()
+        assert not seen, "a LOAD cleared it"
+    finally:
+        e.close()
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused

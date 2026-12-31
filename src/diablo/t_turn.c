@@ -2597,6 +2597,14 @@ static void cmd_dispatch_one(const char *cmd)
                    "NORTHWEST, WEST, SOUTHWEST, SOUTH or SOUTHEAST\n");
         fflush(stdout);
     }
+    else if (!strcmp(cmd, "CONSULT_ON_SWITCH_SEEN") || !strcmp(cmd, "CONSULT_ON_SWITCH_SEEN OFF"))
+    {
+        // CONSULT_ON_SWITCH_SEEN (2026-12-30): a call at the next switch face
+        // seen (RL_SwitchSeen); OFF clears it.
+        RL_SwitchArm(cmd[22] == '\0');
+        printf(cmd[22] == '\0' ? "[SWITCH] call armed\n" : "[SWITCH] call cleared\n");
+        fflush(stdout);
+    }
     else if (!strcmp(cmd, "WAYPOINTS") || !strncmp(cmd, "WAYPOINTS ", 10))
     {
         // WAYPOINTS x y x y ... (2026-11-29): a route, only its current point drawn,
@@ -3351,6 +3359,7 @@ void T_Ticker(void)
     D_WaypointTick();            // WAYPOINT: reached? (any mode)
     RL_RouteTick();              // WAYPOINTS: the next point, or back on course (2026-11-29)
     RL_ArriveTick();             // CONSULT_ON_ARRIVE: at the destination? (2026-12-30)
+    RL_SwitchTick();             // CONSULT_ON_SWITCH_SEEN: a switch face seen? (2026-12-30)
 
     // Kill banner counts down in real time, independent of turn state.
     T_TickKillBanner();

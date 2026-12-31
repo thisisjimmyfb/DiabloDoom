@@ -488,6 +488,41 @@ def test_consult_arrived(tmp_path, checkpoint):
     assert p.returncode == 0 and "consult 2 (arrived)" in out and "consult 3 (arrived)" in out, out[-3000:]
 
 
+def test_consult_switch_seen(tmp_path, checkpoint):
+    """CONSULT_ON_SWITCH_SEEN (2026-12-30, the user's): a switch face seen after it
+    is armed brings a call of its own (why: switch_seen) with where the player stood
+    -- before the policy moves. E1M3, a map with switches; the answer's SPOT SWITCH
+    stands for the walk that comes into sight of one."""
+    import math
+    consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
+    p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
+                          "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult), "--warp", "1 3",
+                          "--consult-every", "1000", "--seed", "1", "--capture-dir", str(tmp_path / "shots")],
+                         cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def next_request(n):
+        for _ in range(120):
+            if (consult / f"request-{n}.json").exists():
+                return json.loads((consult / f"request-{n}.json").read_text())
+            time.sleep(1)
+        raise AssertionError(f"no request {n}")
+    try:
+        next_request(1)
+        inbox.write_text("ANSWER 1\nCONSULT_ON_SWITCH_SEEN\nSPOT SWITCH 1 64 192 0\nRESUME\n")
+        req = next_request(2)
+        assert req["why"] == "switch_seen", req["why"]
+        st = req["state"]
+        assert math.hypot(req["switch_seen"]["player"][0] - st["x"], req["switch_seen"]["player"][1] - st["y"]) < 16, \
+            "the stand, before the policy moved"
+        with open(inbox, "a") as f:
+            f.write("QUIT\n")
+        out, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0 and "consult 2 (switch_seen)" in out, out[-3000:]
+
+
 def test_run_summary():
     """run_summary (2026-12-05): inference time a decision and a tic from the
     run's sums, the VLM's wait taken out of the pace, consults by why."""

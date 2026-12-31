@@ -525,6 +525,7 @@ class Consult:
         self.struggle.update(d, events, res.tics)
         self.note_death(events)
         self.note_arrived(events)
+        self.note_switch_seen(events)
         now = bool(d.get("hurt_trapped")) and not d.get("goto") and not d.get("dead")
         if now and not self.trapped_was:
             self.trapped = {"x": d.get("x"), "y": d.get("y"), "hp": d.get("hp")}
@@ -546,8 +547,10 @@ class Consult:
             return None
         if self.trapped is not None:
             return "trapped"
-        if "arrived" in self.looks:
-            return "arrived"
+        # if "arrived" in self.looks:
+        #     return "arrived"   (before switch_seen, 2026-12-30)
+        if self.called():
+            return self.called()
         if self.picked:
             return "loot"
         if self.full_due:
@@ -618,11 +621,23 @@ class Consult:
             if ev.get("event") == "arrived":
                 self.looks["arrived"] = {"at": ev["at"], "side": ev["side"], "player": [ev["x"], ev["y"]]}
 
+    def note_switch_seen(self, events: list[dict]) -> None:
+        """CONSULT_ON_SWITCH_SEEN's sighting (2026-12-30, the user's): the game's
+        "switch_seen" event, for the switch_seen call -- where the player stood."""
+        for ev in events:
+            if ev.get("event") == "switch_seen":
+                self.looks["switch_seen"] = {"player": [ev["x"], ev["y"]]}
+
+    def called(self) -> str:
+        """The calls the VLM armed that fired (arrived, switch_seen), as a why."""
+        return "+".join(k for k in ("arrived", "switch_seen") if k in self.looks)
+
     def note_route(self, events: list[dict]) -> None:
         """After a WAYPOINT TO: a point no walk reaches, for the next request
         (waypoint_moved: the asked point, the route's end instead, how far off)."""
         self.note_death(events)
         self.note_arrived(events)
+        self.note_switch_seen(events)
         for ev in events:
             if ev.get("event") == "routeto" and ev.get("clamped"):
                 self.looks["waypoint_moved"] = {"asked": [ev["x"], ev["y"]], "route_end": ev["to"],
@@ -1041,11 +1056,14 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 frozen_at = time.monotonic()
                 log(f"[drive] consult {consult.pending} (done): waiting for the VLM")
                 continue
-            if consult is not None and consult.pending is None and "arrived" in consult.looks and not d.get("dead"):
-                d = consult.ask(engine, d, res, "arrived")  # CONSULT_ON_ARRIVE fired in the answer: before the policy moves
+            # if consult is not None and consult.pending is None and "arrived" in consult.looks and not d.get("dead"):
+            #     d = consult.ask(engine, d, res, "arrived")   (before switch_seen, 2026-12-30)
+            if consult is not None and consult.pending is None and consult.called() and not d.get("dead"):
+                why = consult.called()
+                d = consult.ask(engine, d, res, why)  # CONSULT_ON_ARRIVE / _SWITCH_SEEN fired in the answer: before the policy moves
                 obs = obs_maker.push()
                 frozen_at = time.monotonic()
-                log(f"[drive] consult {consult.pending} (arrived): waiting for the VLM")
+                log(f"[drive] consult {consult.pending} ({why}): waiting for the VLM")
                 continue
             if d.get("dead"):
                 res.deaths += 1

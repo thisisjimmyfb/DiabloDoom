@@ -1762,6 +1762,41 @@ void RL_ArriveClear(void)
     rl_arrive_on = false;
 }
 
+// CONSULT_ON_SWITCH_SEEN (2026-12-30, the user's): armed, the next switch face
+// seen (AM_SwitchSeen's first sighting, any switch) fires once -- a "switch_seen"
+// event with the player's stand, drive.py's call -- and disarms. The sighting
+// comes from the renderer; the event goes out from the next tic (T_Ticker).
+// A level load clears it.
+static boolean rl_switch_on = false, rl_switch_hit = false;
+static int rl_switch_x, rl_switch_y;
+
+void RL_SwitchSeen(int x, int y)
+{
+    if (!rl_switch_on || rl_switch_hit)
+        return;
+    rl_switch_hit = true;
+    rl_switch_x = x;
+    rl_switch_y = y;
+}
+
+void RL_SwitchTick(void)
+{
+    if (!rl_switch_hit)
+        return;
+    rl_switch_on = rl_switch_hit = false;
+    printf("[SWITCH] call: player at (%d, %d)\n", rl_switch_x, rl_switch_y);
+    fflush(stdout);
+    if (rlenv)
+        RL_Emit("{\"event\":\"switch_seen\",\"x\":%d,\"y\":%d,\"gametic\":%d}",
+                rl_switch_x, rl_switch_y, gametic);
+}
+
+void RL_SwitchArm(boolean on)
+{
+    rl_switch_on = on;
+    rl_switch_hit = false;
+}
+
 void RL_RouteClear(void)
 {
     rl_route_n = rl_route_i = 0;

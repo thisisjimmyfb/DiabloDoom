@@ -105,6 +105,9 @@ void RL_RouteClear(void);
 boolean RL_ArriveSet(int x, int y, const char *side);   // CONSULT_ON_ARRIVE (2026-12-30)
 void RL_ArriveClear(void);
 void RL_ArriveTick(void);
+void RL_SwitchArm(boolean on);   // CONSULT_ON_SWITCH_SEEN (2026-12-30)
+void RL_SwitchSeen(int x, int y);
+void RL_SwitchTick(void);
 boolean RL_RouteGet(int *i, int *n);
 void RL_RouteTick(void);
 

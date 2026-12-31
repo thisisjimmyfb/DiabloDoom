@@ -823,6 +823,12 @@ drive.py turns into a call (`why: arrived`) before the policy moves -- at once
 when the player is already there. Plain geometry, no map data; a level load
 clears it, and `CONSULT_ON_ARRIVE` alone does too.
 
+**CONSULT_ON_SWITCH_SEEN (2026-12-30):** armed, the next switch face the player
+sees (any switch: the moment its `[SWITCH] first seen` is logged) brings
+`[SWITCH] call: player at (x, y)` and a `switch_seen` event, which drive.py
+turns into a call (`why: switch_seen`) before the policy moves. It fires once;
+a level load clears it, and `CONSULT_ON_SWITCH_SEEN OFF` does too.
+
 **North-up maps (2026-12-30):** Tab's automap, `MAPSHOT` and its overview are
 north up again, as in vanilla Doom (right is east, up is north), the player's
 arrow showing its facing; only the policy's map input stays turned to the

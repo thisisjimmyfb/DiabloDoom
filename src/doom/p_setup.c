@@ -836,6 +836,7 @@ P_SetupLevel
             RL_LevelSetup();     // forget spawned CONSULT monsters
         D_WaypointClear();       // a waypoint belongs to its level
         RL_ArriveClear();        // and so does CONSULT_ON_ARRIVE's point (2026-12-30)
+        RL_SwitchArm(false);     // and CONSULT_ON_SWITCH_SEEN (2026-12-30)
     }
 }
 
