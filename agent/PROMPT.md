@@ -67,16 +67,18 @@ A pack full of junk is loot left on the ground later; salvaging also pays Essenc
 
 - **After every death, read its cause first** (the request's `death`; System: Death, Respawn and Saves). A death on a damaging floor is a fall. If the overview shows a safe way round to the same destination, take it; otherwise work that stretch as a crossing (see Ledge paths), even if you never saw an edge there, and whoever led the player there. Don't switch to another destination to avoid it, and changing gear won't fix it. Record a place as deadly to fight in only when its death was a fight.
 
-After a respawn (not a load), your gear is on your corpse (System: Death, Respawn and Saves).
+After a respawn, your gear is on your corpse (System: Death, Respawn and Saves).
 
 - **Recovering your corpse is the #1 priority**, after getting off a damaging floor: it comes before any destination, a key in view included, and the destination you hold stays for after. Your corpse lies where you died: the request's `death` `x`, `y`, and the game log's `[CORPSE]` line, which is where you route back to.
-- **Unless it lies in a trap.** A `[CORPSE]` line ending `in a trap` means a damaging floor with no walk off it: going back for it only dies again. Leave it, and go on to the destination.
+- **Unless going back for it would likely die again.** Then answer the spawn call with `LOAD` instead (System: Death, Respawn and Saves), which brings your gear back with the player at the last save, and go on toward the destination from there. That is when:
+  - **it lies on a damaging floor:** the death's cause is `damaging floor`, the `[CORPSE]` line ends `in a trap`, or the frames or the mapshot show a damaging floor where it lies;
+  - **a group of monsters killed you:** the cause is `killed by <MONSTER>` and the spawn call's recent frames show several monsters on the player when it died. They still stand over the corpse, and the respawned player has only its fists.
 - Route back to it immediately. Don't route toward new fights until you've recovered your corpse.
 - **Out of reach:** if no route reaches the corpse and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
 
 ## Saving
 
-SAVE (System: Death, Respawn and Saves) after real progress: a new room entered, a key picked up, an upgrade equipped. Never SAVE in a fight or on low health (`state.hp`): a death would reload into the same trouble. The game refuses an unsafe SAVE anyway; after a refusal, save again once safe (System: Game Log Lines).
+SAVE (System: Death, Respawn and Saves) after real progress: a new room entered, a key picked up, an upgrade equipped. Never SAVE in a fight or on low health (`state.hp`): a `LOAD` would bring back the same trouble. The game refuses an unsafe SAVE anyway; after a refusal, save again once safe (System: Game Log Lines).
 
 ---
 

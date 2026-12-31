@@ -122,6 +122,18 @@ def save_slot(savedir: Path) -> int | None:
     return max(have, key=lambda n: (savedir / f"doomsav{n}.dsg").stat().st_mtime) if have else None
 
 
+def slot_line(line: str, savedir: Path) -> str | None:
+    """The VLM's SAVE (SAVE 0) and bare LOAD (2026-12-31) on the driver's slots:
+    SAVE into SAVE_SLOT, LOAD the newest save (save_slot); None for a LOAD with
+    no save. Any other line as it is."""
+    if line in ("SAVE", "SAVE 0"):
+        return f"SAVE {SAVE_SLOT}"
+    if line == "LOAD":
+        slot = save_slot(savedir)
+        return None if slot is None else f"LOAD {slot}"
+    return line
+
+
 # ---------------------------------------------------------------------------
 # Acting
 # ---------------------------------------------------------------------------
@@ -1020,8 +1032,12 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     if answering is not None:
                         answer_end()
                     continue
-                if line in ("SAVE", "SAVE 0"):
-                    line = f"SAVE {SAVE_SLOT}"
+                # if line in ("SAVE", "SAVE 0"):
+                #     line = f"SAVE {SAVE_SLOT}"   (until 2026-12-31: slot_line, with the bare LOAD)
+                line = slot_line(line, engine.savedir)
+                if line is None:
+                    log("[drive] inbox: LOAD with no save to load; dropped")
+                    continue
                 line = waypoint_to(line)
                 log(f"[drive] inbox: {line}")
                 res.inbox += 1
@@ -1297,8 +1313,11 @@ def parse_args(argv=None):
     p.add_argument("--consult-map", type=float, default=2.0,
                    help="game seconds the automap is shown after each answered consult, the player standing "
                         "still (default 2; 0: none)")
-    p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
-                   help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")
+    # p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="load",
+    #                help="load the last save (default; RESPAWN with none), RESPAWN at the map start, or stop")   (until 2026-12-31)
+    p.add_argument("--on-death", choices=["load", "respawn", "stop"], default="respawn",
+                   help="RESPAWN at the map start for a corpse run (default; the VLM may LOAD the last save "
+                        "from its spawn call), load the last save (RESPAWN with none), or stop")
     # --waypoints (engine routes, on by default) until 2026-12-03: automatic waypoints are training's
     # (training/autowaypoint.py); the farm's come from the VLM alone
     p.add_argument("--give-gun", action=argparse.BooleanOptionalAction, default=False,

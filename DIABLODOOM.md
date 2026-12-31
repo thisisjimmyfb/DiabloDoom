@@ -764,8 +764,11 @@ player. While the player is dead the system message reads "Press
 any key to respawn" (set at death in P_KillMobj, re-issued by the
 status-bar prompt tick), and since 2026-12-31 the view fades dark
 under a large "YOU HAVE DIED", as in Diablo (`T_DrawDeathScreen`). The
-policy driver holds one 2 s `WAIT` on that screen before it reloads
-(it reloaded on the next frame before). Touching the corpse (walk-over) recovers it
+policy driver holds one 2 s `WAIT` on that screen, then sends
+`RESPAWN` for a corpse run (until 2026-12-31 it loaded the last save on
+the next frame); the VLM may answer the spawn call with a bare `LOAD`,
+the newest of the driver's saves, when the corpse lies on a damaging floor
+or a group of monsters killed the player. Touching the corpse (walk-over) recovers it
 **one item at a time, like Diablo** -- never a wholesale overwrite,
 which would delete anything looted on the corpse run. Order:
 essence first (it always transfers), then equipped pieces slot by

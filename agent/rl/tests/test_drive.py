@@ -571,6 +571,22 @@ def test_run_summary():
 
 
 
+def test_slot_line(tmp_path):
+    """The VLM's SAVE goes to the driver's slot and its bare LOAD (2026-12-31) to
+    the newest of the driver's saves; a LOAD with none is dropped (None)."""
+    import os
+    from drive import AUTO_SLOT, SAVE_SLOT, slot_line
+    assert slot_line("SAVE", tmp_path) == f"SAVE {SAVE_SLOT}"
+    assert slot_line("LOAD", tmp_path) is None
+    assert slot_line("LOAD 2", tmp_path) == "LOAD 2", "a slot given stays"
+    (tmp_path / f"doomsav{SAVE_SLOT}.dsg").write_bytes(b"x")
+    (tmp_path / f"doomsav{AUTO_SLOT}.dsg").write_bytes(b"x")
+    os.utime(tmp_path / f"doomsav{SAVE_SLOT}.dsg", (1, 1))
+    assert slot_line("LOAD", tmp_path) == f"LOAD {AUTO_SLOT}", "the newer save"
+    os.utime(tmp_path / f"doomsav{AUTO_SLOT}.dsg", (0, 0))
+    assert slot_line("LOAD", tmp_path) == f"LOAD {SAVE_SLOT}"
+
+
 def test_consult_death(tmp_path):
     """A "death" event goes into the next request's looks, from a policy step
     (due) or an inbox command (note_route)."""
