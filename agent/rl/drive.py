@@ -1061,6 +1061,7 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                     give_gun = False
                     if consult is not None:
                         consult.struggle.reset(res.tics, d)
+                        consult.spawned = True    # a spawn call from the loaded game, once the answer ends (2026-12-31)
                 elif line.split()[0] == "SAVE":
                     res.saves += 1
                     if cfg.save_hook:

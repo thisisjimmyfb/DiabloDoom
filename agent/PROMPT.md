@@ -73,8 +73,9 @@ After a respawn, your gear is on your corpse (System: Death, Respawn and Saves).
 - **Unless going back for it would likely die again.** Then answer the spawn call with `LOAD` instead (System: Death, Respawn and Saves), which brings your gear back with the player at the last save, and go on toward the destination from there. That is when:
   - **it lies on a damaging floor:** the death's cause is `damaging floor`, the `[CORPSE]` line ends `in a trap`, or the frames or the mapshot show a damaging floor where it lies;
   - **a group of monsters killed you:** the cause is `killed by <MONSTER>` and the spawn call's recent frames show several monsters on the player when it died. They still stand over the corpse, and the respawned player has only its fists.
+  - **no route reaches it:** the overview shows no way from the respawn to where it lies.
 - Route back to it immediately. Don't route toward new fights until you've recovered your corpse.
-- **Out of reach:** if no route reaches the corpse and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
+- **Out of reach later:** if a route to the corpse turns out to fail after the spawn call (a `LOAD` then may only bring back the respawned game: an autosave since may have replaced the save from before the death), and there are no visible weapons or loot to pick up, keep exploring: the policy fights what it meets with its fists, and a kill may drop the weapon you need.
 
 ## Saving
 

@@ -281,6 +281,34 @@ def test_struggle():
 
 
 @pytest.mark.game
+def test_load_asks_spawn(tmp_path, checkpoint):
+    """The VLM's LOAD (2026-12-31): once the answer ends, a spawn request comes from
+    the loaded game, before the policy moves -- it plans from there."""
+    consult, inbox = tmp_path / "consult", tmp_path / "cmd.txt"
+    p = subprocess.Popen([sys.executable, "drive.py", "--iwad", str(DEFAULT_IWAD), "--checkpoint", str(checkpoint),
+                          "--device", "cpu", "--inbox", str(inbox), "--consult-dir", str(consult),
+                          "--savedir", str(tmp_path / "save"), "--seed", "1"],
+                         cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def request(n):
+        for _ in range(120):
+            if (consult / f"request-{n}.json").exists():
+                return json.loads((consult / f"request-{n}.json").read_text())
+            time.sleep(1)
+        raise AssertionError(f"no request {n}")
+    try:
+        assert request(1)["why"] == "spawn"
+        inbox.write_text("SAVE\nLOAD\nRESUME\n")
+        req = request(2)
+        assert req["why"] == "spawn" and req["frozen"], req["why"]
+        assert req["state"]["game_seconds"] < 10, "asked at once, not by the struggle meter"
+    finally:
+        p.kill()
+        out = p.communicate()[0]
+    assert "inbox: LOAD 3" in out, out[-2000:]
+
+
+@pytest.mark.game
 def test_consult_freeze(tmp_path, checkpoint):
     """drive.py with --consult-dir: a spawn request first (2026-12-04), then a timer request (the recent frames, the
     automap and its view, the replay segments so far, the state) freezes the driver until RESUME arrives

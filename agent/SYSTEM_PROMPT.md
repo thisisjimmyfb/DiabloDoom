@@ -49,7 +49,7 @@ It was trained on these drills:
 ### When It Calls
 
 The policy calls you when it needs a decision from you:
-- every time the player spawns: at the start of the run and after each death once the driver has respawned it, before the policy moves (`why: spawn`);
+- every time the player spawns: at the start of the run, after each death once the driver has respawned it, and after your `LOAD`, before the policy moves (`why: spawn`);
 - after 30 game seconds with no new room entered and no progress toward its waypoint (`CONSULT_STUCK`, `why: stuck`);
 - sometimes when it picks up a magic or better item, more often the rarer it is -- every unique, about 2 in 3 sets, 3 in 10 rares, 1 in 7 magics (`CONSULT_LOOT`, `CONSULT_LOOT_RARITY`, `why: loot`); a pickup that doesn't ask stays in the backpack, so open the inventory now and then to catch it;
 - when the player walks over an item and can't pick it up because the backpack is full (`CONSULT_FULL`, `why: full`; once, until the backpack holds fewer items than then);
@@ -377,8 +377,8 @@ The level exit is usually a switch on a wall, a teleporter pad (glowing platform
 - `SAVE` saves the game where the player stands. The game also autosaves on safe floor as play goes on, and logs each one as `[AUTOSAVE] storing level E<e>M<m> pos=(x,y,z)`: the last such line, or your last `SAVE`, is what `LOAD` restores. The run's time limit saves and quits on its own.
 - Deaths are handled by the driver: after 2 seconds on the death screen it respawns the player at the map start, and then calls you (`why: spawn`) before the policy moves, so you set where it goes from there. `state.deaths` counts them.
 - After a respawn, your inventory and equipment are on your corpse at the death location. The game log says where it lies, at the respawn and at every load (`[CORPSE]`, see Game Log Lines). Walking over it gets them back.
-- **`LOAD` instead of the corpse run.** `LOAD` takes the game back to your last save: the player where it stood then, with its gear, and no corpse. A respawn doesn't autosave, so at the spawn call the last save is still from before the death; the next autosave (a pickup, for one) replaces it with the respawned game. To `LOAD` after a death, send it in the answer to the spawn call.
-- A reload can undo a press, a pickup, or a crossing made after the save: the world is as the save left it.
+- **`LOAD` instead of the corpse run.** `LOAD` takes the game back to your last save: the player where it stood then, with its gear, and no corpse. A respawn doesn't autosave, so at the spawn call the last save is still from before the death; the next autosave (a pickup, for one) replaces it with the respawned game. To `LOAD` after a death, send it in the answer to the spawn call, alone: the next call (`why: spawn`) comes from the loaded game, where you plan from.
+- A `LOAD` can undo a press, a pickup, or a crossing made after the save: the world is as the save left it.
 - **What a death leaves you.** The spawn call after a death carries `death`: where the player died and its cause (see The Request); the game log has the same `[DEATH]` line. Its recent frames show the death; a `LOAD` restarts the frame capture, so the calls after one show the reloaded game.
 - **A fall or a fight.** A `damaging floor` death is a fall, not a fight: the policy left the path, a crossing to work when the overview shows no other way on (see Fine-Grained Navigation). The `[HAZARD]` lines before it show where it stepped off. A `killed by <MONSTER>` death was a fight.
 
