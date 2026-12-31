@@ -762,7 +762,10 @@ cell); otherwise nothing moves.
 (equipped, backpack, essence) on the corpse; respawn clears the
 player. While the player is dead the system message reads "Press
 any key to respawn" (set at death in P_KillMobj, re-issued by the
-status-bar prompt tick). Touching the corpse (walk-over) recovers it
+status-bar prompt tick), and since 2026-12-31 the view fades dark
+under a large "YOU HAVE DIED", as in Diablo (`T_DrawDeathScreen`). The
+policy driver holds one 2 s `WAIT` on that screen before it reloads
+(it reloaded on the next frame before). Touching the corpse (walk-over) recovers it
 **one item at a time, like Diablo** -- never a wholesale overwrite,
 which would delete anything looted on the corpse run. Order:
 essence first (it always transfers), then equipped pieces slot by

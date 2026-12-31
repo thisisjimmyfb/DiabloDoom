@@ -1090,6 +1090,9 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 slot = save_slot(engine.savedir) if cfg.on_death == "load" else None
                 again = "RESPAWN" if slot is None else f"LOAD {slot}"
                 log(f"[drive] the player died ({res.deaths}); {again}")
+                # One WAIT beat (2 s) on the death screen before it (2026-12-31; at once before)
+                d, _ = _latest(engine, *engine.command("WAIT"))
+                res.tics += max(int(d.get("tics") or 0), 0)
                 engine.send(again)
                 res.reloads += 1
                 d, _ = _latest(engine, *engine.wait_decision())

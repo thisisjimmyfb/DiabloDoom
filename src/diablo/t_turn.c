@@ -3804,6 +3804,87 @@ void T_DrawFloatText(void)
 }
 
 // ------------------------------------------------------------------
+// Death screen (2026-12-31): the view darkens and YOU HAVE DIED shows
+// while the player lies dead, as in Diablo.
+// ------------------------------------------------------------------
+
+#define T_DEATH_SCALE 2
+#define T_DEATH_FADE_TICS 20
+#define T_DEATH_DIM 22     // colormap level the view fades to (0 full bright, 31 darkest)
+
+static int t_death_tic = -1;
+
+// One font patch at an integer scale; colour < 0 keeps its own pixels.
+static void T_DrawPatchScaled(int x, int y, patch_t *p, int scale, int colour)
+{
+    int w = SHORT(p->width), col;
+    for (col = 0; col < w; col++)
+    {
+        column_t *c = (column_t *)((byte *)p + LONG(p->columnofs[col]));
+        while (c->topdelta != 0xff)
+        {
+            byte *src = (byte *)c + 3;
+            int i, dx, dy;
+            for (i = 0; i < c->length; i++)
+                for (dy = 0; dy < scale; dy++)
+                    for (dx = 0; dx < scale; dx++)
+                    {
+                        int px = x + col * scale + dx;
+                        int py = y + (c->topdelta + i) * scale + dy;
+                        if (px >= 0 && px < SCREENWIDTH && py >= 0 && py < SCREENHEIGHT)
+                            I_VideoBuffer[py * SCREENWIDTH + px] = colour < 0 ? src[i] : colour;
+                    }
+            c = (column_t *)((byte *)c + c->length + 4);
+        }
+    }
+}
+
+static void T_DrawTextScaled(int x, int y, const char *s, int scale, int colour)
+{
+    while (*s)
+    {
+        unsigned char c = (unsigned char)*s++;
+        if (c == ' ')
+        {
+            x += 5 * scale;
+            continue;
+        }
+        if (c < '!' || c > '_')
+            continue;
+        T_DrawPatchScaled(x, y, t_font_redhi[c - '!'], scale, colour);
+        x += (SHORT(t_font_redhi[c - '!']->width) + 1) * scale;
+    }
+}
+
+void T_DrawDeathScreen(void)
+{
+    static const char text[] = "YOU HAVE DIED";
+    player_t *player = &players[consoleplayer];
+    int bottom, level, i, x, y, h;
+
+    if (gamestate != GS_LEVEL || player->playerstate != PST_DEAD)
+    {
+        t_death_tic = -1;
+        return;
+    }
+    if (t_death_tic < 0)
+        t_death_tic = gametic;
+    T_TintFonts();
+    level = (gametic - t_death_tic) * T_DEATH_DIM / T_DEATH_FADE_TICS;
+    if (level > T_DEATH_DIM)
+        level = T_DEATH_DIM;
+    bottom = viewheight == SCREENHEIGHT ? SCREENHEIGHT : ST_Y;
+    if (level > 0)
+        for (i = 0; i < bottom * SCREENWIDTH; i++)
+            I_VideoBuffer[i] = colormaps[level * 256 + I_VideoBuffer[i]];
+    h = SHORT(t_font_redhi[0]->height) * T_DEATH_SCALE;
+    x = (SCREENWIDTH - T_TextWidth(text) * T_DEATH_SCALE) / 2;
+    y = (bottom - h) / 2;
+    T_DrawTextScaled(x + T_DEATH_SCALE, y + T_DEATH_SCALE, text, T_DEATH_SCALE, D_Color(DC_BG));
+    T_DrawTextScaled(x, y, text, T_DEATH_SCALE, -1);
+}
+
+// ------------------------------------------------------------------
 // Enemy health bars (2026-11-11)
 // ------------------------------------------------------------------
 // A 32-entry window of the most recently attacked monsters; bars for

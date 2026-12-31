@@ -357,6 +357,7 @@ void T_KillBanner(const char *title, const char *sub);
 void T_SpawnFloatText(mobj_t *mo, const char *text);
 void T_TickFloatText(void);
 void T_DrawFloatText(void);
+void T_DrawDeathScreen(void);   // YOU HAVE DIED over the darkened view while dead (2026-12-31)
 
 // Enemy health bars (2026-11-11): a 32-entry window of the most
 // recently attacked monsters; bars for the lowest 4 by absolute HP,
