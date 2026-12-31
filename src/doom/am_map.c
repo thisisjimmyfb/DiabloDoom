@@ -1277,9 +1277,15 @@ static boolean AM_isSwitch(const line_t *li)
 // there. A switch already mapped in a loaded save never gets a first
 // sighting, so AM_LogMappedSwitches notes its existence on load, with no
 // position: the player is not standing where it was seen.
+// Since 2026-12-30 the sighting is of the switch's face, its front side, the side
+// USE works from (r_segs.c): the back of a two-sided switch line drawn first (a
+// low console seen from the far side) no longer logs a stand facing the blank side.
+// Kept per level load (line_t frontseen), so a switch seen again after a load
+// logs a stand again.
 void AM_SwitchSeen(line_t *li)
 {
     mobj_t *mo = players[consoleplayer].mo;
+    li->frontseen = true;
     if (!(li->flags & LINE_NEVERSEE) && AM_isSwitch(li))
     {
         printf("[SWITCH] first seen: player at (%d, %d)\n",

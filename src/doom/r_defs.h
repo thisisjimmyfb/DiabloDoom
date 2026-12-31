@@ -208,6 +208,9 @@ typedef struct line_s
 
     // thinker_t for reversable actions
     void*	specialdata;		
+
+    // its front side drawn on screen once this level load (AM_SwitchSeen, 2026-12-30)
+    boolean	frontseen;
 } line_t;
 
 

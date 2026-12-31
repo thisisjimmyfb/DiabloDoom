@@ -484,7 +484,10 @@ explore-mode tool; combat planning needs the 3D view, not the map
 overlay.
 Switch sightings are logged: `[SWITCH] first seen` with
 the player's position (never the switch's own coordinates) the first
-time its line is rendered, and `[SWITCH] mapped` for every mapped
+time its face (the line's front side, the side USE works from) is
+rendered -- either side until 2026-12-30, when a low console seen from
+behind logged a stand facing its blank back -- and again after a load
+once the face is seen anew, and `[SWITCH] mapped` for every mapped
 switch on level/save load, so the VLM can record the stand and send a
 trial waypoint back to it. Switches draw as plain walls on every map;
 the log line is how they are found.

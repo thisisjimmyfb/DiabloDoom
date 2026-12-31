@@ -399,8 +399,12 @@ R_StoreWallRange
     linedef = curline->linedef;
 
     // mark the segment as visible for auto map
+#if 0   // either side's first drawing (2026-12-21 to 2026-12-30): a switch seen from behind logged a stand at its blank back
     if (!(linedef->flags & ML_MAPPED))
 	AM_SwitchSeen(linedef);   // a switch's first sighting goes in the log (2026-12-21)
+#endif
+    if (!linedef->frontseen && sidedef == &sides[linedef->sidenum[0]])
+	AM_SwitchSeen(linedef);   // a switch's first sighting, its face (front side) drawn, goes in the log (2026-12-30)
     linedef->flags |= ML_MAPPED;
     
     // calculate rw_distance for scale calculation
