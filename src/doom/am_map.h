@@ -56,7 +56,7 @@ void AM_DrawOffscreen(pixel_t *buf, int w, int h, int upp);   // the policy's ma
 pixel_t *AM_DrawOverview(double upp_in, int maxdim, int *w, int *h, double *x0, double *y0, double *upp);   // MAPSHOT's overview (2026-12-20)
 struct line_s;
 void AM_SwitchSeen(struct line_s *li);   // log a switch line's first sighting (2026-12-21)
-void AM_LogMappedSwitches(void);  // log every mapped switch, on load (2026-12-21)
+// void AM_LogMappedSwitches(void);  // log every mapped switch, on load (2026-12-21; removed 2026-12-30)
 struct mobj_s;
 void AM_KeySeen(struct mobj_s *mo);   // log a key's first sighting
 void AM_LogMappedKeys(void);          // log every seen key still in the world, on load

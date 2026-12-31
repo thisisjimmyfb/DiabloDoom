@@ -3429,11 +3429,12 @@ def test_consult_on_arrive():
 @pytest.mark.game
 def test_consult_on_switch_seen():
     """CONSULT_ON_SWITCH_SEEN (2026-12-30, the user's): armed, the next switch face
-    seen -- any switch, its [SWITCH] first seen -- fires one "switch_seen" event with
-    the player's stand, then disarms; OFF clears it, and so does a LOAD. E1M3: a map
-    with several switches, for one new switch face after another."""
+    seen -- any switch -- fires one "switch_seen" event with the player's stand,
+    then disarms; OFF clears it, and so does a LOAD. E1M3: a map with several
+    switches, for one new switch face after another (SPOT SWITCH faces one: its
+    `line`, new since the last load)."""
     e = Engine(EngineConfig(warp="1 3", extra_args=["--eval"]))
-    seed = 0
+    seed, faced = 0, set()
 
     def run(n=6):
         evs = []
@@ -3441,17 +3442,17 @@ def test_consult_on_switch_seen():
             evs += e.command("PRESS")[1]
         return [v for v in evs if v.get("event") == "switch_seen"]
 
-    def next_sighting():                 # a SPOT SWITCH whose switch face is new: its seen events
+    def next_sighting():                 # a SPOT SWITCH facing a switch not faced since the load: its seen events
         nonlocal seed
-        for _ in range(60):
+        for _ in range(200):
             seed += 1
-            start = e.log_path.stat().st_size
             d, ev = e.command(f"SPOT SWITCH {seed} 64 192 0")
-            if not any(v.get("event") == "spot" and v.get("ok") for v in ev):
-                continue
+            spot = [v for v in ev if v.get("event") == "spot" and v.get("ok")]
             seen = [v for v in ev if v.get("event") == "switch_seen"] + run()
-            if "[SWITCH] first seen" in e.log_path.read_bytes()[start:].decode(errors="replace"):
+            if spot and spot[0]["line"] not in faced:
+                faced.add(spot[0]["line"])
                 return d, seen
+            assert not seen, "a switch faced before: no new sighting"
         raise AssertionError("no new switch in sight")
     try:
         e.start()
@@ -3469,6 +3470,7 @@ def test_consult_on_switch_seen():
         run(5)
         e.command("LOAD 3")
         run(5)
+        faced.clear()                    # a load: every face new again
         _, seen = next_sighting()
         assert not seen, "a LOAD cleared it"
     finally:

@@ -482,15 +482,12 @@ from explore), and the passive-damage planning entry
 (`T_EnterPassiveCombat`) all clear `automapactive`. The map is an
 explore-mode tool; combat planning needs the 3D view, not the map
 overlay.
-Switch sightings are logged: `[SWITCH] first seen` with
-the player's position (never the switch's own coordinates) the first
-time its face (the line's front side, the side USE works from) is
-rendered -- either side until 2026-12-30, when a low console seen from
-behind logged a stand facing its blank back -- and again after a load
-once the face is seen anew, and `[SWITCH] mapped` for every mapped
-switch on level/save load, so the VLM can record the stand and send a
-trial waypoint back to it. Switches draw as plain walls on every map;
-the log line is how they are found.
+Switch sightings reach the VLM by `CONSULT_ON_SWITCH_SEEN`'s call (below):
+the player's position (never the switch's own coordinates) the first time
+a switch's face (the line's front side, the side USE works from) is
+rendered, again after a load once the face is seen anew. Switches draw as
+plain walls on every map. The `[SWITCH] first seen` and `[SWITCH] mapped`
+log lines of 2026-12-21 were removed on 2026-12-30.
 
 **turn based combat mode** — exactly as described in Core loop below.
 Triggered the moment an enemy AI **acquires the player as its target via
@@ -824,7 +821,7 @@ when the player is already there. Plain geometry, no map data; a level load
 clears it, and `CONSULT_ON_ARRIVE` alone does too.
 
 **CONSULT_ON_SWITCH_SEEN (2026-12-30):** armed, the next switch face the player
-sees (any switch: the moment its `[SWITCH] first seen` is logged) brings
+sees (any switch, its face drawn for the first time since the level loaded) brings
 `[SWITCH] call: player at (x, y)` and a `switch_seen` event, which drive.py
 turns into a call (`why: switch_seen`) before the policy moves. It fires once;
 a level load clears it, and `CONSULT_ON_SWITCH_SEEN OFF` does too.

@@ -1283,21 +1283,26 @@ static boolean AM_isSwitch(const line_t *li)
 // low console seen from the far side) no longer logs a stand facing the blank side.
 // Kept per level load (line_t frontseen), so a switch seen again after a load
 // logs a stand again.
+// No log line since 2026-12-30 (the user's): CONSULT_ON_SWITCH_SEEN's call
+// (RL_SwitchSeen) tells the VLM instead; [SWITCH] mapped on load went with it.
 void AM_SwitchSeen(line_t *li)
 {
     mobj_t *mo = players[consoleplayer].mo;
     li->frontseen = true;
     if (!(li->flags & LINE_NEVERSEE) && AM_isSwitch(li))
     {
+#if 0
         printf("[SWITCH] first seen: player at (%d, %d)\n",
                mo ? (int) (mo->x >> FRACBITS) : 0,
                mo ? (int) (mo->y >> FRACBITS) : 0);
         fflush(stdout);
+#endif
         if (mo)
             RL_SwitchSeen(mo->x >> FRACBITS, mo->y >> FRACBITS);
     }
 }
 
+#if 0   // [SWITCH] mapped on load, until 2026-12-30
 void AM_LogMappedSwitches(void)
 {
     int i;
@@ -1309,6 +1314,7 @@ void AM_LogMappedSwitches(void)
             fflush(stdout);
         }
 }
+#endif
 
 // Key sightings in the log, the same way as switches: keys draw on no
 // map, and the first time a key sprite is projected on screen the log
