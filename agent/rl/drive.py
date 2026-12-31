@@ -746,7 +746,7 @@ class Consult:
             #                         "already recorded there. Also take the last "   (until 2026-12-30: no key or
             #                         switch sightings in the log, no open leads)
             "game_log_instruction": "Read the game_log file as part of this consult: "
-                                    "grep it for [HAZARD], [DEATH] and [SAVE] lines and "
+                                    "grep it for [HAZARD], [DEATH], [CORPSE], [GOTO] and [SAVE] lines and "
                                     "factor them into your decision. Also take the last "
                                     "16 [POS] lines: the player's trajectory over "
                                     "the recent frames' 15 seconds.",
