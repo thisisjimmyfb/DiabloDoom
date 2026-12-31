@@ -3376,6 +3376,80 @@ def test_corpse_logged():
             e.close()
 
 
+def test_corpse_survives_save():
+    """A corpse in a save (2026-12-31, layout 2): a save made after the respawn and
+    loaded keeps the corpse's whole inventory, equipped and packed, with its
+    wear (layout 1 kept 40 packed items and brought the wear back full), and
+    walking onto it recovers every piece. Real game: a damaging floor wears the
+    kit and kills the player."""
+    import re
+    import time as _time
+    e = Engine(EngineConfig(extra_args=["--eval"]))   # no monsters
+
+    def gear():
+        # (name, dur, full) for every piece, worn or packed; dur and full None when it has none
+        start = e.log_path.stat().st_size
+        e.command("INVENTORY")
+        for _ in range(50):
+            text = e.log_path.read_bytes()[start:].decode(errors="replace")
+            n = re.search(r"^\[GEAR\] backpack (\d+) items:$", text, re.M)
+            if n and len(re.findall(r"^\[GEAR\] BP \d+:", text, re.M)) >= int(n.group(1)):
+                break
+            _time.sleep(0.1)
+        e.command("INVENTORY")
+        return sorted((m[0], int(m[1]) if m[1] else None, int(m[2]) if m[2] else None) for m in
+                      re.findall(r"^\[GEAR\] (?:[A-Z0-9]+|BP \d+): (.+?) \(\w+\).*? dur (?:(\d+)/(\d+)|n/a)",
+                                 text, re.M))
+
+    try:
+        e.start()
+        e.command("GIVEGUN 1 KIT")
+        e.command("UNEQUIP 4")                  # RING1 and the helm packed, the rest worn
+        e.command("UNEQUIP 0")
+        _, ev = e.command("SPOT HURT 7 0 0 0")
+        sp = [v for v in ev if v.get("event") == "spot"][0]
+        assert sp["ok"], "a damaging floor on the map"
+        _setup_goto(e, sp['tx'] + (sp['tx'] - sp['x']) * 48, sp['ty'] + (sp['ty'] - sp['y']) * 48)
+        for _ in range(200):
+            e.command("PRESS")
+        before = gear()
+        assert len(before) >= 5 and any(d is not None and d < full for _, d, full in before), "the floor wore a piece"
+        for _ in range(5000):
+            d, _ = e.command("PRESS")
+            if d.get("dead"):
+                break
+        assert d.get("dead"), "the floor killed it"
+        cx, cy = d["x"], d["y"]
+        e.command("RESPAWN")
+        assert gear() == [], "the gear lies on the corpse"
+        for _ in range(140):                    # past SAVE's 3 s since the last hit
+            e.command("PRESS")
+        start = e.log_path.stat().st_size
+        e.command("SAVE 3")
+        e.command("LOAD 3")
+        for _ in range(5):
+            e.command("PRESS")
+        text = e.log_path.read_bytes()[start:].decode(errors="replace")
+        assert "[SAVE] Doom savegame written to slot 3" in text and "[CORPSE]" in text, text[-2000:]
+        e.command("SPOT HURT 7 0 0 0")          # back beside the floor it died on
+        start = e.log_path.stat().st_size
+        _setup_goto(e, cx, cy)
+        for _ in range(50):
+            text = e.log_path.read_bytes()[start:].decode(errors="replace")
+            if "CORPSE_RECOVERED" in text or "[GOTO] blocked" in text:
+                break
+            _time.sleep(0.1)
+        assert "CORPSE_RECOVERED" in text, text[-2000:]
+        after = gear()
+        assert [n for n, _, _ in after] == [n for n, _, _ in before], ("every piece back", before, after)
+        worn = {n: d for n, d, _ in after}
+        for n, d, full in before:
+            if d is not None and d < full:
+                assert worn[n] < full, f"{n} came back worn, not full"
+    finally:
+        e.close()
+
+
 def test_consult_on_arrive():
     """CONSULT_ON_ARRIVE x y <side> (2026-12-30, the user's): the player far enough
     past the point on that side, within the side's cone, fires an [ARRIVE] line and

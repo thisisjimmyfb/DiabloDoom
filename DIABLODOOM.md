@@ -779,6 +779,13 @@ Whatever doesn't fit **stays on the corpse**, which remains in the
 world ("Backpack full -- corpse keeps the rest.") so the player
 can junk something and come back; only a fully emptied corpse is
 removed.
+A corpse in a savegame keeps its whole inventory (since 2026-12-31,
+savegame layout 2, header `version 109 dd2`): all 11 equipped slots,
+every packed item with its page and wear, the unlocked pages and the
+essence, written for the corpse alone. Layout 1 saves (`version 109`)
+still load, with their old limits: 40 packed items, wear back to full.
+(Before 2026-12-31 the CLIPS slot was never put on the corpse, so a
+death lost it.)
 Keys are kept through a respawn: the level isn't reloaded,
 so the key pickups already taken are gone from it.
 

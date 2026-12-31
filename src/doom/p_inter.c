@@ -72,7 +72,7 @@ boolean P_DoCorpseRespawn(void)
     G_PlayerReborn(pnum);
     memcpy(players[pnum].cards, cards, sizeof(cards));
     // Clear the preserved gear - it lives on the corpse now
-    for (i = 0; i < 10; i++)
+    for (i = 0; i < NUM_ESLOTS; i++)   // 10 until 2026-12-31: CLIPS was left out
     {
         players[pnum].diablo_equipped[i] = -1; // D_NOITEM
         players[pnum].diablo_equipped_dur[i] = 0;
@@ -737,7 +737,7 @@ P_TouchSpecialThing
 	}
 
 	// Equipped gear, slot by slot.
-	for (i = 0; i < 10; i++)
+	for (i = 0; i < NUM_ESLOTS; i++)   // 10 until 2026-12-31: CLIPS was left out
 	{
 	    int id = special->corpse_equipped[i];
 	    if (id == D_NOITEM)
@@ -1301,7 +1301,7 @@ P_KillMobj
 	    target->is_player_corpse = true;
 	    // Make corpse touchable for inventory recovery via P_TouchSpecialThing.
 	    target->flags |= MF_SPECIAL;
-	    for (i = 0; i < 10; i++)
+	    for (i = 0; i < NUM_ESLOTS; i++)   // 10 until 2026-12-31: CLIPS was left out
 	    {
 		target->corpse_equipped[i] = p->diablo_equipped[i];
 		target->corpse_equipped_dur[i] = p->diablo_equipped_dur[i];

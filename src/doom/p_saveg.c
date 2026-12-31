@@ -300,6 +300,93 @@ static void saveg_write_thinker_t(thinker_t *str)
 // mobj_t
 //
 
+// Savegame layouts (2026-12-31). 1: every mobj carries a fixed corpse block
+// of 40 backpack entries, without pages, durability or unlocked pages (a
+// corpse with more lost the rest). 2: only a player corpse carries one, its
+// whole inventory. The header's version string names the layout; loads read
+// both, saves write 2.
+#define SAVEG_VERSION_V2 "version 109 dd2"
+static int saveg_layout = 2;
+
+static int saveg_clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static void saveg_write_corpse(mobj_t *str)
+{
+    int i, n = saveg_clamp(str->corpse_bp_count, 0, D_BACKPACK_MAX);
+    for (i = 0; i < NUM_ESLOTS; i++)
+    {
+        saveg_write32(str->corpse_equipped[i]);
+        saveg_write32(str->corpse_equipped_dur[i]);
+    }
+    saveg_write32(n);
+    for (i = 0; i < n; i++)
+    {
+        saveg_write32(str->corpse_backpack[i]);
+        saveg_write32(str->corpse_bp_gx[i]);
+        saveg_write32(str->corpse_bp_gy[i]);
+        saveg_write32(str->corpse_bp_page[i]);
+        saveg_write32(str->corpse_backpack_dur[i]);
+    }
+    saveg_write32(str->corpse_bp_pages);
+    saveg_write32(str->corpse_essence);
+}
+
+static void saveg_read_corpse(mobj_t *str)
+{
+    int i, n;
+    if (!str->is_player_corpse)
+        return;
+    for (i = 0; i < NUM_ESLOTS; i++)
+    {
+        str->corpse_equipped[i] = saveg_read32();
+        str->corpse_equipped_dur[i] = saveg_read32();
+    }
+    n = saveg_clamp(saveg_read32(), 0, D_BACKPACK_MAX);
+    str->corpse_bp_count = n;
+    for (i = 0; i < n; i++)
+    {
+        str->corpse_backpack[i] = saveg_read32();
+        str->corpse_bp_gx[i] = saveg_read32();
+        str->corpse_bp_gy[i] = saveg_read32();
+        str->corpse_bp_page[i] = saveg_read32();
+        str->corpse_backpack_dur[i] = saveg_read32();
+    }
+    str->corpse_bp_pages = saveg_clamp(saveg_read32(), 0, D_BP_MAX_PAGES);
+    str->corpse_essence = saveg_read32();
+}
+
+static int saveg_full_dur(int eid)
+{
+    return eid != D_NOITEM && D_ValidItem(D_ITEMTIER(eid), D_ITEMIDX(eid))
+           ? D_ItemMaxDurability(D_GetItemDef(D_ITEMTIER(eid), D_ITEMIDX(eid)))
+           : 0;
+}
+
+// Layout 1: the block is on every mobj; a corpse's durability comes back full.
+static void saveg_read_corpse_v1(mobj_t *str)
+{
+    int i;
+    for (i = 0; i < 10; i++)
+        str->corpse_equipped[i] = saveg_read32();
+    for (; i < NUM_ESLOTS; i++)
+        str->corpse_equipped[i] = D_NOITEM;   // CLIPS: never on a layout 1 corpse
+    for (i = 0; i < 40; i++)
+    {
+        str->corpse_backpack[i] = saveg_read32();
+        str->corpse_bp_gx[i] = saveg_read32();
+        str->corpse_bp_gy[i] = saveg_read32();
+    }
+    str->corpse_bp_count = saveg_clamp(saveg_read32(), 0, 40);
+    str->corpse_essence = saveg_read32();
+    for (i = 0; i < 10; i++)
+        str->corpse_equipped_dur[i] = saveg_full_dur(str->corpse_equipped[i]);
+    for (i = 0; i < 40; i++)
+        str->corpse_backpack_dur[i] = saveg_full_dur(str->corpse_backpack[i]);
+}
+
 static void saveg_read_mobj_t(mobj_t *str)
 {
     int pl;
@@ -421,44 +508,10 @@ static void saveg_read_mobj_t(mobj_t *str)
 
     // Diablo corpse system (mod): player corpse inventory
     str->is_player_corpse = saveg_read32();
-    {
-        int i;
-        for (i = 0; i < 10; i++)
-            str->corpse_equipped[i] = saveg_read32();
-        for (i = 0; i < 40; i++) {
-            str->corpse_backpack[i] = saveg_read32();
-            str->corpse_bp_gx[i] = saveg_read32();
-            str->corpse_bp_gy[i] = saveg_read32();
-        }
-        str->corpse_bp_count = saveg_read32();
-        str->corpse_essence = saveg_read32();
-    }
-    // Durability is not stored in the mobj stream (the player's own
-    // pieces ride in the trailing Diablo block); a corpse sitting in
-    // a loaded world comes back at full durability.
-    {
-        int i;
-        for (i = 0; i < 10; i++)
-        {
-            int eid = str->corpse_equipped[i];
-            str->corpse_equipped_dur[i] =
-                (eid != D_NOITEM
-                 && D_ValidItem(D_ITEMTIER(eid), D_ITEMIDX(eid)))
-                ? D_ItemMaxDurability(D_GetItemDef(D_ITEMTIER(eid),
-                                                   D_ITEMIDX(eid)))
-                : 0;
-        }
-        for (i = 0; i < 40; i++)
-        {
-            int eid = str->corpse_backpack[i];
-            str->corpse_backpack_dur[i] =
-                (eid != D_NOITEM
-                 && D_ValidItem(D_ITEMTIER(eid), D_ITEMIDX(eid)))
-                ? D_ItemMaxDurability(D_GetItemDef(D_ITEMTIER(eid),
-                                                   D_ITEMIDX(eid)))
-                : 0;
-        }
-    }
+    if (saveg_layout >= 2)
+        saveg_read_corpse(str);
+    else
+        saveg_read_corpse_v1(str);
     // Diablo loot id (mod)
     str->diablo_loot_id = saveg_read32();
 }
@@ -579,6 +632,7 @@ static void saveg_write_mobj_t(mobj_t *str)
 
     // Diablo corpse system (mod): player corpse inventory
     saveg_write32(str->is_player_corpse);
+#if 0   // the fixed 40-entry block on every mobj (layout 1, until 2026-12-31)
     {
         int i;
         for (i = 0; i < 10; i++)
@@ -591,6 +645,9 @@ static void saveg_write_mobj_t(mobj_t *str)
         saveg_write32(str->corpse_bp_count);
         saveg_write32(str->corpse_essence);
     }
+#endif
+    if (str->is_player_corpse)
+        saveg_write_corpse(str);
     // Diablo loot id (mod)
     saveg_write32(str->diablo_loot_id);
 }
@@ -1417,7 +1474,9 @@ void P_WriteSaveGameHeader(char *description)
         saveg_write8(0);
 
     memset(name, 0, sizeof(name));
-    M_snprintf(name, sizeof(name), "version %i", G_VanillaVersionCode());
+    // M_snprintf(name, sizeof(name), "version %i", G_VanillaVersionCode());   (layout 1, until 2026-12-31)
+    M_StringCopy(name, SAVEG_VERSION_V2, sizeof(name));
+    saveg_layout = 2;
 
     for (i=0; i<VERSIONSIZE; ++i)
         saveg_write8(name[i]);
@@ -1455,7 +1514,12 @@ boolean P_ReadSaveGameHeader(void)
 
     memset(vcheck, 0, sizeof(vcheck));
     M_snprintf(vcheck, sizeof(vcheck), "version %i", G_VanillaVersionCode());
-    if (strcmp(read_vcheck, vcheck) != 0)
+    read_vcheck[VERSIONSIZE - 1] = '\0';
+    if (strcmp(read_vcheck, SAVEG_VERSION_V2) == 0)
+        saveg_layout = 2;
+    else if (strcmp(read_vcheck, vcheck) == 0)
+        saveg_layout = 1;
+    else
 	return false;				// bad version 
 
     gameskill = saveg_read8();
@@ -1716,6 +1780,7 @@ void P_UnArchiveThinkers (void)
 	  case tc_mobj:
 	    saveg_read_pad();
 	    mobj = Z_Malloc (sizeof(*mobj), PU_LEVEL, NULL);
+	    memset(mobj, 0, sizeof(*mobj));   // fields a save leaves out read as zero (2026-12-31)
             saveg_read_mobj_t(mobj);
 
 	    mobj->target = NULL;
