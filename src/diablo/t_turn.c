@@ -3810,7 +3810,8 @@ void T_DrawFloatText(void)
 
 #define T_DEATH_SCALE 2
 #define T_DEATH_FADE_TICS 20
-#define T_DEATH_DIM 22     // colormap level the view fades to (0 full bright, 31 darkest)
+// #define T_DEATH_DIM 22     // colormap level the view fades to (0 full bright, 31 darkest)   (until 2026-12-31)
+#define T_DEATH_DIM 19     // colormap level the view fades to (0 full bright, 31 darkest): 60% dark
 
 static int t_death_tic = -1;
 
