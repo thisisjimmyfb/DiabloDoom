@@ -1079,6 +1079,19 @@ void T_GotoHit(mobj_t *source)
     goto_finish(GOTO_RES_HIT);
 }
 
+// A sighting that calls the VLM (2026-12-30, the user's: key_seen, always; switch_seen,
+// armed) ends a straight GOTO too, so the call comes where the player saw it.
+void T_GotoSighted(const char *what)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+    if (!goto_active || !goto_straight || mo == NULL)
+        return;
+    printf("[GOTO] interrupted by a %s in sight at (%d,%d), point %d/%d\n", what,
+           mo->x >> 16, mo->y >> 16, goto_wp_index + 1, goto_wp_count);
+    fflush(stdout);
+    goto_finish(GOTO_RES_SEEN);
+}
+
 // The thrust toward a straight GOTO's point: run, but before a turn sharper
 // than GOTO_SLOW_TURN, within GOTO_SLOW_DIST, brake to walk speed (the back
 // key's thrust while faster than GOTO_SLOW_SPEED, then the walk's).

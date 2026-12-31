@@ -1066,10 +1066,12 @@ def drive(engine: Engine, d: dict, policy, device, cfg: DriveConfig,
                 log(f"[drive] consult {consult.pending} (spawn): waiting for the VLM")
                 continue
             if consult is not None and consult.done_now(d):
-                d = consult.ask(engine, d, res, "done")    # every command finished, before the policy moves
+                # d = consult.ask(engine, d, res, "done")   (before a sighting could end the GOTO, 2026-12-30)
+                why = "+".join(w for w in ("done", consult.called()) if w)
+                d = consult.ask(engine, d, res, why)       # every command finished, before the policy moves
                 obs = obs_maker.push()
                 frozen_at = time.monotonic()
-                log(f"[drive] consult {consult.pending} (done): waiting for the VLM")
+                log(f"[drive] consult {consult.pending} ({why}): waiting for the VLM")
                 continue
             # if consult is not None and consult.pending is None and "arrived" in consult.looks and not d.get("dead"):
             #     d = consult.ask(engine, d, res, "arrived")   (before switch_seen, 2026-12-30)

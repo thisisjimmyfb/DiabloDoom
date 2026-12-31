@@ -802,7 +802,10 @@ points, the game only steers, and the policy has no input until the walk ends.
 It slows before sharp turns, logs `[GOTO] reached i/n at (x,y)` per point, and
 ends as arrived, blocked (no progress, or a leg not reached in its time) or
 `interrupted by <MONSTER>`: a killable monster's landed hit ends it, so it is
-no way past enemies, while a damaging floor never does (a way off one). The
+no way past enemies, while a damaging floor never does (a way off one). Since
+2026-12-30 a sighting that calls the VLM ends it too, `interrupted by a key in
+sight` (always) or `a switch` (with `CONSULT_ON_SWITCH_SEEN` armed), so the
+call comes where the player saw it. The
 walk is one command: no decision until it ends, like `WAIT`. Under drive.py
 the engine keeps 35 tics a second itself (`-rlrealtime`, 2026-12-28), every
 command included; training passes nothing and runs as fast as it can. An

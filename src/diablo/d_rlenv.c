@@ -1786,6 +1786,7 @@ void RL_SwitchTick(void)
     rl_switch_on = rl_switch_hit = false;
     printf("[SWITCH] call: player at (%d, %d)\n", rl_switch_x, rl_switch_y);
     fflush(stdout);
+    T_GotoSighted("switch");         // the call comes where the player saw it (2026-12-30)
     if (rlenv)
         RL_Emit("{\"event\":\"switch_seen\",\"x\":%d,\"y\":%d,\"gametic\":%d}",
                 rl_switch_x, rl_switch_y, gametic);
@@ -1818,6 +1819,7 @@ void RL_KeyTick(void)
     if (!rl_key_hit)
         return;
     rl_key_hit = false;
+    T_GotoSighted("key");            // the call comes where the player saw it (2026-12-30)
     if (rlenv)
         RL_Emit("{\"event\":\"key_seen\",\"x\":%d,\"y\":%d,\"gametic\":%d}", rl_key_x, rl_key_y, gametic);
 }

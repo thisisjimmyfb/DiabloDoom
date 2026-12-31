@@ -244,9 +244,11 @@ boolean T_CollectActive(void);
 #define GOTO_RES_NOPATH    3
 #define GOTO_RES_CANCELLED 4
 #define GOTO_RES_HIT       5   // a straight GOTO's walk ended by a monster's hit (2026-12-26)
+#define GOTO_RES_SEEN      6   // ended by a key or (armed) switch coming into sight (2026-12-30)
 boolean T_GotoStart(fixed_t tx, fixed_t ty); // pathfind and walk to (x,y); false = no path
 boolean T_GotoPoints(const int *xs, const int *ys, int n);   // straight lines through the points (2026-12-26)
 void T_GotoHit(mobj_t *source);   // a killable monster's landed hit: ends a straight GOTO
+void T_GotoSighted(const char *what);   // a key_seen / switch_seen call: ends a straight GOTO (2026-12-30)
 int T_GotoResult(void);
 boolean T_GotoActive(void);
 void T_GotoCancel(void);

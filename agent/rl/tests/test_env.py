@@ -3143,7 +3143,7 @@ def test_death_cause():
         _, ev = e.command("SPOT HURT 7 0 0 0")
         sp = [v for v in ev if v.get("event") == "spot"][0]
         assert sp["ok"], "a damaging floor on the map"
-        e.command(f"GOTO {sp['tx'] + (sp['tx'] - sp['x']) * 48} {sp['ty'] + (sp['ty'] - sp['y']) * 48}")   # 48 in
+        _setup_goto(e, sp['tx'] + (sp['tx'] - sp['x']) * 48, sp['ty'] + (sp['ty'] - sp['y']) * 48)   # 48 in
         deaths = []
         for _ in range(5000):
             d, ev = e.command("PRESS")
@@ -3173,6 +3173,16 @@ def _goto_log(e, start, want=("[GOTO] arrived", "[GOTO] blocked", "[GOTO] interr
             break
         _time.sleep(0.1)
     return [line for line in text.splitlines() if line.startswith(("[GOTO]", "[HAZARD]", "[WAIT]"))]
+
+
+def _setup_goto(e, x, y):
+    """A test's setup walk: a sighting that ends it (a key coming into view, 2026-12-30)
+    walks it again; the key, seen once, doesn't stop it twice."""
+    for _ in range(3):
+        start = e.log_path.stat().st_size
+        e.command(f"GOTO {x} {y}")
+        if not any(" in sight at " in l for l in _goto_log(e, start)):
+            return
 
 
 def test_goto():
@@ -3277,7 +3287,7 @@ def test_goto_hazard_escape():
         sp = [v for v in ev if v.get("event") == "spot"][0]
         assert sp["ok"]
         ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]      # one unit across the edge
-        e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+        _setup_goto(e, sp['tx'] + ux * 48, sp['ty'] + uy * 48)
         for _ in range(64):
             d, _ = e.command("PRESS")
         assert d["hp"] < 100, "standing on the damaging floor"
@@ -3337,7 +3347,7 @@ def test_corpse_logged():
             _, ev = e.command(f"SPOT HURT {seed} 0 0 0")
             sp = [v for v in ev if v.get("event") == "spot"][0]
             ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
-            e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+            _setup_goto(e, sp['tx'] + ux * 48, sp['ty'] + uy * 48)
             for _ in range(5000):
                 d, _ = e.command("PRESS")
                 if d.get("dead"):
@@ -3507,6 +3517,40 @@ def test_key_seen():
         e.close()
 
 
+@pytest.mark.game
+def test_goto_interrupted_by_sighting():
+    """A sighting that calls the VLM ends a GOTO walk (2026-12-30, the user's): a key
+    not seen since the load coming into view as the walk turns the player toward it
+    stops the walk where it was seen, with [GOTO] interrupted by a key in sight."""
+    import math
+    e = Engine(EngineConfig(extra_args=["--eval"]))
+    try:
+        e.start()
+        d, _ = e.command("SPOT KEY 1 128 192 0")
+        a, x, y = d["angle"], d["x"], d["y"]
+        for _ in range(200):             # back to the key
+            if abs(((a + 180) - d["angle"] + 540) % 360 - 180) < 8:
+                break
+            d, _ = e.command("PRESS L")
+        e.command("SAVE 3")
+        for _ in range(5):
+            e.command("PRESS")
+        e.command("LOAD 3")              # the sighting forgotten, the key out of view
+        for _ in range(5):
+            e.command("PRESS")
+        start = e.log_path.stat().st_size
+        tx, ty = round(x + 120 * math.cos(math.radians(a))), round(y + 120 * math.sin(math.radians(a)))
+        d, ev = e.command(f"GOTO {tx} {ty}")
+        for _ in range(10):
+            ev += e.command("PRESS")[1]
+        seen = [v for v in ev if v.get("event") == "key_seen"]
+        log = e.log_path.read_bytes()[start:].decode(errors="replace")
+        assert len(seen) == 1 and "[GOTO] interrupted by a key in sight" in log
+        assert "[GOTO] arrived" not in log and math.hypot(d["x"] - tx, d["y"] - ty) > 32, "stopped short of its point"
+    finally:
+        e.close()
+
+
 def test_save_refused_when_unsafe():
     """SAVE runs the autosave's safety checks (2026-12-27, the user's): a death
     would reload into the same trouble. On a damaging floor, [SAVE] refused
@@ -3520,7 +3564,7 @@ def test_save_refused_when_unsafe():
         sp = [v for v in ev if v.get("event") == "spot"][0]
         assert sp["ok"]
         ux, uy = sp["tx"] - sp["x"], sp["ty"] - sp["y"]
-        e.command(f"GOTO {sp['tx'] + ux * 48} {sp['ty'] + uy * 48}")
+        _setup_goto(e, sp['tx'] + ux * 48, sp['ty'] + uy * 48)
         # e.command("PRESS")   (until 2026-12-27: the walk was the GOTO's one decision)
         for _ in range(64):
             e.command("PRESS")
