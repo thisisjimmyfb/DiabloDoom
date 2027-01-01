@@ -123,6 +123,8 @@ Same picture, same scale, north up like the mapshot, grown to take in every wall
 
 **The frontier is just outside the mapped rooms.** Space just outside the mapped rooms is space the player has never seen. Only red lines enclose a room: a room bounded by yellow lines is not enclosed, and a yellow line can be crossed.
 
+**Only black next to an opening is frontier.** Black is a frontier only where it touches a mapped room through an opening: a gap in its outline where no line is drawn, or a yellow or brown line at its edge with black beyond. From there the way may lead on into it. Trace from the black toward the mapped floor: if you reach it without crossing a red line, the black is frontier; if a red line stands between them all along, it is not. Black behind a red wall, black out in the map's margin, and black between rooms whose facing sides are all red are not frontiers, however large: nothing seen so far leads into them. Pick a frontier by its opening, and aim through that opening (see Probing).
+
 **Reaching it.** No point there is known before the player stands in it: reach it by probes from the mapped side (see Probing).
 
 ### Survey Frames
