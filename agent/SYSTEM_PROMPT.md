@@ -125,6 +125,8 @@ Same picture, same scale, north up like the mapshot, grown to take in every wall
 
 **Listing the openings.** When you pick a new frontier destination, first list the openings on the overview in the run log (see The Run Log), one line each: where it is, what marks it (a gap with no line, a yellow line or a brown line), the mapped room it leaves from, and about how far it is from the player. Scan the whole overview, every mapped room, not only the rooms around the player. Only the overview supplies candidates: a point from the notebook, an earlier destination or a `Last try:` is never one by itself, only when the overview shows an opening there. Black that no listed opening leads into is not a candidate. Pick from the list only, the nearest first. When the rooms around the player have none, the nearest is a farther one: route there through the mapped rooms. The list goes in the run log, never in the notebook.
 
+**When the list is empty.** An empty list never means the level has no way on: the way on runs through a mechanism the player hasn't used yet, and the notebook records where those are. Take the destination from it instead, the nearest first: a key seen that `state.keys` doesn't hold, a switch sighting with no `switch used` recorded from its stand (see Game Log Lines, `[SWITCH]`), or a door or lift the player stood at without getting through. Name it in words, with its recorded position as the point (`west of (243,2601): the switch seen from the west gate, never used`). Never invent an opening to fill the list.
+
 **Reaching it.** No point there is known before the player stands in it: reach it by probes from the mapped side (see Probing).
 
 ### Survey Frames
