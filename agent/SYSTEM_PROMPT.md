@@ -125,6 +125,8 @@ Same picture, same scale, north up like the mapshot, grown to take in every wall
 
 **Only black next to an opening is frontier.** Black is a frontier only where it touches a mapped room through an opening: a gap in its outline where no line is drawn, or a yellow or brown line at its edge with black beyond. From there the way may lead on into it. Trace from the black toward the mapped floor: if you reach it without crossing a red line, the black is frontier; if a red line stands between them all along, it is not. Black behind a red wall, black out in the map's margin, and black between rooms whose facing sides are all red are not frontiers, however large: nothing seen so far leads into them. Pick a frontier by its opening, and aim through that opening (see Probing).
 
+**Listing the openings.** When you pick a new frontier destination, first list the openings on the overview in the run log (see The Run Log), one line each: where it is, what marks it (a gap with no line, a yellow line or a brown line), the mapped room it leaves from, and about how far it is from the player. Black that no listed opening leads into is not a candidate. Pick from the list only, the nearest first. The list goes in the run log, never in the notebook.
+
 **Reaching it.** No point there is known before the player stands in it: reach it by probes from the mapped side (see Probing).
 
 ### Survey Frames
